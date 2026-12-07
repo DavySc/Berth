@@ -2,7 +2,9 @@
  *
  * One table drives everything: the in-app palette, the config file and the
  * defaults. To add a preference: add a field to Settings and a row to the table
- * in settings.c, then read the field wherever it matters. */
+ * in settings.c, then read the field wherever it matters.
+ *
+ * Thread: any; no state of its own.  Locks: none.  Owns: nothing. */
 #ifndef BERTH_SETTINGS_H
 #define BERTH_SETTINGS_H
 

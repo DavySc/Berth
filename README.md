@@ -29,6 +29,7 @@ for example `.\build.bat check unit ui`.
 | Stage | What it does | Code |
 | --- | --- | --- |
 | `vendor` | the checked-in binaries are the ones recorded | `vendor/SHA256SUMS` |
+| `layers` | pure modules include nothing of Windows; every header states its contract | `tests/layering.py` |
 | `unit` | pure logic, and the session through random histories; release and AddressSanitizer | `tests/test_core.c`, `tests/sim.c` |
 | `analyze` | MSVC static analysis | |
 | `fuzz` | the settings, message and text parsers | `tests/fuzz_*.c`, `tests/corpus` |
@@ -129,6 +130,11 @@ text** (`plain_links`) turns plain addresses off.
 
 ## Code map, in a sensible reading order
 
+Every header starts by saying which thread may call it, which locks it expects and
+what it owns. Modules are *pure* (C and libghostty-vt only: testable, the same
+answer every time) or *thin* (they talk to Windows). Thin includes pure, never the
+reverse; `tests/layering.py` holds the two lists and checks it.
+
 | File | What it teaches |
 | --- | --- |
 | `src/pty.c` | ConPTY (bundled or the one in Windows), job object, reader and writer threads, teardown |
@@ -140,7 +146,7 @@ text** (`plain_links`) turns plain addresses off.
 | `src/client.c`, `src/pane.c` | the window's side: attaching, mirroring each terminal |
 | `src/wire.c`, `src/link.c` | message format; the named pipe, who may open it |
 | `src/queue.c` | the byte queue between threads |
-| `src/term.c` | what host and window both do with a libghostty terminal |
+| `src/term.c` | what host and window both do with a libghostty terminal, including the callbacks that keep a pane's `PaneMeta` |
 | `src/render.c` | walking the render state into rectangles and glyphs; tabs, status bar |
 | `src/glyph.c` | fonts, rasterizing once, the atlas cache, box characters |
 | `src/gpu.c`, `src/cell.hlsl` | Direct3D 11: swap chain, one instanced draw, ClearType blending |
@@ -151,7 +157,7 @@ text** (`plain_links`) turns plain addresses off.
 | `src/main.c` | window, tabs, splits, commands, settings file |
 | `src/settings.c` | one table drives the palette and the config file |
 | `src/layout.c`, `src/status.c`, `src/workspace.c` | pure logic: split tree, OSC 7501 records, saved layout |
-| `src/check.h` | `ASSERT`: what must never happen, checked in every build |
+| `src/check.h`, `src/limits.h` | `ASSERT`: what must never happen, checked in every build; sizes modules share |
 
 ## Not here (on purpose)
 

@@ -2,9 +2,9 @@
  * that. GDI keeps the same look, hinting and ClearType settings as any other
  * Windows program. Block and line characters are drawn here too, so they join
  * up exactly at any line height. */
-#include "berth.h"
-#include "check.h"
 #include "glyph.h"
+#include "app.h"
+#include "check.h"
 #include "gpu.h"
 #include <math.h>
 #include <stdlib.h>
@@ -49,7 +49,7 @@ static int CALLBACK found_font(const LOGFONTW *lf, const TEXTMETRICW *tm, DWORD 
   return 0;
 }
 
-void render_init_fonts(void) {
+void fonts_init(void) {
   HDC dc = GetDC(NULL);
   ninstalled = 0;
   for (int i = 0; i < NCANDIDATES; i++) {
@@ -98,7 +98,7 @@ static void make_canvas(int w, int h) {
   rh = h;
 }
 
-void render_update_fonts(void) {
+void fonts_update(void) {
   for (int i = 0; i < 4; i++)
     if (fonts[i]) DeleteObject(fonts[i]);
   for (int i = 0; i < NFALLBACK; i++)

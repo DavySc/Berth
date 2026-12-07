@@ -1,5 +1,7 @@
 #include "client.h"
+#include "events.h"
 #include "link.h"
+#include "pane.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -86,7 +88,7 @@ static int try_attach(HANDLE pipe, HWND hwnd, const Settings *s, Attached *out) 
   link = l;
   client_config(s);
 
-  static PaneState state;
+  static PaneMeta state;
   while (link_recv(l, &type, &buf, &cap, &len, WIRE_MAX_TO_VIEW, ATTACH_MS) &&
          wire_parse(type, buf, len, &m)) {
     if (m.type == MSG_END) { status = WELCOME_OK; break; }

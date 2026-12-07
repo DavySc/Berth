@@ -1,4 +1,6 @@
-/* win.h - the one way to include windows.h. */
+/* win.h - the one way to include windows.h.
+ *
+ * Thread: -.  Locks: -.  Owns: nothing. */
 #ifndef BERTH_WIN_H
 #define BERTH_WIN_H
 #ifndef UNICODE

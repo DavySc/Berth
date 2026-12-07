@@ -1,11 +1,12 @@
 # Restructuring berth: a proposal
 
-Steps 1 to 3 of the order of work are built (branch `restructure`); 4 to 6 are
+Steps 1 to 4 of the order of work are built (branch `restructure`); 5 and 6 are
 not. The text below is the proposal as it was written, before any of it. Where
 the code differs: the host asks the link whether a window's process still runs
 rather than being handed a process handle; resizes are sent one at a time per
 pane (`mirror.h`), which the proposal missed; and the resize experiment is now
-`tests/sessions.py resize`.
+`tests/sessions.py resize`. Of the limits, only those two modules must agree on
+moved to `limits.h`; message sizes stayed in `wire.h`, which owns them.
 
 ## What is wrong with the shape today
 

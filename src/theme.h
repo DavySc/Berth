@@ -1,4 +1,6 @@
-/* theme.h - color themes. Colors are 0xRRGGBB. */
+/* theme.h - color themes. Colors are 0xRRGGBB.
+ *
+ * Thread: any; constant data.  Locks: none.  Owns: nothing. */
 #ifndef BERTH_THEME_H
 #define BERTH_THEME_H
 

@@ -3,7 +3,9 @@
  *
  * Framing is the handoff's PROTOCOL.md: u8 type | u32be length | payload.
  * Unlike the prototype, control messages are small fixed binary layouts rather
- * than JSON: both ends are the same program, so there is no JSON parser to own. */
+ * than JSON: both ends are the same program, so there is no JSON parser to own.
+ *
+ * Thread: any; no state.  Locks: none.  Owns: nothing. */
 #ifndef BERTH_WIRE_H
 #define BERTH_WIRE_H
 
@@ -27,7 +29,7 @@
 #define WIRE_MAX_CMDLINE 1023 /* UTF-16 units */
 #define WIRE_MAX_FOLDER 1023  /* bytes of UTF-8 */
 #define WIRE_MAX_PAYLOAD_FIXED 32
-/* An encoded PaneState: title, three bytes, then every record with its four
+/* An encoded PaneMeta: title, three bytes, then every record with its four
  * strings each behind a length byte. */
 #define WIRE_MAX_STATE (2 + 2 * 255 + 3 + STATUS_MAX_RECORDS * (3 + 4 + 127 + 63 + 127 + 255))
 
@@ -45,7 +47,7 @@ enum {
   MSG_SHUTDOWN = 'X',
   /* host -> window */
   MSG_WELCOME = 'W', /* protocol, welcome status, next free pane id */
-  MSG_PANE = 'A',    /* id, size, exited, exit code; data: encoded PaneState */
+  MSG_PANE = 'A',    /* id, size, exited, exit code; data: encoded PaneMeta */
   MSG_SNAPSHOT = 'S',/* id; data: libghostty snapshot of the pane just named */
   MSG_END = 'E',     /* everything that existed has been sent */
   MSG_DATA = 'D',    /* id; data: program output */
@@ -71,23 +73,16 @@ typedef struct {
   size_t len;
 } WireMsg;
 
-/* What a pane knows besides its terminal. */
-typedef struct {
-  uint16_t title[256]; /* UTF-16, terminated */
-  int32_t progress;    /* OSC 9;4: -1 none, 101 indeterminate */
-  StatusSet status;
-} PaneState;
-
 void wire_header(uint8_t out[WIRE_HEADER], uint8_t type, uint32_t len);
 void wire_read_header(const uint8_t in[WIRE_HEADER], uint8_t *type, uint32_t *len);
 /* Writes the fixed part of a message; data (if any) follows it on the wire. */
 size_t wire_fixed(const WireMsg *m, uint8_t out[WIRE_MAX_PAYLOAD_FIXED]);
 /* False if the payload is malformed for its type. m->data points into p. */
 bool wire_parse(uint8_t type, const uint8_t *p, size_t n, WireMsg *m);
-/* A PaneState as the data of a MSG_PANE, field by field, so that the two ends
+/* A PaneMeta as the data of a MSG_PANE, field by field, so that the two ends
  * need not agree on how a compiler lays it out. */
-size_t wire_state_put(const PaneState *s, uint8_t out[WIRE_MAX_STATE]);
+size_t wire_state_put(const PaneMeta *s, uint8_t out[WIRE_MAX_STATE]);
 /* False if it is not exactly one well formed state. */
-bool wire_state(const uint8_t *p, size_t n, PaneState *out);
+bool wire_state(const uint8_t *p, size_t n, PaneMeta *out);
 
 #endif

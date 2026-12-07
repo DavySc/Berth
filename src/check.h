@@ -9,7 +9,9 @@
  * occur, and the session carries on.
  *
  * The condition is always evaluated, so it must have no side effects that the
- * program relies on. */
+ * program relies on.
+ *
+ * Thread: any.  Locks: none.  Owns: nothing. */
 #ifndef BERTH_CHECK_H
 #define BERTH_CHECK_H
 

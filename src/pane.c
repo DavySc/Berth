@@ -1,12 +1,14 @@
 /* pane.c - the window's copy of one terminal. The program itself lives in the
  * session host (host.c): output arrives over the link, input goes back.
  * This copy never answers queries; the host's terminal does that. */
-#include "berth.h"
+#include "pane.h"
+#include "app.h"
 #include "check.h"
 #include "client.h"
-#include "mirror.h"
+#include "copymode.h"
+#include "events.h"
+#include "find.h"
 #include "script.h"
-#include "term.h"
 #include <stdlib.h>
 #include <string.h>
 
@@ -61,56 +63,26 @@ static void post_once(volatile LONG *posted, UINT message, int id) {
 
 static void post_meta(Pane *p) { post_once(&p->meta_posted, WM_APP_META, p->id); }
 
-static void on_title(GhosttyTerminal t, void *ud) {
-  Pane *p = ud;
-  term_title(t, p->title, 256);
+/* term.c has updated p->meta; what is left is what only a window does about it. */
+static void on_changed(void *owner, TermChange what, StatusState reported) {
+  Pane *p = owner;
+  if (what == TERM_NOTIFY || reported == ST_BLOCKED || reported == ST_DONE || reported == ST_ERROR)
+    p->flash_wanted = true;
   post_meta(p);
 }
 
-static void on_status(GhosttyTerminal t, void *ud, const GhosttyTerminalProgramStatus *r) {
-  (void)t;
-  Pane *p = ud;
-  StatusReport rep;
-  if (!term_status_report(r, &rep)) return;
-  status_apply(&p->status, &rep);
-  if (rep.state == ST_BLOCKED || rep.state == ST_DONE || rep.state == ST_ERROR) p->flash_wanted = true;
-  post_meta(p);
-}
-
-static void on_progress(GhosttyTerminal t, void *ud, const GhosttyTerminalProgressReport *r) {
-  (void)t;
-  Pane *p = ud;
-  p->progress_9_4 = term_progress(r);
-  post_meta(p);
-}
-
-static void on_prompt(GhosttyTerminal t, void *ud, const GhosttyTerminalSemanticPrompt *ev) {
-  (void)t;
-  Pane *p = ud;
-  if (ev->kind != GHOSTTY_SEMANTIC_PROMPT_PROMPT_START) return;
-  status_end_of_program(&p->status);
-  p->progress_9_4 = -1;
-  post_meta(p);
-}
+static Pane *owner_of(void *userdata) { return ((TermWatch *)userdata)->owner; }
 
 static void on_bell(GhosttyTerminal t, void *ud) {
   (void)t;
-  Pane *p = ud;
+  Pane *p = owner_of(ud);
   p->bell = true;
-  post_meta(p);
-}
-
-static void on_notify(GhosttyTerminal t, void *ud, const GhosttyTerminalDesktopNotification *n) {
-  (void)t; (void)n;
-  Pane *p = ud;
-  p->flash_wanted = true;
-  p->status.unseen = true;
   post_meta(p);
 }
 
 static void on_clipboard(GhosttyTerminal t, void *ud, const GhosttyClipboardWrite *w) {
   (void)t;
-  Pane *p = ud;
+  Pane *p = owner_of(ud);
   GhosttyClipboardWriteReply reply = GHOSTTY_INIT_SIZED(GhosttyClipboardWriteReply);
   reply.result = GHOSTTY_CLIPBOARD_WRITE_RESULT_DENIED;
   /* Setting read without a UI call; it is a plain int that only the UI thread writes. */
@@ -137,7 +109,7 @@ static void on_clipboard(GhosttyTerminal t, void *ud, const GhosttyClipboardWrit
 
 static void on_render_hold(GhosttyTerminal t, void *ud, bool held) {
   (void)t;
-  Pane *p = ud;
+  Pane *p = owner_of(ud);
   p->render_held = held;
   p->held_since = GetTickCount64();
 }
@@ -181,16 +153,12 @@ void pane_apply_settings(Pane *p, const Settings *s, bool cursor_too) {
 /* ------------------------------------------------------------------ lifetime */
 static bool hook(Pane *p, GhosttyTerminal term, const Settings *s) {
   static const struct { GhosttyTerminalOption opt; const void *fn; } callbacks[] = {
-    { GHOSTTY_TERMINAL_OPT_TITLE_CHANGED, (const void *)on_title },
-    { GHOSTTY_TERMINAL_OPT_PROGRAM_STATUS, (const void *)on_status },
-    { GHOSTTY_TERMINAL_OPT_PROGRESS_REPORT, (const void *)on_progress },
-    { GHOSTTY_TERMINAL_OPT_SEMANTIC_PROMPT, (const void *)on_prompt },
     { GHOSTTY_TERMINAL_OPT_BELL, (const void *)on_bell },
-    { GHOSTTY_TERMINAL_OPT_DESKTOP_NOTIFICATION, (const void *)on_notify },
     { GHOSTTY_TERMINAL_OPT_CLIPBOARD_WRITE, (const void *)on_clipboard },
     { GHOSTTY_TERMINAL_OPT_RENDER_HOLD, (const void *)on_render_hold },
   };
-  if (ghostty_terminal_set(term, GHOSTTY_TERMINAL_OPT_USERDATA, p) != GHOSTTY_SUCCESS) return false;
+  p->watch = (TermWatch){ .meta = &p->meta, .changed = on_changed, .owner = p };
+  if (!term_watch(term, &p->watch)) return false;
   for (size_t i = 0; i < sizeof callbacks / sizeof callbacks[0]; i++)
     if (ghostty_terminal_set(term, callbacks[i].opt, callbacks[i].fn) != GHOSTTY_SUCCESS) return false;
   term_apply_scrollback(term, s);
@@ -216,7 +184,7 @@ static Pane *pane_new(HWND hwnd, int id, int cols, int rows, const Settings *s) 
   if (!p) return NULL;
   main_window = hwnd;
   p->id = id;
-  p->progress_9_4 = -1;
+  p->meta.progress = -1;
   p->cols = cols;
   p->rows = rows;
   InitializeSRWLock(&p->lock);
@@ -235,20 +203,22 @@ static Pane *pane_new(HWND hwnd, int id, int cols, int rows, const Settings *s) 
   return p;
 }
 
+static void clamp_size(int *cols, int *rows) {
+  *cols = *cols < TERM_MIN_COLS ? TERM_MIN_COLS : *cols > TERM_MAX_COLS ? TERM_MAX_COLS : *cols;
+  *rows = *rows < 1 ? 1 : *rows > TERM_MAX_ROWS ? TERM_MAX_ROWS : *rows;
+}
+
 bool pane_create(Pane **out, HWND hwnd, const wchar_t *cmdline, const char *folder, int cols, int rows,
                  int cell_w, int cell_h, const Settings *s) {
   size_t units = wcslen(cmdline), where = strlen(folder);
   if (!units || units > WIRE_MAX_CMDLINE) return false;
   if (where > WIRE_MAX_FOLDER) where = 0; /* the home folder, then */
-  if (cols < 2) cols = 2;
-  if (rows < 1) rows = 1;
-  if (cols > 1000) cols = 1000;
-  if (rows > 500) rows = 500;
+  clamp_size(&cols, &rows);
   Pane *p = pane_new(hwnd, client_new_id(), cols, rows, s);
   if (!p) return false;
   p->cell_w = cell_w;
   p->cell_h = cell_h;
-  term_program_title(cmdline, p->title, 256);
+  term_program_title(cmdline, p->meta.title, PANE_TITLE_MAX);
   ghostty_terminal_resize(p->term, (uint16_t)cols, (uint16_t)rows, (uint32_t)cell_w, (uint32_t)cell_h);
   WireMsg m = { .type = MSG_NEW, .id = (uint32_t)p->id, .cols = (uint16_t)cols, .rows = (uint16_t)rows,
                 .cell_w = (uint16_t)cell_w, .cell_h = (uint16_t)cell_h, .folder_len = (uint16_t)where };
@@ -261,12 +231,10 @@ bool pane_create(Pane **out, HWND hwnd, const wchar_t *cmdline, const char *fold
 }
 
 void pane_adopt(HWND hwnd, int id, int cols, int rows, const Settings *s,
-                const PaneState *state, bool exited, DWORD exit_code) {
+                const PaneMeta *meta, bool exited, DWORD exit_code) {
   Pane *p = pane_new(hwnd, id, cols, rows, s);
   if (!p) return;
-  memcpy(p->title, state->title, sizeof p->title);
-  p->status = state->status;
-  p->progress_9_4 = state->progress;
+  p->meta = *meta;
   p->exited = exited;
   p->exit_code = exit_code;
 }
@@ -322,10 +290,7 @@ int pane_ids(int *out, int cap) {
 }
 
 void pane_resize(Pane *p, int cols, int rows, int cell_w, int cell_h) {
-  if (cols < 2) cols = 2;
-  if (rows < 1) rows = 1;
-  if (cols > 1000) cols = 1000;
-  if (rows > 500) rows = 500;
+  clamp_size(&cols, &rows);
   bool changed = cols != p->cols || rows != p->rows || cell_w != p->cell_w || cell_h != p->cell_h;
   /* The terminal follows when the host says so (mirror.h); until then it is
    * drawn clipped to the new size. With no host left there is nobody to ask. */

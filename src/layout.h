@@ -1,5 +1,7 @@
 /* layout.h - the split tree of one tab. Pure C, unit tested.
- * Leaves hold a pane id; inner nodes split their rectangle in two. */
+ * Leaves hold a pane id; inner nodes split their rectangle in two.
+ *
+ * Thread: whoever owns the Layout.  Locks: none.  Owns: nothing. */
 #ifndef BERTH_LAYOUT_H
 #define BERTH_LAYOUT_H
 

@@ -39,8 +39,9 @@ set plain_links on
 set shell powershell
 key Ctrl+Shift+T
 expect PS C:
-type cls; Write-Host "$([char]27)]8;;https://osc8.example/target$([char]27)\\label$([char]27)]8;;$([char]27)\\"\r
-wait 1200
+type cls; Write-Host "$([char]27)]8;;https://osc8.example/target$([char]27)\\label$([char]27)]8;;$([char]27)\\"; 'LINK' + 'ED'\r
+expect LINKED
+wait 300
 ctrl 1
 click @2 0
 wait 700

@@ -1,20 +1,39 @@
 /* term.h - what the window and the session host both do with a libghostty
- * terminal. The host's terminal is the real one; a window keeps a copy. */
+ * terminal. The host's terminal is the real one; a window keeps a copy.
+ *
+ * Thread: whoever guards the terminal.  Locks: none.
+ * Owns: nothing; borrows the terminal and the PaneMeta. */
 #ifndef BERTH_TERM_H
 #define BERTH_TERM_H
 
 #include <ghostty/vt.h>
 #include <stdbool.h>
 #include <assert.h>
-#include <wchar.h>
+#include <stddef.h> /* wchar_t; <wchar.h> would have to follow windows.h */
 
 #include "settings.h"
 #include "status.h"
 
 /* A tracked unfinished escape sequence, so a snapshot can be taken mid-stream. */
 /* Pure, as the session host's core and its simulator need it to be. */
-static_assert(sizeof(wchar_t) == 2, "titles are UTF-16");
 #define TERM_CONTINUATION_MAX ((size_t)1024 * 1024)
+
+/* ------------------------------------------------------------------ what a program says
+ * Both ends keep a PaneMeta from the same output with the same callbacks. */
+typedef enum { TERM_TITLE, TERM_STATUS, TERM_PROGRESS, TERM_PROMPT, TERM_NOTIFY } TermChange;
+
+typedef struct {
+  PaneMeta *meta;
+  /* told after meta changed, from inside vt_write; may be NULL. reported is
+   * the new state for TERM_STATUS, ST_NONE otherwise. */
+  void (*changed)(void *owner, TermChange what, StatusState reported);
+  void *owner;
+} TermWatch;
+
+/* Makes w the terminal's userdata and installs the callbacks that keep
+ * w->meta. The owner's other callbacks are handed w too, and reach their own
+ * state through w->owner. */
+bool term_watch(GhosttyTerminal t, TermWatch *w);
 
 /* Colors; cursor_too also re-applies the default cursor, which writes to the
  * terminal and so must not happen right after restoring a snapshot. */
@@ -23,9 +42,6 @@ void term_apply_scrollback(GhosttyTerminal t, const Settings *s);
 /* The program a command line starts: what a pane is called until the program
  * names itself (the newer ConPTY no longer does that for PowerShell). */
 void term_program_title(const wchar_t *cmdline, wchar_t *out, int cap);
-bool term_status_report(const GhosttyTerminalProgramStatus *in, StatusReport *out);
-void term_title(GhosttyTerminal t, wchar_t *out, int cap);
-int term_progress(const GhosttyTerminalProgressReport *r);
 GhosttyColorScheme term_color_scheme(const Settings *s);
 
 /* The second half of a wide character (or the gap it left at a line's end). */

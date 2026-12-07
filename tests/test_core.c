@@ -270,7 +270,7 @@ static void test_wire(void) {
 }
 
 static void test_pane_state(void) {
-  static PaneState s, back;
+  static PaneMeta s, back;
   static uint8_t wire[WIRE_MAX_STATE];
   s.progress = -1;
   s.title[0] = 'h';

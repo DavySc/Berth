@@ -4,7 +4,8 @@ the compiler this needs.
     build.bat check              all stages
     build.bat check unit ui      only these
 
-Stages: vendor (the checked-in binaries against vendor/SHA256SUMS), unit
+Stages: vendor (the checked-in binaries against vendor/SHA256SUMS), layers
+(pure modules include nothing of Windows; layering.py), unit
 (unit tests and the session simulator, release and ASan), analyze (MSVC /analyze), fuzz (every target,
 from the corpus in tests\corpus, a fixed number of inputs and a fixed seed), ui
 (tests\ui\*.txt, release and ASan), lines (pixel check), sessions (reattaching,
@@ -37,6 +38,10 @@ def vendor():
         print(("  ok   " if got == want else "  FAIL ") + name)
         ok = ok and got == want
     return ok
+
+
+def layers():
+    return python("layering.py")
 
 
 def unit():
@@ -87,7 +92,7 @@ def sessions():
     return build("test") and python("sessions.py")
 
 
-STAGES = {f.__name__: f for f in (vendor, unit, analyze, fuzz, ui, lines, sessions)}
+STAGES = {f.__name__: f for f in (vendor, layers, unit, analyze, fuzz, ui, lines, sessions)}
 
 
 def main():

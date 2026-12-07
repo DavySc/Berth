@@ -19,9 +19,14 @@
  *   down|up left|middle|right X Y           nudge DX DY (pixels)
  *   capturelost                             unicode HEX  as SendInput types it
  * Wherever X Y is a position, @COL ROW names the middle of a cell. */
-#include "berth.h"
-#include "gpu.h"
 #include "script.h"
+#include "app.h"
+#include "copymode.h"
+#include "find.h"
+#include "gpu.h"
+#include "input.h"
+#include "mouse.h"
+#include "render.h"
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -257,7 +262,7 @@ static void describe(char *out, size_t cap) {
   }
   pane_lock(p);
   ghostty_terminal_get(p->term, GHOSTTY_TERMINAL_DATA_SCROLLBAR, &sb);
-  const StatusRecord *r = status_top(&p->status);
+  const StatusRecord *r = status_top(&p->meta.status);
   _snprintf_s(out, cap, _TRUNCATE,
               "info tabs=%d tab=%d panes=%d size=%dx%d cell=%dx%d scroll=%llu/%llu selection=%d atlas=%d rebuilds=%u "
               "find=%s copy=%d status=%s msg=%s",

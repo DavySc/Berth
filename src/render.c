@@ -1,9 +1,14 @@
 /* render.c - what goes on screen: panes, tab bar, status bar, overlay. Every
  * frame is rebuilt as a list of rectangles and atlas glyphs (gpu.c, glyph.c). */
-#include "berth.h"
+#include "render.h"
+#include "app.h"
 #include "check.h"
+#include "copymode.h"
+#include "find.h"
 #include "glyph.h"
 #include "gpu.h"
+#include "mouse.h"
+#include "theme.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -274,18 +279,18 @@ typedef struct {
 
 static void summarise(Pane *p, Summary *s) {
   pane_lock(p);
-  const StatusRecord *r = status_top(&p->status);
+  const StatusRecord *r = status_top(&p->meta.status);
   if (r && r->state > s->state) {
     s->state = r->state;
     s->kind = r->kind;
     s->progress = r->progress;
     strncpy_s(s->text, sizeof s->text, r->msg[0] ? r->msg : r->title[0] ? r->title : r->app, _TRUNCATE);
-  } else if (!r && p->progress_9_4 >= 0 && s->state < ST_WORKING) {
+  } else if (!r && p->meta.progress >= 0 && s->state < ST_WORKING) {
     s->state = ST_WORKING; /* programs that only send OSC 9;4 */
-    s->progress = p->progress_9_4 <= 100 ? p->progress_9_4 : -1;
+    s->progress = p->meta.progress <= 100 ? p->meta.progress : -1;
     s->text[0] = 0;
   }
-  if (p->status.unseen) s->unseen = true;
+  if (p->meta.status.unseen) s->unseen = true;
   pane_unlock(p);
 }
 
@@ -352,7 +357,7 @@ static void tab_name(int i, wchar_t *out, int cap) {
   Pane *p = pane_by_id(app.tab[i].focus);
   if (p) {
     pane_lock(p);
-    wcsncpy_s(title, 256, p->title, _TRUNCATE);
+    wcsncpy_s(title, 256, p->meta.title, _TRUNCATE);
     pane_unlock(p);
   }
   /* shells often use their full path as the title: show just the file name */

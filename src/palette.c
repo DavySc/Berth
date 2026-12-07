@@ -1,6 +1,9 @@
 /* palette.c - Ctrl+Shift+P: every command and every setting in one list.
  * Settings change live with Left/Right so you can look before deciding. */
-#include "berth.h"
+#include "palette.h"
+#include "app.h"
+#include "render.h"
+#include "theme.h"
 #include <stdio.h>
 #include <string.h>
 

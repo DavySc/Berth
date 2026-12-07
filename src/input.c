@@ -1,6 +1,9 @@
 /* input.c - keyboard: berth's own bindings first, then ghostty's key encoder.
  * Also copy and paste. */
-#include "berth.h"
+#include "input.h"
+#include "app.h"
+#include "copymode.h"
+#include "find.h"
 #include <stdlib.h>
 #include <string.h>
 

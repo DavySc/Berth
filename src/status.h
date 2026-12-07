@@ -2,12 +2,20 @@
  *
  * libghostty-vt parses the escape sequence; keeping the records and deciding what
  * they mean for the UI is the terminal's job, and that is what lives here.
- * Semantics follow the handoff's PROTOCOL.md section 2. */
+ * Semantics follow the handoff's PROTOCOL.md section 2.
+ *
+ * Thread: whoever guards the records.  Locks: none.  Owns: nothing. */
 #ifndef BERTH_STATUS_H
 #define BERTH_STATUS_H
 
+#include <assert.h>
 #include <stdbool.h>
-#include <stddef.h>
+#include <stddef.h> /* wchar_t; <wchar.h> would have to follow windows.h */
+#include <stdint.h>
+
+#include "limits.h"
+
+static_assert(sizeof(wchar_t) == 2, "titles are UTF-16");
 
 #define STATUS_MAX_RECORDS 32
 
@@ -40,6 +48,16 @@ typedef struct {
   StatusStr id, app, title, msg;
 } StatusReport;
 
+/* What a pane knows besides its terminal. The host keeps one for every pane,
+ * a window keeps a copy, and MSG_PANE carries it from one to the other. */
+typedef struct {
+  wchar_t title[PANE_TITLE_MAX];
+  int32_t progress; /* OSC 9;4: -1 none, 101 indeterminate */
+  StatusSet status;
+} PaneMeta;
+
+/* A new shell prompt or the program's exit: no progress, nothing in flight. */
+void pane_meta_end(PaneMeta *m);
 void status_apply(StatusSet *s, const StatusReport *r);
 /* A new shell prompt or process exit: work in flight is over, results remain. */
 void status_end_of_program(StatusSet *s);

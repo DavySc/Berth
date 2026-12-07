@@ -1,11 +1,19 @@
 /* main.c - the window, tabs and splits, commands, and the settings file. */
-#include "berth.h"
+#include "app.h"
 #include "client.h"
+#include "copymode.h"
+#include "events.h"
+#include "find.h"
+#include "glyph.h"
 #include "gpu.h"
 #include "host.h"
+#include "input.h"
 #include "link.h"
+#include "mouse.h"
+#include "render.h"
 #include "script.h"
 #include "text.h"
+#include "theme.h"
 #include <dwmapi.h>
 #include <shellapi.h>
 #include <stdarg.h>
@@ -192,7 +200,7 @@ void app_settings_changed(void) {
   cursor_style = app.set.cursor_style;
   cursor_blink = app.set.cursor_blink;
   client_config(&app.set);
-  render_update_fonts();
+  fonts_update();
   apply_window_style();
   for (int t = 0; t < app.ntabs; t++) {
     int ids[LAYOUT_MAX_PANES];
@@ -448,7 +456,7 @@ static void focus_changed(void) {
   Pane *p = focused_pane();
   if (p) {
     pane_lock(p);
-    status_seen(&p->status);
+    status_seen(&p->meta.status);
     pane_unlock(p);
   }
   app.cursor_on = true;
@@ -472,8 +480,8 @@ static void jump_to_attention(void) {
         Pane *p = pane_by_id(ids[i]);
         if (!p || p == focused_pane()) continue;
         pane_lock(p);
-        const StatusRecord *r = status_top(&p->status);
-        bool hit = want_blocked ? r && r->state == ST_BLOCKED : p->status.unseen;
+        const StatusRecord *r = status_top(&p->meta.status);
+        bool hit = want_blocked ? r && r->state == ST_BLOCKED : p->meta.status.unseen;
         pane_unlock(p);
         if (hit) {
           app.cur = ti;
@@ -641,7 +649,7 @@ static void set_window_title(void) {
   Pane *p = focused_pane();
   if (p) {
     pane_lock(p);
-    if (p->title[0]) _snwprintf_s(title, 300, _TRUNCATE, L"%ls - berth", p->title);
+    if (p->meta.title[0]) _snwprintf_s(title, 300, _TRUNCATE, L"%ls - berth", p->meta.title);
     pane_unlock(p);
   }
   SetWindowTextW(app.hwnd, title);
@@ -678,10 +686,10 @@ static void pane_meta(int id) {
   p->bell = p->flash_wanted = false;
   wchar_t *clip = p->pending_clip;
   p->pending_clip = NULL;
-  const StatusRecord *r = status_top(&p->status);
+  const StatusRecord *r = status_top(&p->meta.status);
   StatusState state = r ? r->state : ST_NONE;
   bool looking = app.focused && focused_pane() == p;
-  if (looking) status_seen(&p->status);
+  if (looking) status_seen(&p->meta.status);
   pane_unlock(p);
 
   if (clip) {
@@ -707,8 +715,7 @@ static void pane_exited(int id, DWORD code) {
   p->exited = true;
   p->exit_code = code;
   pane_lock(p);
-  status_end_of_program(&p->status);
-  p->progress_9_4 = -1;
+  pane_meta_end(&p->meta);
   pane_unlock(p);
   /* a failure stays on screen so you can read it */
   if (app.set.on_exit == EXIT_CLOSE && p->exit_code == 0) close_pane(id);
@@ -774,7 +781,7 @@ static LRESULT CALLBACK wndproc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
     case WM_DPICHANGED: {
       app.dpi = HIWORD(wp);
       const RECT *r = (const RECT *)lp;
-      render_update_fonts();
+      fonts_update();
       SetWindowPos(h, NULL, r->left, r->top, r->right - r->left, r->bottom - r->top, SWP_NOZORDER | SWP_NOACTIVATE);
       app_relayout();
       return 0;
@@ -959,7 +966,7 @@ int WINAPI wWinMain(_In_ HINSTANCE inst, _In_opt_ HINSTANCE prev, _In_ PWSTR cmd
   app.hover = (POINT){ -1, -1 };
 
   locate_files(config);
-  render_init_fonts();
+  fonts_init();
   settings_defaults(&app.set);
   load_config(false);
   if (!input_init() || !mouse_init()) { fail(L"Could not initialise libghostty-vt"); return 2; }
@@ -978,7 +985,7 @@ int WINAPI wWinMain(_In_ HINSTANCE inst, _In_opt_ HINSTANCE prev, _In_ PWSTR cmd
   app.dpi = GetDpiForWindow(app.hwnd);
   SetWindowPos(app.hwnd, NULL, 0, 0, app_scale(1000), app_scale(640), SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
   if (!gpu_init(app.hwnd)) { fail(L"Could not initialise Direct3D 11"); return 2; }
-  render_update_fonts();
+  fonts_update();
   apply_window_style();
 
   static Attached attached;

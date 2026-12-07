@@ -1,5 +1,8 @@
 /* gpu.h - the whole GPU side: a list of textured, solid or rounded rectangles,
- * drawn in order with one instanced draw call. UI thread only. */
+ * drawn in order with one instanced draw call. UI thread only.
+ *
+ * Thread: UI only.  Locks: none.
+ * Owns: the D3D11 device, the swap chain and the glyph atlas texture. */
 #ifndef GPU_H
 #define GPU_H
 

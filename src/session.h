@@ -26,9 +26,8 @@
 
 #include <ghostty/vt.h>
 #include <stdbool.h>
-#include <stddef.h>
+#include <stddef.h> /* wchar_t; <wchar.h> would have to follow windows.h */
 #include <stdint.h>
-#include <wchar.h>
 
 #include "wire.h"
 

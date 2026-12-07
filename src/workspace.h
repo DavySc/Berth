@@ -5,7 +5,9 @@
  *   window X Y W H MAXIMIZED
  *   current N
  *   tab FOCUS ZOOMED TREE          TREE := p ID | v PERMILLE TREE TREE (side by side)
- *                                                | h PERMILLE TREE TREE (stacked)   */
+ *                                                | h PERMILLE TREE TREE (stacked)
+ *
+ * Thread: any; no state.  Locks: none.  Owns: nothing. */
 #ifndef BERTH_WORKSPACE_H
 #define BERTH_WORKSPACE_H
 

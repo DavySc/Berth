@@ -3,7 +3,9 @@
  * The cursor and the other end of the selection are tracked references, so they
  * stay on their text while output scrolls it. Positions are "screen"
  * coordinates: row 0 is the oldest line of scrollback. */
-#include "berth.h"
+#include "copymode.h"
+#include "app.h"
+#include "find.h"
 #include "term.h"
 #include "text.h"
 

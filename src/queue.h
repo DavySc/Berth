@@ -6,6 +6,7 @@
  *
  * Thread: any, except queue_take and queue_done: the one consumer.
  * Locks: its own; nothing is called while it is held.
+ * Owns: its two buffers; push copies into them.
  *
  * Invariants:
  *   - bytes leave in the order they entered, and one push is never split

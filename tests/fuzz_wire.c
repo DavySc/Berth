@@ -22,7 +22,7 @@ static void frame(const uint8_t *data, size_t size) {
 }
 
 static void state(const uint8_t *data, size_t size) {
-  static PaneState s, back;
+  static PaneMeta s, back;
   static uint8_t again[WIRE_MAX_STATE];
   if (!wire_state(data, size, &s)) return;
   /* what parsed must encode back to the same bytes, and parse the same */

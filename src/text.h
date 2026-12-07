@@ -1,6 +1,8 @@
 /* text.h - reading what is on the screen: web addresses, words, and the folder a
  * shell says it is in. Pure C, no Windows; unit tested and fuzzed. All of it
- * takes bytes a program chose, so none of it is trusted. */
+ * takes bytes a program chose, so none of it is trusted.
+ *
+ * Thread: any; no state.  Locks: none.  Owns: nothing. */
 #ifndef BERTH_TEXT_H
 #define BERTH_TEXT_H
 

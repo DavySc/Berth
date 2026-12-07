@@ -8,7 +8,9 @@
  * Which match is current is ours to keep, as a tracked reference. The library
  * has a selection of its own, but in 1.0.3 it jumps to the newest match when the
  * selected one scrolls from the screen into history. */
-#include "berth.h"
+#include "find.h"
+#include "app.h"
+#include "copymode.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>

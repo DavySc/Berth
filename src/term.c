@@ -44,7 +44,7 @@ void term_apply_scrollback(GhosttyTerminal t, const Settings *s) {
   if (max_lines) ghostty_terminal_set(t, GHOSTTY_TERMINAL_OPT_SCROLLBACK_MAX_LINES, &max_lines);
 }
 
-bool term_status_report(const GhosttyTerminalProgramStatus *r, StatusReport *rep) {
+static bool status_report(const GhosttyTerminalProgramStatus *r, StatusReport *rep) {
   *rep = (StatusReport){ 0 };
   switch (r->state) {
     case GHOSTTY_PROGRAM_STATUS_STATE_IDLE: rep->state = ST_IDLE; break;
@@ -106,13 +106,13 @@ void term_program_title(const wchar_t *cmdline, wchar_t *out, int cap) {
   out[n] = 0;
 }
 
-void term_title(GhosttyTerminal t, wchar_t *out, int cap) {
+static void read_title(GhosttyTerminal t, wchar_t *out, int cap) {
   GhosttyString s = { 0 };
   if (ghostty_terminal_get(t, GHOSTTY_TERMINAL_DATA_TITLE, &s) != GHOSTTY_SUCCESS) return;
   text_utf16(s.ptr, s.len, (uint16_t *)out, cap);
 }
 
-int term_progress(const GhosttyTerminalProgressReport *r) {
+static int progress_of(const GhosttyTerminalProgressReport *r) {
   if (r->state == GHOSTTY_TERMINAL_PROGRESS_STATE_REMOVE) return -1;
   if (r->state == GHOSTTY_TERMINAL_PROGRESS_STATE_INDETERMINATE) return 101;
   return r->progress >= 0 && r->progress <= 100 ? r->progress : 101;
@@ -122,4 +122,61 @@ GhosttyColorScheme term_color_scheme(const Settings *s) {
   uint32_t bg = theme_get(s->theme)->bg;
   unsigned lum = ((bg >> 16) & 255) * 3 + ((bg >> 8) & 255) * 6 + (bg & 255);
   return lum > 1280 ? GHOSTTY_COLOR_SCHEME_LIGHT : GHOSTTY_COLOR_SCHEME_DARK;
+}
+
+/* ------------------------------------------------------------------ what a program says
+ * All of these run inside vt_write. */
+static void changed(const TermWatch *w, TermChange what, StatusState reported) {
+  if (w->changed) w->changed(w->owner, what, reported);
+}
+
+static void on_title(GhosttyTerminal t, void *ud) {
+  TermWatch *w = ud;
+  read_title(t, w->meta->title, PANE_TITLE_MAX);
+  changed(w, TERM_TITLE, ST_NONE);
+}
+
+static void on_status(GhosttyTerminal t, void *ud, const GhosttyTerminalProgramStatus *r) {
+  (void)t;
+  TermWatch *w = ud;
+  StatusReport rep;
+  if (!status_report(r, &rep)) return;
+  status_apply(&w->meta->status, &rep);
+  changed(w, TERM_STATUS, rep.state);
+}
+
+static void on_progress(GhosttyTerminal t, void *ud, const GhosttyTerminalProgressReport *r) {
+  (void)t;
+  TermWatch *w = ud;
+  w->meta->progress = progress_of(r);
+  changed(w, TERM_PROGRESS, ST_NONE);
+}
+
+static void on_prompt(GhosttyTerminal t, void *ud, const GhosttyTerminalSemanticPrompt *ev) {
+  (void)t;
+  TermWatch *w = ud;
+  if (ev->kind != GHOSTTY_SEMANTIC_PROMPT_PROMPT_START) return;
+  pane_meta_end(w->meta);
+  changed(w, TERM_PROMPT, ST_NONE);
+}
+
+static void on_notify(GhosttyTerminal t, void *ud, const GhosttyTerminalDesktopNotification *n) {
+  (void)t; (void)n;
+  TermWatch *w = ud;
+  w->meta->status.unseen = true;
+  changed(w, TERM_NOTIFY, ST_NONE);
+}
+
+bool term_watch(GhosttyTerminal t, TermWatch *w) {
+  static const struct { GhosttyTerminalOption opt; const void *fn; } callbacks[] = {
+    { GHOSTTY_TERMINAL_OPT_TITLE_CHANGED, (const void *)on_title },
+    { GHOSTTY_TERMINAL_OPT_PROGRAM_STATUS, (const void *)on_status },
+    { GHOSTTY_TERMINAL_OPT_PROGRESS_REPORT, (const void *)on_progress },
+    { GHOSTTY_TERMINAL_OPT_SEMANTIC_PROMPT, (const void *)on_prompt },
+    { GHOSTTY_TERMINAL_OPT_DESKTOP_NOTIFICATION, (const void *)on_notify },
+  };
+  if (ghostty_terminal_set(t, GHOSTTY_TERMINAL_OPT_USERDATA, w) != GHOSTTY_SUCCESS) return false;
+  for (size_t i = 0; i < sizeof callbacks / sizeof callbacks[0]; i++)
+    if (ghostty_terminal_set(t, callbacks[i].opt, callbacks[i].fn) != GHOSTTY_SUCCESS) return false;
+  return true;
 }

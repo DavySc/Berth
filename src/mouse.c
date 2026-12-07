@@ -1,6 +1,11 @@
 /* mouse.c - clicks on chrome, divider dragging, selection, wheel, and mouse
  * reporting to programs that ask for it (hold Shift to select anyway). */
-#include "berth.h"
+#include "mouse.h"
+#include "app.h"
+#include "copymode.h"
+#include "find.h"
+#include "input.h"
+#include "render.h"
 #include "term.h"
 #include "text.h"
 #include <windowsx.h>
@@ -293,7 +298,7 @@ static void focus_pane(Pane *p) {
   if (cur_tab()->focus == p->id) return;
   cur_tab()->focus = p->id;
   pane_lock(p);
-  status_seen(&p->status);
+  status_seen(&p->meta.status);
   pane_unlock(p);
   app_redraw();
 }

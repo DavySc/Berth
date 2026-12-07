@@ -361,7 +361,7 @@ static void window_reads(int conn) {
       break;
     case MSG_PANE: {
       tell("window %d reads pane %u", conn, m.id);
-      static PaneState state;
+      static PaneMeta state;
       if (!wire_state(m.data, m.len, &state)) { broke("SAME", "bad pane state"); break; }
       Copy *c = new_copy(w, (int)m.id, m.cols, m.rows);
       if (c) c->exited = m.exited != 0;

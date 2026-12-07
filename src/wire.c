@@ -85,7 +85,7 @@ bool wire_parse(uint8_t type, const uint8_t *p, size_t n, WireMsg *m) {
         m->cell_w = get16(q + 4);
         m->cell_h = get16(q + 6);
         /* a terminal this size is the most the window will ever ask for */
-        if (m->cols < 1 || m->cols > 1000 || m->rows < 1 || m->rows > 500 ||
+        if (m->cols < 1 || m->cols > TERM_MAX_COLS || m->rows < 1 || m->rows > TERM_MAX_ROWS ||
             m->cell_w < 1 || m->cell_w > 512 || m->cell_h < 1 || m->cell_h > 512)
           return false;
         break;
@@ -104,7 +104,7 @@ bool wire_parse(uint8_t type, const uint8_t *p, size_t n, WireMsg *m) {
   return true;
 }
 
-/* ------------------------------------------------------------------ PaneState
+/* ------------------------------------------------------------------ PaneMeta
  *   u16 title length, that many u16 units
  *   u8  progress + 1        u8 unseen        u8 records
  *   each: u8 state, u8 kind, u8 progress + 1, then id, app, title, msg,
@@ -116,11 +116,11 @@ static uint8_t *put_text(uint8_t *p, const char *s, size_t cap) {
   return p + n;
 }
 
-size_t wire_state_put(const PaneState *s, uint8_t out[WIRE_MAX_STATE]) {
+size_t wire_state_put(const PaneMeta *s, uint8_t out[WIRE_MAX_STATE]) {
   uint16_t units = 0;
   while (units < 255 && s->title[units]) units++;
   uint8_t *p = put16(out, units);
-  for (uint16_t i = 0; i < units; i++) p = put16(p, s->title[i]);
+  for (uint16_t i = 0; i < units; i++) p = put16(p, (uint16_t)s->title[i]);
   *p++ = (uint8_t)(s->progress + 1);
   *p++ = s->status.unseen ? 1 : 0;
   *p++ = (uint8_t)s->status.count;
@@ -168,7 +168,7 @@ static void take_text(Reader *r, char *out, size_t cap) {
   out[n] = 0;
 }
 
-bool wire_state(const uint8_t *p, size_t n, PaneState *out) {
+bool wire_state(const uint8_t *p, size_t n, PaneMeta *out) {
   Reader r = { p, n, p != NULL };
   memset(out, 0, sizeof *out);
   uint16_t units = get16(take(&r, 2));

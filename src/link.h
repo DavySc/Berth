@@ -2,7 +2,10 @@
  *
  * Sending only queues (a thread writes), so neither the UI thread nor a pty
  * reader ever blocks on the other process. Receiving blocks and is done by one
- * thread at a time. */
+ * thread at a time.
+ *
+ * Thread: any may send; one at a time receives.  Locks: its own.
+ * Owns: the pipe handle and what is queued for it. */
 #ifndef BERTH_LINK_H
 #define BERTH_LINK_H
 

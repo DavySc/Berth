@@ -4,7 +4,10 @@
  * through the same changes in the same order, so every change goes through here,
  * where the simulator (tests/sim.c) exercises it against session.c.
  *
- * Pure: no Windows. Thread: the caller holds whatever guards the terminal. */
+ * Pure: no Windows.
+ *
+ * Thread: whoever guards the terminal or the MirrorAsk.  Locks: none.
+ * Owns: nothing; borrows both. */
 #ifndef BERTH_MIRROR_H
 #define BERTH_MIRROR_H
 

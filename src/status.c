@@ -85,3 +85,8 @@ const char *status_name(StatusState st) {
   static const char *names[] = { "", "idle", "done", "working", "error", "blocked" };
   return (unsigned)st < 6u ? names[st] : "";
 }
+
+void pane_meta_end(PaneMeta *m) {
+  status_end_of_program(&m->status);
+  m->progress = -1;
+}

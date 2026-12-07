@@ -1,4 +1,7 @@
-/* glyph.h - fonts, and the cache that rasterizes each glyph once into the atlas. */
+/* glyph.h - fonts, and the cache that rasterizes each glyph once into the atlas.
+ *
+ * Thread: UI only.  Locks: none.
+ * Owns: the fonts and which glyph is where in the atlas. */
 #ifndef GLYPH_H
 #define GLYPH_H
 
@@ -19,6 +22,9 @@ const Glyph *glyph_dot(int diameter);
 /* The atlas ran out of room: call glyph_reset() and build the frame again. */
 bool glyph_overflowed(void);
 void glyph_reset(void);
+
+void fonts_init(void);   /* enumerate installed fonts */
+void fonts_update(void); /* after the font settings change */
 
 int glyph_underline_y(void);
 int glyph_ui_height(void);

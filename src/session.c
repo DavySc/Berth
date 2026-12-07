@@ -7,16 +7,14 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define PANES 64
 #define PANE_ID_MAX 999999999u
 
 typedef struct {
   int id;
   Session *session; /* for the terminal's callbacks */
   GhosttyTerminal term;
-  wchar_t title[256];
-  StatusSet status;
-  int progress;
+  PaneMeta meta;
+  TermWatch watch;
   bool exited;
   uint32_t exit_code;
   int cols, rows;
@@ -24,7 +22,7 @@ typedef struct {
 
 struct Session {
   SessionIo io;
-  Pane *pane[PANES]; /* non-NULL: complete, and its program was started */
+  Pane *pane[MAX_PANES]; /* non-NULL: complete, and its program was started */
   int next_id;
   Settings set;
   char layout[WORKSPACE_MAX_TEXT];
@@ -36,7 +34,6 @@ struct Session {
   int waiting;       /* the next window, until the closed one's end arrives */
 
   bool quit, had_view;
-  PaneState state;                    /* room to build a message in */
   uint8_t encoded[WIRE_MAX_STATE];
 };
 
@@ -52,43 +49,19 @@ static void view_send(Session *s, const WireMsg *m, const void *data, size_t len
 }
 
 /* ------------------------------------------------------------------ terminal callbacks */
+static Pane *owner_of(void *userdata) { return ((TermWatch *)userdata)->owner; }
+
 static void on_write_pty(GhosttyTerminal t, void *ud, const uint8_t *data, size_t len) {
   (void)t;
-  Pane *p = ud;
+  Pane *p = owner_of(ud);
   p->session->io.input(p->session->io.ctx, p->id, data, len);
-}
-
-static void on_title(GhosttyTerminal t, void *ud) { term_title(t, ((Pane *)ud)->title, 256); }
-
-static void on_status(GhosttyTerminal t, void *ud, const GhosttyTerminalProgramStatus *r) {
-  (void)t;
-  StatusReport rep;
-  if (term_status_report(r, &rep)) status_apply(&((Pane *)ud)->status, &rep);
-}
-
-static void on_progress(GhosttyTerminal t, void *ud, const GhosttyTerminalProgressReport *r) {
-  (void)t;
-  ((Pane *)ud)->progress = term_progress(r);
-}
-
-static void on_prompt(GhosttyTerminal t, void *ud, const GhosttyTerminalSemanticPrompt *ev) {
-  (void)t;
-  Pane *p = ud;
-  if (ev->kind != GHOSTTY_SEMANTIC_PROMPT_PROMPT_START) return;
-  status_end_of_program(&p->status);
-  p->progress = -1;
-}
-
-static void on_notify(GhosttyTerminal t, void *ud, const GhosttyTerminalDesktopNotification *n) {
-  (void)t; (void)n;
-  ((Pane *)ud)->status.unseen = true;
 }
 
 /* Only the reply is ours; the window does the writing from the same output.
  * With no window there is no clipboard to write to. */
 static void on_clipboard(GhosttyTerminal t, void *ud, const GhosttyClipboardWrite *w) {
   (void)t;
-  const Session *s = ((Pane *)ud)->session;
+  const Session *s = owner_of(ud)->session;
   GhosttyClipboardWriteReply reply = GHOSTTY_INIT_SIZED(GhosttyClipboardWriteReply);
   reply.result = s->set.clipboard_write && s->view ? GHOSTTY_CLIPBOARD_WRITE_RESULT_SUCCESS
                                                    : GHOSTTY_CLIPBOARD_WRITE_RESULT_DENIED;
@@ -102,7 +75,7 @@ static GhosttyString on_xtversion(GhosttyTerminal t, void *ud) {
 
 static bool on_color_scheme(GhosttyTerminal t, void *ud, GhosttyColorScheme *out) {
   (void)t;
-  *out = term_color_scheme(&((Pane *)ud)->session->set);
+  *out = term_color_scheme(&owner_of(ud)->session->set);
   return true;
 }
 
@@ -123,7 +96,7 @@ static bool on_size(GhosttyTerminal t, void *ud, GhosttySizeReportSize *out) {
 
 /* ------------------------------------------------------------------ panes */
 static int slot_of(const Session *s, uint32_t id) {
-  for (int i = 0; i < PANES; i++)
+  for (int i = 0; i < MAX_PANES; i++)
     if (s->pane[i] && (uint32_t)s->pane[i]->id == id) return i;
   return -1;
 }
@@ -139,7 +112,7 @@ static void free_pane(Pane *p) {
 }
 
 static void remove_pane(Session *s, int slot) {
-  ASSERT(slot >= 0 && slot < PANES && s->pane[slot]);
+  ASSERT(slot >= 0 && slot < MAX_PANES && s->pane[slot]);
   Pane *p = s->pane[slot];
   s->pane[slot] = NULL;
   s->io.end(s->io.ctx, p->id);
@@ -149,17 +122,13 @@ static void remove_pane(Session *s, int slot) {
 static bool set_callbacks(Pane *p) {
   static const struct { GhosttyTerminalOption opt; const void *fn; } callbacks[] = {
     { GHOSTTY_TERMINAL_OPT_WRITE_PTY, (const void *)on_write_pty },
-    { GHOSTTY_TERMINAL_OPT_TITLE_CHANGED, (const void *)on_title },
-    { GHOSTTY_TERMINAL_OPT_PROGRAM_STATUS, (const void *)on_status },
-    { GHOSTTY_TERMINAL_OPT_PROGRESS_REPORT, (const void *)on_progress },
-    { GHOSTTY_TERMINAL_OPT_SEMANTIC_PROMPT, (const void *)on_prompt },
-    { GHOSTTY_TERMINAL_OPT_DESKTOP_NOTIFICATION, (const void *)on_notify },
     { GHOSTTY_TERMINAL_OPT_CLIPBOARD_WRITE, (const void *)on_clipboard },
     { GHOSTTY_TERMINAL_OPT_XTVERSION, (const void *)on_xtversion },
     { GHOSTTY_TERMINAL_OPT_COLOR_SCHEME, (const void *)on_color_scheme },
     { GHOSTTY_TERMINAL_OPT_SIZE, (const void *)on_size },
   };
-  bool ok = ghostty_terminal_set(p->term, GHOSTTY_TERMINAL_OPT_USERDATA, p) == GHOSTTY_SUCCESS;
+  p->watch = (TermWatch){ .meta = &p->meta, .owner = p };
+  bool ok = term_watch(p->term, &p->watch);
   for (size_t i = 0; ok && i < sizeof callbacks / sizeof callbacks[0]; i++)
     ok = ghostty_terminal_set(p->term, callbacks[i].opt, callbacks[i].fn) == GHOSTTY_SUCCESS;
   size_t keep = TERM_CONTINUATION_MAX;
@@ -169,7 +138,7 @@ static bool set_callbacks(Pane *p) {
 /* The caller has checked that no pane has this id. */
 static bool new_pane(Session *s, const WireMsg *m) {
   int slot = -1;
-  for (int i = 0; i < PANES; i++)
+  for (int i = 0; i < MAX_PANES; i++)
     if (!s->pane[i]) { slot = i; break; }
   if (slot < 0 || !m->id || m->id > PANE_ID_MAX) return false;
   /* wire_parse has checked both lengths */
@@ -184,9 +153,9 @@ static bool new_pane(Session *s, const WireMsg *m) {
   if (!p) return false;
   p->id = (int)m->id;
   p->session = s;
-  p->progress = -1;
-  term_program_title(cmd, p->title, 256);
-  p->cols = m->cols < 2 ? 2 : m->cols;
+  p->meta.progress = -1;
+  term_program_title(cmd, p->meta.title, PANE_TITLE_MAX);
+  p->cols = m->cols < TERM_MIN_COLS ? TERM_MIN_COLS : m->cols;
   p->rows = m->rows;
   if (ghostty_terminal_new(NULL, &p->term, (uint16_t)p->cols, (uint16_t)p->rows) != GHOSTTY_SUCCESS) {
     free(p);
@@ -209,7 +178,7 @@ static bool new_pane(Session *s, const WireMsg *m) {
  * with the window open. */
 static void reap(Session *s) {
   if (s->view || s->set.on_exit != EXIT_CLOSE) return;
-  for (int i = 0; i < PANES; i++)
+  for (int i = 0; i < MAX_PANES; i++)
     if (s->pane[i] && s->pane[i]->exited && s->pane[i]->exit_code == 0) remove_pane(s, i);
 }
 
@@ -222,7 +191,7 @@ static void apply_config(Session *s, const uint8_t *text, size_t len) {
   bool colors = old.theme != new.theme;
   bool cursor = old.cursor_style != new.cursor_style || old.cursor_blink != new.cursor_blink;
   if (!colors && !cursor) return;
-  for (int i = 0; i < PANES; i++)
+  for (int i = 0; i < MAX_PANES; i++)
     if (s->pane[i]) term_apply_settings(s->pane[i]->term, &s->set, cursor);
 }
 
@@ -236,14 +205,10 @@ static void welcome(Session *s, int conn, uint32_t status) {
 static void send_pane(Session *s, const Pane *p) {
   uint8_t *snapshot = NULL;
   size_t len = 0;
-  memset(&s->state, 0, sizeof s->state);
-  memcpy(s->state.title, p->title, sizeof s->state.title);
-  s->state.progress = p->progress;
-  s->state.status = p->status;
   WireMsg m = { .type = MSG_PANE, .id = (uint32_t)p->id, .cols = (uint16_t)p->cols,
                 .rows = (uint16_t)p->rows, .cell_w = 1, .cell_h = 1,
                 .exited = p->exited, .value = p->exit_code };
-  view_send(s, &m, s->encoded, wire_state_put(&s->state, s->encoded));
+  view_send(s, &m, s->encoded, wire_state_put(&p->meta, s->encoded));
   /* Fails only inside an unfinished sequence longer than we track; the window
    * then starts from a blank screen and the program's next output. */
   if (ghostty_snapshot_encode_alloc(p->term, NULL, &snapshot, &len) == GHOSTTY_SUCCESS) {
@@ -258,7 +223,7 @@ static void send_pane(Session *s, const Pane *p) {
 static void attach_next(Session *s) {
   ASSERT(s->view && s->attaching);
   const Pane *next = NULL;
-  for (int i = 0; i < PANES; i++) {
+  for (int i = 0; i < MAX_PANES; i++) {
     const Pane *p = s->pane[i];
     if (p && p->id > s->sent_up_to && (!next || p->id < next->id)) next = p;
   }
@@ -321,7 +286,7 @@ static void detach(Session *s) {
 /* The window's copy changes size only when told to here, so that it does so
  * between the same two bytes of output as this terminal. */
 static void resize(Session *s, Pane *p, const WireMsg *m) {
-  int cols = m->cols < 2 ? 2 : m->cols;
+  int cols = m->cols < TERM_MIN_COLS ? TERM_MIN_COLS : m->cols;
   if (ghostty_terminal_resize(p->term, (uint16_t)cols, m->rows, m->cell_w, m->cell_h) == GHOSTTY_SUCCESS) {
     if (cols != p->cols || m->rows != p->rows) s->io.resize(s->io.ctx, p->id, cols, m->rows);
     p->cols = cols;
@@ -365,7 +330,7 @@ static void request(Session *s, const WireMsg *m) {
       break;
     case MSG_BUSY: {
       uint32_t busy = 0;
-      for (int i = 0; i < PANES; i++)
+      for (int i = 0; i < MAX_PANES; i++)
         if (s->pane[i] && s->io.busy(s->io.ctx, s->pane[i]->id)) busy++;
       WireMsg r = { .type = MSG_BUSY_REPLY, .value = busy };
       view_send(s, &r, NULL, 0);
@@ -416,8 +381,7 @@ void session_exited(Session *s, int pane, uint32_t code) {
   if (!p) return;
   p->exited = true;
   p->exit_code = code;
-  status_end_of_program(&p->status);
-  p->progress = -1;
+  pane_meta_end(&p->meta);
   if (streams(s, p)) {
     WireMsg m = { .type = MSG_EXITED, .id = (uint32_t)p->id, .value = code };
     view_send(s, &m, NULL, 0);
@@ -437,7 +401,7 @@ Session *session_new(const SessionIo *io) {
 
 void session_free(Session *s) {
   if (!s) return;
-  for (int i = 0; i < PANES; i++)
+  for (int i = 0; i < MAX_PANES; i++)
     if (s->pane[i]) remove_pane(s, i);
   free(s);
 }
@@ -447,7 +411,7 @@ bool session_quit(const Session *s) { return s->quit; }
 bool session_had_view(const Session *s) { return s->had_view; }
 
 bool session_empty(const Session *s) {
-  for (int i = 0; i < PANES; i++)
+  for (int i = 0; i < MAX_PANES; i++)
     if (s->pane[i]) return false;
   return !s->view;
 }
@@ -459,7 +423,7 @@ GhosttyTerminal session_terminal(const Session *s, int pane) {
 
 int session_panes(const Session *s, int *ids, int cap) {
   int n = 0;
-  for (int i = 0; i < PANES && n < cap; i++)
+  for (int i = 0; i < MAX_PANES && n < cap; i++)
     if (s->pane[i]) ids[n++] = s->pane[i]->id;
   return n;
 }

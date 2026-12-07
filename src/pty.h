@@ -1,5 +1,8 @@
 /* pty.h - one program in a pseudo console: ConPTY, process, job object, a reader
- * thread and a writer thread. Used by the session host. */
+ * thread and a writer thread. Used by the session host.
+ *
+ * Thread: any may write or resize; two threads of its own read and write.
+ * Locks: its own.  Owns: the pseudo console, the process and its job. */
 #ifndef BERTH_PTY_H
 #define BERTH_PTY_H
 
