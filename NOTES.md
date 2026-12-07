@@ -221,6 +221,9 @@ bounds, the split tree (`layout_check`), atlas bounds.
 
 Found in review and **not fixed**:
 - The start folder travels as a side channel of the settings message.
+- A new window can be told a session is taken while the host is still reading the
+  closed window's connection, and goes to another session. Found with a model
+  (`design/attach_model.py`), not reproduced.
 - Suspected, not reproduced: a low-integrity program creating the pipe name first
   could deny a session; `ESC[0 q` added to the stream at attach could land inside
   an unfinished sequence.
@@ -238,8 +241,11 @@ Found in review and **not fixed**:
   restart (OSC 7577) is not built.
 - Selection and the open palette are not restored. Bells and clipboard writes that
   happen with no window are dropped.
-- Resizing is applied to the window's copy at once and to the host's a moment
-  later; if they ever wrapped differently, reopening shows the host's version.
+- **Bug, reproduced** (`design/resize_divergence.py`): resizing is applied to the
+  window's copy at once and to the host's a moment later, so output in flight is
+  handled at different widths. Text placed from the right edge then differs, and
+  reopening shows the host's version. The fix changes the protocol
+  (`design/restructure.md`).
 - An unfinished escape sequence longer than 1 MiB at attach time gives that pane a
   blank screen until it prints again.
 - Scrollback is held twice (host and window).
