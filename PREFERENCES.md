@@ -27,6 +27,7 @@ For each: **choice**, **how much it matters** (must / nice / skip), **why**.
 | Question | Choice | Matters | Why / notes |
 | --- | --- | --- | --- |
 | Tabs at all? Where? Hidden with one tab? | | | |
+| Line between the tabs and the terminal | yes, a thin one | | |
 | Splits at all, or leave that to the window manager or tmux? | | | |
 | How to tell which pane has focus (dim / border / nothing) | | | |
 | Status bar | | | |

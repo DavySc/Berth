@@ -383,6 +383,14 @@ static void draw_tabbar(const Theme *th) {
     draw_label((Box){ r.x + app_scale(12), top.y, r.w - app_scale(28) - used, top.h }, title,
                active || s.unseen, active ? fg : muted, ALIGN_LEFT);
   }
+
+  /* a hairline on the side of the tab bar that faces the terminal */
+  if (app.set.tab_line) {
+    int t = app_scale(1) > 0 ? app_scale(1) : 1;
+    COLORREF line = mix(bg, fg, 22);
+    if (vertical) draw_fill(bar.x + bar.w - t, bar.y, t, bar.h, line);
+    else draw_fill(bar.x, app.set.tab_bar == TABS_TOP ? bar.y + bar.h - t : bar.y, bar.w, t, line);
+  }
 }
 
 int render_tab_at(int x, int y) {
