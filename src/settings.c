@@ -73,6 +73,7 @@ static SettingDef defs[] = {
   CH(status_bar, "Layout", "Status bar", c_onoff, 1),
 
   CH(keys, "Input", "Keybinding style", c_keys, KEYS_DIRECT),
+  CH(vim_panes, "Input", "Ctrl+W then h j k l switches pane", c_onoff, 1),
   CH(copy_on_select, "Input", "Copy on select", c_onoff, 0),
   CH(right_click, "Input", "Right click", c_rclick, RCLICK_COPY_PASTE),
   CH(ctrl_c, "Input", "Ctrl+C copies a selection", c_onoff, 1),

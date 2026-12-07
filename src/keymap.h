@@ -14,6 +14,10 @@
 
 typedef struct {
   bool leader_pending; /* the next key is a command, tmux style */
+  /* Ctrl+W in a split, held back until the next key says whom it was for */
+  bool window_pending;
+  bool window_released; /* its key came up meanwhile */
+  KeyPress window;
   /* Keys whose press the program did not get. Their releases are not its
    * business either (only the Kitty protocol reports releases). */
   bool kept[256];
@@ -38,6 +42,8 @@ typedef struct {
   Action action;
   /* Ctrl+C: .action only when text is selected, else the key is the program's */
   bool needs_selection;
+  /* KEY_PROGRAM: the program gets the held Ctrl+W (Keymap.window) first */
+  bool held_first;
 } KeyRoute;
 
 KeyRoute keymap_route(Keymap *m, const Settings *s, const KeyPress *k, KeyContext at);

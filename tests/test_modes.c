@@ -146,6 +146,54 @@ static void keys(void) {
   CHECK(keymap_route(&m, &s, &dead, one).action == ACT_SPLIT_DOWN);
 }
 
+/* Ctrl+W h j k l, vim style. */
+static void window_keys(void) {
+  Settings s;
+  settings_defaults(&s);
+  KeyContext one = { 0 }, split = { .split = true }, palette = { .split = true, .palette_open = true };
+  KeyPress w = key(GHOSTTY_KEY_W, CTRL), up = w, ctrl = key(GHOSTTY_KEY_CONTROL_LEFT, CTRL);
+  up.release = true;
+  Keymap m = { 0 };
+  /* one pane: the program's own Ctrl+W */
+  CHECK(keymap_route(&m, &s, &w, one).to == KEY_PROGRAM && !m.window_pending);
+
+  static const struct { char letter; GhosttyKey key; Action want; } moves[] = {
+    { 'h', GHOSTTY_KEY_H, ACT_FOCUS_LEFT }, { 'j', GHOSTTY_KEY_J, ACT_FOCUS_DOWN },
+    { 'k', GHOSTTY_KEY_K, ACT_FOCUS_UP }, { 'l', GHOSTTY_KEY_L, ACT_FOCUS_RIGHT } };
+  for (int i = 0; i < 4; i++) {
+    KeyPress plain = ch(moves[i].letter), held = key(moves[i].key, CTRL);
+    memset(&m, 0, sizeof m);
+    CHECK(keymap_route(&m, &s, &w, split).to == KEY_DROP && m.window_pending);
+    CHECK(keymap_route(&m, &s, &up, split).to == KEY_DROP);
+    KeyRoute r = keymap_route(&m, &s, &plain, split);
+    CHECK(r.to == KEY_ACTION && r.action == moves[i].want && !m.window_pending);
+    keymap_route(&m, &s, &w, split);
+    CHECK(keymap_route(&m, &s, &ctrl, split).to == KEY_DROP && m.window_pending);
+    CHECK(keymap_route(&m, &s, &held, split).action == moves[i].want);
+  }
+
+  /* anything else: the program gets the Ctrl+W it was owed, then the key */
+  KeyPress v = ch('v');
+  memset(&m, 0, sizeof m);
+  keymap_route(&m, &s, &w, split);
+  KeyRoute r = keymap_route(&m, &s, &v, split);
+  CHECK(r.to == KEY_PROGRAM && r.held_first && !m.window_released && m.window.key == GHOSTTY_KEY_W);
+  keymap_route(&m, &s, &w, split);
+  keymap_route(&m, &s, &up, split);
+  r = keymap_route(&m, &s, &v, split);
+  CHECK(r.held_first && m.window_released);
+  /* twice: exactly one is sent */
+  keymap_route(&m, &s, &w, split);
+  r = keymap_route(&m, &s, &w, split);
+  CHECK(r.to == KEY_PROGRAM && !r.held_first && !m.window_pending);
+  /* the palette opened meanwhile: the held key is forgotten */
+  keymap_route(&m, &s, &w, split);
+  CHECK(keymap_route(&m, &s, &v, palette).to == KEY_PALETTE && !m.window_pending);
+  /* switched off */
+  s.vim_panes = 0;
+  CHECK(keymap_route(&m, &s, &w, split).to == KEY_PROGRAM && !m.window_pending);
+}
+
 /* ------------------------------------------------------------------ copy mode and search */
 /* 300 lines of scrollback, then a prompt: what tests\ui\copymode.txt types. */
 static GhosttyTerminal needles(void) {
@@ -541,6 +589,7 @@ static void links(void) {
 
 int main(void) {
   keys();
+  window_keys();
   copying();
   copying_during_output();
   wide_characters();

@@ -158,12 +158,20 @@ void input_key(const KeyPress *given) {
   modes_check();
   Pane *p = focused_pane();
   KeyContext at = { app.palette.open, in_mode(), app.ntabs && layout_count(&cur_tab()->layout) > 1 };
-  bool led = app.keys.leader_pending;
+  bool led = app.keys.leader_pending || app.keys.window_pending;
   KeyRoute r = keymap_route(&app.keys, &app.set, &k, at);
   switch (r.to) {
     case KEY_DROP: break;
     case KEY_PALETTE: palette_key(&k); break;
-    case KEY_PROGRAM: to_program(p, &k); break;
+    case KEY_PROGRAM:
+      if (r.held_first) {
+        KeyPress held = app.keys.window;
+        to_program(p, &held);
+        held.release = true; /* its own release was kept back with it */
+        if (app.keys.window_released) to_program(p, &held);
+      }
+      to_program(p, &k);
+      break;
     case KEY_ACTION:
       if (!act(&r, p)) to_program(p, &k);
       break;
@@ -174,7 +182,7 @@ void input_key(const KeyPress *given) {
       break;
     }
   }
-  if (led || app.keys.leader_pending) app_redraw(); /* the status bar shows it */
+  if (led || app.keys.leader_pending || app.keys.window_pending) app_redraw(); /* the status bar shows it */
 }
 
 void input_text(const wchar_t *s, int n) {
@@ -258,7 +266,7 @@ bool input_message(HWND h, UINT m, WPARAM wp, LPARAM lp) {
       if (m == WM_SYSKEYDOWN) take_chars(h, WM_SYSCHAR, WM_SYSDEADCHAR, &k, &dead);
       else take_chars(h, WM_CHAR, WM_DEADCHAR, &k, &dead);
       if (k.vk == VK_PROCESSKEY) return true; /* the IME is composing */
-      if (dead && !k.ntext && !app.keys.leader_pending) return true;
+      if (dead && !k.ntext && !app.keys.leader_pending && !app.keys.window_pending) return true;
       /* SendInput types a character beyond U+FFFF as two key presses */
       if (k.ntext == 1 && IS_HIGH_SURROGATE(k.text[0])) { pending_high = k.text[0]; return true; }
       if (k.ntext == 1 && IS_LOW_SURROGATE(k.text[0])) {

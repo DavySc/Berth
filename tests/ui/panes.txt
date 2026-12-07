@@ -1,0 +1,42 @@
+# Ctrl+W then h j k l moves between split panes, vim style.
+wait 800
+expect >
+type cls & echo LEFT-PANE
+expect LEFT-PANE
+key Ctrl+Shift+D
+expect >
+type cls & echo RIGHT-PANE
+expect RIGHT-PANE
+forget
+key Ctrl+w
+key h
+expect LEFT-PANE
+key Ctrl+w
+key l
+expect RIGHT-PANE
+# only the focus notices of the two moves reached a program, no keys
+sent \e[O\e[I\e[O\e[I
+# above and below
+key Ctrl+Shift+E
+expect >
+type cls & echo LOWER-PANE
+expect LOWER-PANE
+forget
+key Ctrl+w
+key k
+expect RIGHT-PANE
+key Ctrl+w
+key j
+expect LOWER-PANE
+sent \e[O\e[I\e[O\e[I
+# any other key was the program's all along: it gets the Ctrl+W and the key
+# (the Kitty protocol makes the Ctrl+W readable here)
+feed \e[>1u
+forget
+key Ctrl+w
+sent
+key v
+sent \e[119;5uv
+key Ctrl+w
+key Ctrl+w
+sent \e[119;5u

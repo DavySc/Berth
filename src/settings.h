@@ -20,7 +20,7 @@ typedef struct {
   /* layout */
   int tab_bar, tab_single, tab_label, tab_line, tab_close, divider, inactive_dim, focus_border, status_bar;
   /* input */
-  int keys, copy_on_select, right_click, ctrl_c, ctrl_v, paste_warn, scroll_lines;
+  int keys, vim_panes, copy_on_select, right_click, ctrl_c, ctrl_v, paste_warn, scroll_lines;
   int scrollbar, focus_mouse, hide_mouse, confirm_close;
   /* shell */
   int shell, on_exit, on_close, scrollback, conpty, new_dir, plain_links;

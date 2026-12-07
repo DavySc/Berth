@@ -787,6 +787,7 @@ static LRESULT CALLBACK wndproc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
     case WM_KILLFOCUS:
       app.focused = false;
       app.keys.leader_pending = false;
+      app.keys.window_pending = false;
       app_redraw();
       return 0;
     case WM_APP_OUTPUT:

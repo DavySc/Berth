@@ -209,6 +209,7 @@ static void context_menu(Pane *p, int x, int y) {
 static void button_down(HWND h, GhosttyMouseButton button, int x, int y) {
   last_pos.x = x;
   last_pos.y = y;
+  app.keys.window_pending = false; /* never send a held key to another pane */
   if (drag == DRAG_REPORT) { /* another button while one is down */
     Pane *p = pane_by_id(drag_pane);
     buttons_press(&down, button);
