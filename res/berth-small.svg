@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+  <!-- for 32 px and below: larger in its tile, with wider gaps -->
+  <rect x="0" y="0" width="256" height="256" rx="52" fill="#121216"/>
+  <g>
+    <path fill="#4da3ff" d="M 32 32 L 70 32 L 70 224 L 32 224 Z"/>
+    <path fill="#4da3ff" d="M 96 32 C 160 32 204 62 206 114 L 96 114 Z"/>
+    <path fill="#4da3ff" d="M 96 142 L 226 142 C 224 192 188 224 134 224 L 96 224 Z"/>
+  </g>
+</svg>

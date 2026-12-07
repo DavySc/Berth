@@ -924,7 +924,10 @@ int WINAPI wWinMain(_In_ HINSTANCE inst, _In_opt_ HINSTANCE prev, _In_ PWSTR cmd
   wc.lpfnWndProc = wndproc;
   wc.hInstance = inst;
   wc.hCursor = LoadCursorW(NULL, IDC_IBEAM);
-  wc.hIcon = LoadIconW(NULL, IDI_APPLICATION);
+  /* the large one for Alt+Tab, the small one for the title bar and taskbar */
+  wc.hIcon = LoadIconW(inst, MAKEINTRESOURCEW(1));
+  wc.hIconSm = LoadImageW(inst, MAKEINTRESOURCEW(1), IMAGE_ICON, GetSystemMetrics(SM_CXSMICON),
+                          GetSystemMetrics(SM_CYSMICON), LR_DEFAULTCOLOR);
   wc.lpszClassName = L"Berth";
   if (!RegisterClassExW(&wc)) return 2;
   app.hwnd = CreateWindowExW(0, wc.lpszClassName, L"berth", WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT,

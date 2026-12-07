@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+  <!-- a quay, and a boat moored to it: sail and hull. Together they make a B -->
+  <rect x="8" y="8" width="240" height="240" rx="56" fill="#121216"/>
+  <g>
+    <path fill="#4da3ff" d="M 50 58 C 50 49 56 44 64 44 C 72 44 78 49 78 58 L 78 198 C 78 207 72 212 64 212 C 56 212 50 207 50 198 Z"/>
+    <path fill="#4da3ff" d="M 96 44 C 152 44 190 72 192 120 L 96 120 Z"/>
+    <path fill="#4da3ff" d="M 96 136 L 210 136 C 208 182 176 212 128 212 L 96 212 Z"/>
+  </g>
+</svg>

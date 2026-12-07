@@ -35,10 +35,12 @@ if exist %OUT%\demo-agent.exe ren %OUT%\demo-agent.exe demo-old-%RANDOM%.exe >nu
 fxc /nologo /T vs_4_0 /E vs_main /Vn cell_vs /Fh %OUT%\cell_vs.h src\cell.hlsl >nul || exit /b 1
 fxc /nologo /T ps_4_0 /E ps_main /Vn cell_ps /Fh %OUT%\cell_ps.h src\cell.hlsl >nul || exit /b 1
 
+rc /nologo /fo %OUT%\berth.res res\berth.rc || exit /b 1
+
 set CFLAGS=/nologo /std:c11 /W4 /WX /sdl /utf-8 /MD %OPT% /D_CRT_SECURE_NO_WARNINGS /I vendor\ghostty-vt\include /I %OUT% /Fo%OUT%\ /Fd%OUT%\
 
 cl %CFLAGS% src\main.c src\pane.c src\client.c src\host.c src\link.c src\pty.c src\queue.c src\session.c src\mirror.c src\term.c src\wire.c src\workspace.c src\text.c src\frame.c src\keymap.c src\search.c src\copymode.c src\pointer.c src\urls.c src\modes.c src\input.c src\mouse.c src\render.c src\glyph.c src\gpu.c src\palette.c src\script.c ^
-   src\settings.c src\theme.c src\layout.c src\status.c ^
+   src\settings.c src\theme.c src\layout.c src\status.c %OUT%\berth.res ^
    /Fe%OUT%\berth.exe /link /DEBUG /OPT:REF /OPT:ICF /SUBSYSTEM:WINDOWS user32.lib gdi32.lib usp10.lib dwmapi.lib shell32.lib advapi32.lib d3d11.lib dxguid.lib ^
    vendor\ghostty-vt\lib\ghostty-vt.lib || exit /b 1
 cl %CFLAGS% src\demo_agent.c /Fe%OUT%\demo-agent.exe /link /INCREMENTAL:NO || exit /b 1

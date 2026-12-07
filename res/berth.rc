@@ -1,0 +1,2 @@
+// The icon of berth.exe: Explorer takes the first one, main.c asks for it by number.
+1 ICON "berth.ico"

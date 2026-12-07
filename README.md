@@ -160,6 +160,7 @@ reverse; `tests/layering.py` holds the two lists and checks it.
 | `src/mouse.c` | clicks on tabs and dividers, dragging, reporting the mouse to programs |
 | `src/text.c` | finding addresses and words, checking a reported folder (pure, fuzzed) |
 | `src/main.c` | window, tabs, splits, commands, settings file |
+| `res` | the icon: two drawings and the script that makes `berth.ico` from them |
 | `src/settings.c` | one table drives the palette and the config file |
 | `src/layout.c`, `src/status.c`, `src/workspace.c` | pure logic: split tree, OSC 7501 records, saved layout |
 | `src/check.h`, `src/limits.h` | `ASSERT`: what must never happen, checked in every build; sizes modules share |
