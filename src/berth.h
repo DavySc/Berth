@@ -1,20 +1,15 @@
 /* berth.h - types shared by the Windows parts of the prototype.
  *
- * Threads, per pane:
- *   reader  pty output -> ghostty_terminal_vt_write (holds pane->lock)
- *   writer  drains the input queue into the pty, so nobody ever blocks on it
- * Everything else happens on the UI thread. Rule: never call a UI function while
- * holding pane->lock; record what happened and PostMessage instead. */
+ * Two processes. The window (this) draws; the session host (host.c) owns the
+ * programs, so closing the window leaves them running.
+ * In the window, one thread reads the link to the host and feeds each pane's
+ * terminal; another writes it. Everything else happens on the UI thread. Rule:
+ * never call a UI function while holding a pane lock; record what happened and
+ * PostMessage instead. */
 #ifndef BERTH_H
 #define BERTH_H
 
-#ifndef UNICODE
-#define UNICODE
-#define _UNICODE
-#endif
-#define WIN32_LEAN_AND_MEAN
-#define _WIN32_WINNT 0x0A00
-#include <windows.h>
+#include "win.h"
 #include <ghostty/vt.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -23,13 +18,16 @@
 #include "settings.h"
 #include "status.h"
 #include "theme.h"
+#include "wire.h"
+#include "workspace.h"
 
 #define WM_APP_OUTPUT (WM_APP + 1) /* wParam = pane id: repaint */
 #define WM_APP_META   (WM_APP + 2) /* wParam = pane id: title, status, bell, clipboard */
 #define WM_APP_EXIT   (WM_APP + 3) /* wParam = pane id: the process ended */
+#define WM_APP_FAILED (WM_APP + 4) /* wParam = pane id: the command did not start */
+#define WM_APP_LOST   (WM_APP + 5) /* the session host went away */
 
 #define MAX_PANES 64
-#define MAX_TABS 24
 
 /* ------------------------------------------------------------------ pane */
 typedef struct Pane {
@@ -43,19 +41,8 @@ typedef struct Pane {
   GhosttyRenderStateRowCells cells;
   GhosttyTrackedGridRef anchor;         /* selection start, UI thread under lock */
 
-  /* ConPTY and process */
-  HPCON pc;
-  HANDLE in_w, out_r, proc, job, reader, writer, exit_wait;
-
-  /* input queue */
-  CRITICAL_SECTION qlock;
-  CONDITION_VARIABLE qcv;
-  uint8_t *q;
-  size_t qlen, qcap;
-  bool qstop;
-
   volatile LONG output_posted, meta_posted;
-  volatile LONG output_seq; /* counts reads from the pty */
+  volatile LONG output_seq; /* counts chunks of output */
 
   /* written by callbacks, read by the UI thread: [lock] */
   wchar_t title[256];
@@ -68,31 +55,36 @@ typedef struct Pane {
   ULONGLONG held_since;
 
   /* UI thread only */
-  int cols, rows;
+  int cols, rows, cell_w, cell_h; /* what the host was last told */
   Box box;            /* whole pane area in client pixels */
   Box grid;           /* the character grid inside it */
   bool exited;
+  bool lost;          /* no connection to the host: state unknown */
   DWORD exit_code;
   ULONGLONG bell_until;
 } Pane;
 
 bool pane_create(Pane **out, HWND hwnd, const wchar_t *cmdline, int cols, int rows,
                  int cell_w, int cell_h, const Settings *s);
-void pane_destroy(Pane *p);
+void pane_destroy(Pane *p);     /* forget it here; the program runs on */
+void pane_destroy_all(void);
+void pane_kill(Pane *p);        /* end the program, then forget it */
 Pane *pane_by_id(int id);
+int pane_ids(int *out, int cap); /* oldest first */
+/* a pane the host already has, then its terminal */
+void pane_adopt(HWND hwnd, int id, int cols, int rows, const Settings *s,
+                const PaneState *state, bool exited, DWORD exit_code);
+void pane_restore(Pane *p, const uint8_t *snapshot, size_t len, const Settings *s);
+/* from the link's reader thread */
+void pane_feed(int id, const uint8_t *data, size_t len);
+void pane_report_exit(int id, DWORD code);
 void pane_write(Pane *p, const void *data, size_t len); /* never blocks */
 void pane_resize(Pane *p, int cols, int rows, int cell_w, int cell_h);
-void pane_apply_settings(Pane *p, const Settings *s);   /* colors, cursor defaults */
+void pane_apply_settings(Pane *p, const Settings *s, bool cursor_too); /* colors, cursor */
 void pane_lock(Pane *p);
 void pane_unlock(Pane *p);
 
 /* ------------------------------------------------------------------ app */
-typedef struct {
-  Layout layout;
-  int focus;     /* pane id */
-  bool zoomed;
-} Tab;
-
 typedef struct {
   bool open;
   wchar_t query[64];

@@ -1,0 +1,82 @@
+#include "term.h"
+#include "theme.h"
+
+static GhosttyColorRgb rgb_of(uint32_t c) {
+  return (GhosttyColorRgb){ (uint8_t)(c >> 16), (uint8_t)(c >> 8), (uint8_t)c };
+}
+
+void term_apply_settings(GhosttyTerminal t, const Settings *s, bool cursor_too) {
+  const Theme *th = theme_get(s->theme);
+  GhosttyColorRgb fg = rgb_of(th->fg), bg = rgb_of(th->bg), cur = rgb_of(th->cursor);
+  GhosttyColorRgb pal[256];
+  ghostty_color_palette_default(pal);
+  for (int i = 0; i < 16; i++) pal[i] = rgb_of(th->ansi[i]);
+  GhosttyCursorStyle style = s->cursor_style == CUR_BAR ? GHOSTTY_CURSOR_STYLE_BAR
+                           : s->cursor_style == CUR_UNDERLINE ? GHOSTTY_CURSOR_STYLE_UNDERLINE
+                           : s->cursor_style == CUR_HOLLOW ? GHOSTTY_CURSOR_STYLE_BLOCK_HOLLOW
+                           : GHOSTTY_CURSOR_STYLE_BLOCK;
+  bool blink = s->cursor_blink != 0;
+  ghostty_terminal_set(t, GHOSTTY_TERMINAL_OPT_COLOR_FOREGROUND, &fg);
+  ghostty_terminal_set(t, GHOSTTY_TERMINAL_OPT_COLOR_BACKGROUND, &bg);
+  ghostty_terminal_set(t, GHOSTTY_TERMINAL_OPT_COLOR_CURSOR, &cur);
+  ghostty_terminal_set(t, GHOSTTY_TERMINAL_OPT_COLOR_PALETTE, pal);
+  ghostty_terminal_set(t, GHOSTTY_TERMINAL_OPT_DEFAULT_CURSOR_STYLE, &style);
+  ghostty_terminal_set(t, GHOSTTY_TERMINAL_OPT_DEFAULT_CURSOR_BLINK, &blink);
+  /* DECSCUSR 0 re-applies the new default to the live cursor */
+  if (cursor_too) ghostty_terminal_vt_write(t, (const uint8_t *)"\x1b[0 q", 5);
+}
+
+void term_apply_scrollback(GhosttyTerminal t, const Settings *s) {
+  static const size_t lines[] = { 1000, 10000, 100000, 0 };
+  size_t max_lines = lines[s->scrollback >= 0 && s->scrollback < 4 ? s->scrollback : 1];
+  size_t max_bytes = max_lines ? (size_t)64 * 1024 * 1024 : 0; /* library default is only 10 kB */
+  ghostty_terminal_set(t, GHOSTTY_TERMINAL_OPT_SCROLLBACK_MAX_BYTES, &max_bytes);
+  if (max_lines) ghostty_terminal_set(t, GHOSTTY_TERMINAL_OPT_SCROLLBACK_MAX_LINES, &max_lines);
+}
+
+bool term_status_report(const GhosttyTerminalProgramStatus *r, StatusReport *rep) {
+  *rep = (StatusReport){ 0 };
+  switch (r->state) {
+    case GHOSTTY_PROGRAM_STATUS_STATE_IDLE: rep->state = ST_IDLE; break;
+    case GHOSTTY_PROGRAM_STATUS_STATE_WORKING: rep->state = ST_WORKING; break;
+    case GHOSTTY_PROGRAM_STATUS_STATE_DONE: rep->state = ST_DONE; break;
+    case GHOSTTY_PROGRAM_STATUS_STATE_BLOCKED: rep->state = ST_BLOCKED; break;
+    case GHOSTTY_PROGRAM_STATUS_STATE_ERROR: rep->state = ST_ERROR; break;
+    case GHOSTTY_PROGRAM_STATUS_STATE_CLEAR: rep->state = ST_NONE; break;
+    default: return false;
+  }
+  rep->kind = r->kind == GHOSTTY_PROGRAM_STATUS_KIND_PERMISSION ? SK_PERMISSION
+            : r->kind == GHOSTTY_PROGRAM_STATUS_KIND_QUESTION ? SK_QUESTION
+            : r->kind == GHOSTTY_PROGRAM_STATUS_KIND_AUTH ? SK_AUTH : SK_NONE;
+  rep->progress = r->progress;
+  rep->id = (StatusStr){ (const char *)r->id.ptr, r->id.len };
+  rep->app = (StatusStr){ (const char *)r->app.ptr, r->app.len };
+  rep->title = (StatusStr){ (const char *)r->title.ptr, r->title.len };
+  rep->msg = (StatusStr){ (const char *)r->message.ptr, r->message.len };
+  return true;
+}
+
+void term_title(GhosttyTerminal t, wchar_t *out, int cap) {
+  GhosttyString s = { 0 };
+  if (ghostty_terminal_get(t, GHOSTTY_TERMINAL_DATA_TITLE, &s) != GHOSTTY_SUCCESS) return;
+  size_t len = s.len > 4096 ? 4096 : s.len;
+  /* shorten until it fits; a title does not need to be exact */
+  while (len) {
+    int n = MultiByteToWideChar(CP_UTF8, 0, (const char *)s.ptr, (int)len, out, cap - 1);
+    if (n > 0) { out[n] = 0; return; }
+    len /= 2;
+  }
+  out[0] = 0;
+}
+
+int term_progress(const GhosttyTerminalProgressReport *r) {
+  if (r->state == GHOSTTY_TERMINAL_PROGRESS_STATE_REMOVE) return -1;
+  if (r->state == GHOSTTY_TERMINAL_PROGRESS_STATE_INDETERMINATE) return 101;
+  return r->progress >= 0 && r->progress <= 100 ? r->progress : 101;
+}
+
+GhosttyColorScheme term_color_scheme(const Settings *s) {
+  uint32_t bg = theme_get(s->theme)->bg;
+  unsigned lum = ((bg >> 16) & 255) * 3 + ((bg >> 8) & 255) * 6 + (bg & 255);
+  return lum > 1280 ? GHOSTTY_COLOR_SCHEME_LIGHT : GHOSTTY_COLOR_SCHEME_DARK;
+}

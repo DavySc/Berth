@@ -14,9 +14,31 @@
   built as late as possible and at most one is queued.
 - **Scope**: the handoff's FIRST-PROMPT asked to stop after M0. The request was a
   prototype for discovering preferences, so this goes further on the visible parts
-  (M1 input, M3 taste, M4 status) and leaves the invisible ones (M2, M5) out.
-- One lock per terminal, a reader thread and a writer thread per pane. Input and
-  terminal replies go through a queue so nothing blocks on the pty.
+  (M1 input, M3 taste, M4 status) and left the invisible ones (M2, M5) out. The
+  session half of M5 was added later, on request.
+- One lock per terminal. Input and terminal replies go through queues so nothing
+  blocks on a pty or on the other process.
+
+## Sessions (host and window)
+- **The same exe twice.** `berth.exe --host` has no window and owns each ConPTY,
+  its job and the real terminal. A window keeps a copy of each terminal: a
+  libghostty snapshot on attach, then the same output bytes. Rendering, selection
+  and key encoding did not change.
+- **Only the host answers queries**, so replies work with no window and are never
+  sent twice.
+- **One host per window** (sessions 1 to 8) instead of the handoff's one per user.
+  A second window needed no sharing rules, and a crash takes one window's
+  programs, not all. If you want tabs moved between windows, one host is better.
+- **Framing from PROTOCOL.md, but binary messages instead of JSON**: both ends are
+  one program, so there is no JSON parser to write and fuzz.
+- The pipe carries keystrokes into your shells: DACL for your account only,
+  remote clients rejected, the window checks the pipe's owner and allows the
+  server identification only. An elevated berth uses its own names with a high
+  integrity label.
+- A window that reads slowly slows its programs, as any terminal does; one that
+  stops reading for 10 s is disconnected and the programs carry on.
+- Bump `WIRE_PROTOCOL` when a message changes or libghostty-vt is updated (the
+  snapshot format has its own version).
 
 ## Surprises (things to remember when you write it yourself)
 - libghostty-vt keeps only 10 kB of scrollback unless you raise the limit.
@@ -27,6 +49,14 @@
   from an automation tool.
 - OSC 7501 passes through the in-box ConPTY on Windows 10.0.26100.
 - The in-box ConPTY is the throughput bottleneck (see MEASUREMENTS.md).
+- A snapshot taken inside an escape sequence needs
+  `CONTINUATION_MAX_BYTES` set before the bytes are written.
+- Output keeps arriving while an attach is still sending other panes. The first
+  version dropped it; a flood test with reattaches found 20 missing lines.
+- A synchronous pipe handle cannot read and write at once (reads block writes):
+  the link uses overlapped I/O.
+- A running exe cannot be overwritten but can be renamed; `build.bat` does that,
+  or every rebuild would mean killing your sessions.
 - The handoff's `skeleton/` and prebuilt exes were not run. berth was written
   fresh; the vendored `ghostty-vt.dll` is the one from the handoff.
 
@@ -41,7 +71,21 @@ the DLL), 60 s of fuzzing on the settings parser.
 Renderer: atlas overflow, a title change on every line of a flood, device loss
 (simulated with the `devicelost` command), with `/analyze` and ASan.
 
+Sessions: reattach with tabs, splits, window size; alternate screen (identical
+pixels), agent status that changed while no window existed, programs exiting while
+detached, 69k lines of scrollback, 30k numbered lines with windows attaching and
+leaving (none lost or repeated), two windows at once, `--kill`, rebuild with a
+live session, host killed under a window, junk on the pipe, pipe permissions, an
+incompatible old host, a command that does not start. `/analyze`, ASan on host and
+window, 90 s of fuzzing on the message and layout parsers.
+
 ## NOT tested: try these first
+- **Sessions in daily use**: sleep and resume, hours or days detached, a real
+  full-screen editor across a reattach (only a scripted imitation was)
+- Sessions when elevated, with another user signed in, or started from a tool that
+  puts berth in a job that forbids breaking away (the host would die with it)
+- A window that hangs (the 10 s disconnect), the confirm dialog with
+  `on_close = end-programs`, restoring a maximized window or a missing monitor
 - **Anything that needs a lit screen.** The session was locked while the D3D11
   renderer was built; pictures were read back from the GPU. Run
   `check-screen.bat` for frame pacing, latency and transparency. Transparency
@@ -58,6 +102,15 @@ Renderer: atlas overflow, a title change on every line of a flood, device loss
 - Whether Claude Code or Codex actually send OSC 7501
 
 ## Known limits
+- Sessions end at sign-out or reboot; nothing is saved to disk. Resume after a
+  restart (OSC 7577) is not built.
+- Selection and the open palette are not restored. Bells and clipboard writes that
+  happen with no window are dropped.
+- Resizing is applied to the window's copy at once and to the host's a moment
+  later; if they ever wrapped differently, reopening shows the host's version.
+- An unfinished escape sequence longer than 1 MiB at attach time gives that pane a
+  blank screen until it prints again.
+- Scrollback is held twice (host and window).
 - Status from OSC 9;4 is shown, but there is no screen-scraping fallback for
   agents that report nothing.
 - New tabs and splits start in your home folder, not the current pane's folder.

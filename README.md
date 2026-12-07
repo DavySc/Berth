@@ -17,6 +17,26 @@ your verdicts in [PREFERENCES.md](PREFERENCES.md).
 Needs Visual Studio with the C++ workload. `build.bat test` also runs the unit tests.
 `check-screen.bat` measures frame pacing and latency on your screen.
 
+## Sessions
+
+Closing the window leaves your programs running. Open berth again and the tabs,
+splits, window size, screen contents and scrollback come back.
+
+| You do | What happens |
+| --- | --- |
+| Close the window | Everything keeps running |
+| Close a pane (Ctrl+Shift+W) or exit the shell | That program ends |
+| Open a second window | It gets its own session; reopening picks them up again |
+| `.\build\berth.exe --kill` | Ends every session |
+
+Setting **When the window closes** (`on_close`) switches back to ending
+everything, to compare. Sessions do not survive signing out or restarting Windows.
+
+A background process (`berth.exe --host`) holds the programs. It keeps running
+after you rebuild, so a new window shows your old sessions; changes to the host's
+own code take effect after `--kill`. Its programs have the environment of the
+window that started it.
+
 ## How to explore
 
 1. **Ctrl+Shift+P** opens every setting and command. Type to filter, Left/Right
@@ -52,7 +72,11 @@ select inside programs that use the mouse.
 
 | File | What it teaches |
 | --- | --- |
-| `src/pane.c` | ConPTY, the two threads per terminal, libghostty callbacks, teardown |
+| `src/pty.c` | ConPTY, job object, the reader and writer threads, teardown |
+| `src/host.c` | the session host: owns terminals, snapshot on attach, then live output |
+| `src/client.c`, `src/pane.c` | the window's side: attaching, mirroring each terminal |
+| `src/wire.c`, `src/link.c` | message format; the named pipe, who may open it |
+| `src/term.c` | what host and window both do with a libghostty terminal |
 | `src/render.c` | walking the render state into rectangles and glyphs; tabs, status bar |
 | `src/glyph.c` | fonts, rasterizing once, the atlas cache, box characters |
 | `src/gpu.c`, `src/cell.hlsl` | Direct3D 11: swap chain, one instanced draw, ClearType blending |
@@ -60,11 +84,11 @@ select inside programs that use the mouse.
 | `src/mouse.c` | selection, wheel, mouse reporting, divider dragging |
 | `src/main.c` | window, tabs, splits, commands, settings file |
 | `src/settings.c` | one table drives the palette and the config file |
-| `src/layout.c`, `src/status.c` | pure logic: split tree, OSC 7501 records |
+| `src/layout.c`, `src/status.c`, `src/workspace.c` | pure logic: split tree, OSC 7501 records, saved layout |
 
 ## Not here (on purpose)
 
-A bundled ConPTY, sessions that survive closing the window,
+A bundled ConPTY, restoring sessions after a reboot,
 OSC 7577 resume, a scripting pipe, ligatures, color emoji, inline IME
 composition, search in scrollback, screen reader support. See
 [NOTES.md](NOTES.md) for what has and has not been tested.

@@ -49,7 +49,9 @@ For each: **choice**, **how much it matters** (must / nice / skip), **why**.
 | Default shell | | | |
 | When a program exits | | | |
 | Confirm before closing | | | |
-| Should sessions survive closing the window? (not built here) | | | |
+| Should sessions survive closing the window? (`on_close`) | | | |
+| A second window: its own session, or the same one mirrored? | | | |
+| What should survive a reboot? (nothing does here) | | | |
 
 ## Agents
 Run the fake agent, switch to another tab, and notice what you actually see.

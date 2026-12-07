@@ -488,7 +488,8 @@ static void draw_pane(const Theme *th, Pane *p, bool focused, bool several) {
 
   if (p->exited) {
     wchar_t msg[96];
-    _snwprintf_s(msg, 96, _TRUNCATE, L"  process exited (code %lu) - Enter closes the pane  ", p->exit_code);
+    if (p->lost) wcscpy_s(msg, 96, L"  disconnected from the session host - Enter closes the pane  ");
+    else _snwprintf_s(msg, 96, _TRUNCATE, L"  process exited (code %lu) - Enter closes the pane  ", p->exit_code);
     Box note = { p->box.x + app_scale(8), p->box.y + p->box.h - app_scale(24), text_width(msg, true),
                  glyph_ui_height() };
     draw_fill(note.x, note.y, note.w, note.h, mix(bg, fg, 18));

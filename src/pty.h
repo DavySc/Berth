@@ -1,0 +1,26 @@
+/* pty.h - one program in a pseudo console: ConPTY, process, job object, a reader
+ * thread and a writer thread. Used by the session host. */
+#ifndef BERTH_PTY_H
+#define BERTH_PTY_H
+
+#include "win.h"
+#include <stdbool.h>
+#include <stdint.h>
+
+typedef struct Pty Pty;
+
+typedef struct {
+  void (*output)(void *ctx, const uint8_t *data, size_t len); /* reader thread */
+  void (*exited)(void *ctx, DWORD code);                      /* a pool thread */
+  void *ctx;
+} PtyEvents;
+
+/* *out is set before either callback can run. On failure *out is NULL. */
+bool pty_start(Pty **out, const wchar_t *cmdline, int cols, int rows, PtyEvents events);
+void pty_write(Pty *p, const void *data, size_t len); /* never blocks */
+void pty_resize(Pty *p, int cols, int rows);
+bool pty_busy(Pty *p);  /* the program has children of its own */
+/* Kills the whole process tree and waits for both threads and callbacks. */
+void pty_close(Pty *p);
+
+#endif

@@ -21,7 +21,7 @@ typedef struct {
   int keys, copy_on_select, right_click, ctrl_c, ctrl_v, paste_warn, scroll_lines;
   int scrollbar, focus_mouse, hide_mouse, confirm_close;
   /* shell */
-  int shell, on_exit, scrollback;
+  int shell, on_exit, on_close, scrollback;
   /* agents and notifications */
   int status_style, status_where, flash, bell, clipboard_write;
 } Settings;
@@ -44,6 +44,7 @@ enum { PASTE_WARN_UNSAFE, PASTE_WARN_NEVER };
 enum { SCROLLBAR_AUTO, SCROLLBAR_ALWAYS, SCROLLBAR_OFF };
 enum { SHELL_PWSH, SHELL_POWERSHELL, SHELL_CMD, SHELL_WSL };
 enum { EXIT_CLOSE, EXIT_KEEP };
+enum { CLOSE_KEEP, CLOSE_END };
 enum { SSTYLE_DOT, SSTYLE_GLYPH, SSTYLE_WORD };
 enum { SWHERE_TAB, SWHERE_TAB_BORDER, SWHERE_TAB_STATUS, SWHERE_ALL };
 enum { FLASH_BLOCKED, FLASH_BLOCKED_DONE, FLASH_OFF };

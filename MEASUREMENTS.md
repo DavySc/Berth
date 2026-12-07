@@ -60,6 +60,24 @@ Measured with the GDI build and a hidden window, so painting is not in it.
 ConPTY delivered about 78 bytes per read. A bundled, newer ConPTY is the obvious
 thing to try; not tested.
 
+## Sessions: before and after moving the programs into a host process
+Screen locked, same caveat as above. "Before" is the build right before the host.
+
+| What | Before | After |
+| --- | --- | --- |
+| Key to present, cmd, median of 200 (3 runs) | 0.54 to 0.59 ms | 0.61 to 0.64 ms |
+| Same, 90th percentile | 0.84 to 1.31 ms | 0.98 to 1.02 ms |
+| Same, worst key | 3 to 13 ms | 11 to 27 ms |
+| 8.7 MB written by a program, median of 3 | 9.8 MB/s | 9.8 MB/s |
+| Open, wait 0.8 s, close (hidden window) | 1.25 s | 1.29 s |
+| Idle memory, one pane (working set / private) | 40 / 69 MB | window 40 / 69, plus host 10 / 5 MB |
+
+With 69,000 lines of scrollback: window 103 / 132 MB, host 74 / 67 MB. Reattaching
+to it took about 0.2 s longer than opening a fresh window. Over 10 idle seconds
+the window used 31 ms of CPU and the host 16 ms; the host alone used none.
+
+The worse maximum latency is one key in 200 and was not investigated.
+
 ## Not measured
 Ghostty itself (no native Windows build), Windows Terminal, true key-to-pixel
 latency, GPU load and power draw, startup time.

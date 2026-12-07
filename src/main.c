@@ -1,6 +1,9 @@
 /* main.c - the window, tabs and splits, commands, and the settings file. */
 #include "berth.h"
+#include "client.h"
 #include "gpu.h"
+#include "host.h"
+#include "link.h"
 #include "script.h"
 #include <dwmapi.h>
 #include <shellapi.h>
@@ -15,6 +18,8 @@ static wchar_t config_path[MAX_PATH];
 static wchar_t exe_dir[MAX_PATH];
 static FILETIME config_time;
 static bool paint_blink_reset;
+static bool private_session; /* an unnamed script run: leave nothing behind */
+static bool end_on_exit;
 
 #define TIMER_UI 1     /* 100 ms: blink, toasts, config reload */
 #define TIMER_SCRIPT 2
@@ -139,6 +144,12 @@ static void apply_window_style(void) {
 }
 
 void app_settings_changed(void) {
+  /* re-applying the cursor overrides what a program chose, so only on change */
+  static int cursor_style = -1, cursor_blink = -1;
+  bool cursor = cursor_style != app.set.cursor_style || cursor_blink != app.set.cursor_blink;
+  cursor_style = app.set.cursor_style;
+  cursor_blink = app.set.cursor_blink;
+  client_config(&app.set);
   render_update_fonts();
   apply_window_style();
   for (int t = 0; t < app.ntabs; t++) {
@@ -146,7 +157,7 @@ void app_settings_changed(void) {
     int n = layout_panes(&app.tab[t].layout, ids, LAYOUT_MAX_PANES);
     for (int i = 0; i < n; i++) {
       Pane *p = pane_by_id(ids[i]);
-      if (p) pane_apply_settings(p, &app.set);
+      if (p) pane_apply_settings(p, &app.set, cursor);
     }
   }
   app_relayout();
@@ -262,7 +273,7 @@ static void split(bool side_by_side, const wchar_t *cmdline) {
   if (layout_count(&t->layout) >= LAYOUT_MAX_PANES) { app_toast(L"Pane limit reached"); return; }
   Pane *p = new_pane(cmdline);
   if (!p) return;
-  if (!layout_split(&t->layout, t->focus, p->id, side_by_side)) { pane_destroy(p); return; }
+  if (!layout_split(&t->layout, t->focus, p->id, side_by_side)) { pane_kill(p); return; }
   t->focus = p->id;
   t->zoomed = false;
   app_relayout();
@@ -276,7 +287,7 @@ static void close_pane(int id) {
     for (int i = 0; i < n; i++) {
       if (ids[i] != id) continue;
       int next = layout_remove(&t->layout, id);
-      pane_destroy(pane_by_id(id));
+      pane_kill(pane_by_id(id));
       if (next) {
         if (t->focus == id) t->focus = next;
         t->zoomed = false;
@@ -293,25 +304,50 @@ static void close_pane(int id) {
   }
 }
 
-/* A shell with children is running something. */
-static bool pane_busy(const Pane *p) {
-  JOBOBJECT_BASIC_ACCOUNTING_INFORMATION info;
-  if (p->exited || !p->job) return false;
-  if (!QueryInformationJobObject(p->job, JobObjectBasicAccountingInformation, &info, sizeof info, NULL)) return false;
-  return info.ActiveProcesses > 1;
+/* ------------------------------------------------------------------ sessions */
+/* Tells the host how the window looks, for the next window. */
+static void save_workspace(void) {
+  static Workspace w;
+  static char text[WORKSPACE_MAX_TEXT];
+  WINDOWPLACEMENT place = { sizeof place };
+  if (!app.ntabs) return;
+  memset(&w, 0, sizeof w);
+  memcpy(w.tab, app.tab, (size_t)app.ntabs * sizeof w.tab[0]);
+  w.ntabs = app.ntabs;
+  w.cur = app.cur;
+  if (app.fullscreen) place = app.restore;
+  else if (!GetWindowPlacement(app.hwnd, &place)) return;
+  w.x = place.rcNormalPosition.left;
+  w.y = place.rcNormalPosition.top;
+  w.w = place.rcNormalPosition.right - place.rcNormalPosition.left;
+  w.h = place.rcNormalPosition.bottom - place.rcNormalPosition.top;
+  w.maximized = place.showCmd == SW_SHOWMAXIMIZED ||
+                (place.showCmd == SW_SHOWMINIMIZED && (place.flags & WPF_RESTORETOMAXIMIZED));
+  client_layout(text, workspace_format(&w, text, sizeof text));
 }
 
-static int busy_panes(void) {
-  int busy = 0;
-  for (int t = 0; t < app.ntabs; t++) {
-    int ids[LAYOUT_MAX_PANES];
-    int n = layout_panes(&app.tab[t].layout, ids, LAYOUT_MAX_PANES);
-    for (int i = 0; i < n; i++) {
-      Pane *p = pane_by_id(ids[i]);
-      if (p && pane_busy(p)) busy++;
-    }
-  }
-  return busy;
+/* Puts back the tabs, splits and window rectangle. Returns whether to maximize. */
+static bool restore_workspace(const Attached *a) {
+  static Workspace w;
+  int ids[MAX_PANES];
+  int n = pane_ids(ids, MAX_PANES);
+  if (!workspace_parse(&w, a->layout, a->layout_len)) memset(&w, 0, sizeof w);
+  workspace_reconcile(&w, ids, n);
+  memcpy(app.tab, w.tab, sizeof app.tab);
+  app.ntabs = w.ntabs;
+  app.cur = w.cur;
+  if (!n || w.w < 200 || w.h < 100) return false;
+  RECT r = { w.x, w.y, w.x + w.w, w.y + w.h };
+  UINT flags = SWP_NOZORDER | SWP_NOACTIVATE;
+  if (!MonitorFromRect(&r, MONITOR_DEFAULTTONULL)) flags |= SWP_NOMOVE; /* that screen is gone */
+  /* rcNormalPosition is in workspace coordinates: SetWindowPlacement takes them back */
+  WINDOWPLACEMENT place = { sizeof place };
+  if (!(flags & SWP_NOMOVE) && GetWindowPlacement(app.hwnd, &place)) {
+    place.rcNormalPosition = r;
+    place.showCmd = SW_HIDE;
+    SetWindowPlacement(app.hwnd, &place);
+  } else SetWindowPos(app.hwnd, NULL, 0, 0, w.w, w.h, flags);
+  return w.maximized;
 }
 
 static void focus_changed(void) {
@@ -563,7 +599,6 @@ static void pane_exited(int id) {
   Pane *p = pane_by_id(id);
   if (!p) return;
   p->exited = true;
-  GetExitCodeProcess(p->proc, &p->exit_code);
   pane_lock(p);
   status_end_of_program(&p->status);
   p->progress_9_4 = -1;
@@ -571,6 +606,18 @@ static void pane_exited(int id) {
   /* a failure stays on screen so you can read it */
   if (app.set.on_exit == EXIT_CLOSE && p->exit_code == 0) close_pane(id);
   else app_redraw();
+}
+
+static void host_lost(void) {
+  int ids[MAX_PANES];
+  int n = pane_ids(ids, MAX_PANES);
+  for (int i = 0; i < n; i++) {
+    Pane *p = pane_by_id(ids[i]);
+    if (p->exited) continue;
+    p->exited = true; /* nothing more will arrive, and input has nowhere to go */
+    p->lost = true;
+  }
+  app_toast(L"Lost the session host. Reopen berth: programs still running are there");
 }
 
 static void ui_tick(void) {
@@ -603,6 +650,7 @@ static void ui_tick(void) {
   had_bell = bell;
   if (now - last_watch >= 1000) { last_watch = now; watch_config(); }
   mouse_tick();
+  save_workspace();
   if (redraw) app_redraw();
 }
 
@@ -673,21 +721,33 @@ static LRESULT CALLBACK wndproc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
       return 0;
     case WM_APP_META: pane_meta((int)wp); return 0;
     case WM_APP_EXIT: pane_exited((int)wp); return 0;
+    case WM_APP_FAILED:
+      fail(L"Could not start the program");
+      close_pane((int)wp);
+      return 0;
+    case WM_APP_LOST: host_lost(); return 0;
     case WM_TIMER:
       if (wp == TIMER_UI) ui_tick();
       else if (wp == TIMER_SCRIPT && !script_tick()) KillTimer(h, TIMER_SCRIPT);
       return 0;
     case WM_CLOSE: {
-      int busy = app.set.confirm_close && !app.scripted ? busy_panes() : 0;
+      /* keeping the programs loses nothing, so there is nothing to confirm */
+      bool end = private_session || app.set.on_close == CLOSE_END;
+      int busy = end && app.set.confirm_close && !app.scripted ? client_busy() : 0;
       if (busy) {
         wchar_t msg[160];
         _snwprintf_s(msg, 160, _TRUNCATE, L"%d pane%ls still running something. Close berth anyway?",
                      busy, busy == 1 ? L" is" : L"s are");
         if (MessageBoxW(h, msg, L"berth", MB_YESNO | MB_ICONQUESTION) != IDYES) return 0;
       }
+      end_on_exit = end;
+      save_workspace();
       DestroyWindow(h);
       return 0;
     }
+    case WM_ENDSESSION:
+      if (wp) save_workspace();
+      return 0;
     case WM_DESTROY:
       PostQuitMessage(app.scripted ? script_exit_code() : 0);
       return 0;
@@ -740,13 +800,19 @@ static void locate_files(const wchar_t *config_override) {
 int WINAPI wWinMain(_In_ HINSTANCE inst, _In_opt_ HINSTANCE prev, _In_ PWSTR cmdline, _In_ int show) {
   (void)prev;
   (void)cmdline;
-  const wchar_t *config = NULL, *script = NULL;
+  const wchar_t *config = NULL, *script = NULL, *session = NULL;
+  bool as_host = false, kill = false;
   int argc = 0;
   wchar_t **argv = CommandLineToArgvW(GetCommandLineW(), &argc);
-  for (int i = 1; argv && i + 1 < argc; i++) {
-    if (wcscmp(argv[i], L"--config") == 0) config = argv[++i];
+  for (int i = 1; argv && i < argc; i++) {
+    if (wcscmp(argv[i], L"--host") == 0) as_host = true;
+    else if (wcscmp(argv[i], L"--kill") == 0) kill = true;
+    else if (i + 1 >= argc) break;
+    else if (wcscmp(argv[i], L"--config") == 0) config = argv[++i];
     else if (wcscmp(argv[i], L"--script") == 0) script = argv[++i];
+    else if (wcscmp(argv[i], L"--session") == 0) session = argv[++i];
   }
+  if (session && !link_session_ok(session)) return 2;
 
   SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
   SetEnvironmentVariableW(L"TERM_PROGRAM", L"berth");
@@ -754,7 +820,15 @@ int WINAPI wWinMain(_In_ HINSTANCE inst, _In_opt_ HINSTANCE prev, _In_ PWSTR cmd
   /* "Ignore Ctrl+C" is inherited. If whatever started us had it set, every shell
    * in berth would be uninterruptible, so clear it before spawning any. */
   SetConsoleCtrlHandler(NULL, FALSE);
+  if (as_host) return session ? host_run(session) : 2;
+  if (kill) { client_kill(session); return 0; }
   app.scripted = script != NULL;
+  static wchar_t own[33];
+  if (script && !session) {
+    _snwprintf_s(own, 33, _TRUNCATE, L"script-%lu", GetCurrentProcessId());
+    session = own;
+    private_session = true;
+  }
   app.last_setting = -1;
   app.cursor_on = true;
   app.focused = true;
@@ -782,11 +856,21 @@ int WINAPI wWinMain(_In_ HINSTANCE inst, _In_opt_ HINSTANCE prev, _In_ PWSTR cmd
   render_update_fonts();
   apply_window_style();
 
-  if (!new_tab(NULL)) return 2;
+  static Attached attached;
+  if (!client_attach(session, app.hwnd, &app.set, &attached)) {
+    fail(L"Could not start or reach the session host");
+    return 2;
+  }
+  app_settings_changed();
+  bool maximize = restore_workspace(&attached);
+  if (app.ntabs) app_relayout();
+  else if (!new_tab(NULL)) return 2;
   if (!app.scripted) {
-    ShowWindow(app.hwnd, show);
+    ShowWindow(app.hwnd, maximize ? SW_SHOWMAXIMIZED : show);
     UpdateWindow(app.hwnd);
-    if (GetFileAttributesW(config_path) == INVALID_FILE_ATTRIBUTES)
+    if (attached.old_host)
+      app_toast(L"Sessions from an older build are still running; berth.exe --kill ends them");
+    else if (GetFileAttributesW(config_path) == INVALID_FILE_ATTRIBUTES)
       app_toast(L"Welcome. Ctrl+Shift+P opens every setting; try the presets first.");
   } else {
     app_relayout();
@@ -797,11 +881,9 @@ int WINAPI wWinMain(_In_ HINSTANCE inst, _In_opt_ HINSTANCE prev, _In_ PWSTR cmd
   int exit_code = 0;
   while (app_step(INFINITE, &exit_code)) {
   }
-  while (app.ntabs) {
-    int ids[LAYOUT_MAX_PANES];
-    int n = layout_panes(&app.tab[--app.ntabs].layout, ids, LAYOUT_MAX_PANES);
-    for (int i = 0; i < n; i++) pane_destroy(pane_by_id(ids[i]));
-  }
+  client_detach(end_on_exit);
+  app.ntabs = 0;
+  pane_destroy_all();
   LocalFree(argv);
   gpu_shutdown();
   return exit_code;

@@ -24,6 +24,7 @@ LIST(c_pwarn, "when-unsafe", "never");
 LIST(c_sbar, "when-scrolled", "always", "off");
 LIST(c_shell, "pwsh", "powershell", "cmd", "wsl");
 LIST(c_exit, "close-pane", "keep-open");
+LIST(c_close, "keep-running", "end-programs");
 LIST(c_scrollback, "1000", "10000", "100000", "off");
 LIST(c_sstyle, "dot", "glyph", "word");
 LIST(c_swhere, "tab", "tab+border", "tab+statusbar", "everywhere");
@@ -75,10 +76,11 @@ static SettingDef defs[] = {
   CH(scrollbar, "Input", "Scrollbar", c_sbar, SCROLLBAR_AUTO),
   CH(focus_mouse, "Input", "Focus follows mouse", c_onoff, 0),
   CH(hide_mouse, "Input", "Hide pointer while typing", c_onoff, 1),
-  CH(confirm_close, "Input", "Confirm closing a busy window", c_onoff, 1),
+  CH(confirm_close, "Input", "Confirm ending busy programs", c_onoff, 1),
 
   CH(shell, "Shell", "Shell for new panes", c_shell, SHELL_PWSH),
   CH(on_exit, "Shell", "When the shell exits", c_exit, EXIT_CLOSE),
+  CH(on_close, "Shell", "When the window closes", c_close, CLOSE_KEEP),
   CH(scrollback, "Shell", "Scrollback lines (new panes)", c_scrollback, 1),
 
   CH(status_style, "Agents", "Agent status looks like", c_sstyle, SSTYLE_DOT),
