@@ -508,6 +508,11 @@ static void draw_tab_flat(const Theme *th, int i, Box r) {
              active || s.unseen, active ? fg : muted, ALIGN_LEFT);
 }
 
+/* One color for every line that separates things, so junctions look joined. */
+static COLORREF line_color(const Theme *th) {
+  return mix(cref(th->bg), cref(th->fg), app.set.ui_style == STYLE_SOFT ? 15 : 22);
+}
+
 static void draw_tabbar(const Theme *th) {
   Box bar = app_tabbar_box();
   ntab_rects = 0;
@@ -535,7 +540,7 @@ static void draw_tabbar(const Theme *th) {
   /* a hairline on the side of the tab bar that faces the terminal */
   if (app.set.tab_line == LINE_ON) {
     int t = hairline();
-    COLORREF line = mix(cref(th->bg), cref(th->fg), soft ? 15 : 22);
+    COLORREF line = line_color(th);
     if (vertical) draw_fill(bar.x + bar.w - t, bar.y, t, bar.h, line);
     else draw_fill(bar.x, app.set.tab_bar == TABS_TOP ? bar.y + bar.h - t : bar.y, bar.w, t, line);
   }
@@ -562,6 +567,67 @@ int render_hover_at(int x, int y) {
   return tab < 0 ? -1 : tab * 2 + (render_tab_close_at(x, y) == tab);
 }
 
+/* The split dividers of the current tab, each run on until it meets another
+ * line or the window's edge. Returns how many. */
+static int divider_boxes(Box out[LAYOUT_MAX_NODES]) {
+  if (!app.ntabs || cur_tab()->zoomed) return 0;
+  const Layout *l = &cur_tab()->layout;
+  Box area = app_pane_area(), card = app_card_box(), tabs = app_tabbar_box(), status = app_statusbar_box();
+  int left = area.x, top = area.y, right = area.x + area.w, bottom = area.y + area.h;
+  if (card.w) { /* to the card's outline */
+    int t = hairline();
+    left = card.x + t;
+    top = card.y + t;
+    right = card.x + card.w - t;
+    bottom = card.y + card.h - t;
+  } else if (status.h && !(tabs.w && app.set.tab_bar == TABS_BOTTOM)) {
+    bottom = status.y + status.h; /* the status bar has no line of its own */
+  }
+  int n = 0;
+  for (int i = 0; i < LAYOUT_MAX_NODES; i++) {
+    const Node *nd = &l->node[i];
+    if (!nd->used || nd->a < 0) continue;
+    Box a = l->node[nd->a].box, b = l->node[nd->b].box, d = nd->box;
+    if (nd->side_by_side) {
+      d.x = a.x + a.w;
+      d.w = b.x - d.x;
+      if (nd->box.y + nd->box.h == area.y + area.h) d.h = bottom - d.y;
+      if (nd->box.y == area.y) { d.h += d.y - top; d.y = top; }
+    } else {
+      d.y = a.y + a.h;
+      d.h = b.y - d.y;
+      if (nd->box.x + nd->box.w == area.x + area.w) d.w = right - d.x;
+      if (nd->box.x == area.x) { d.w += d.x - left; d.x = left; }
+    }
+    out[n++] = d;
+  }
+  return n;
+}
+
+static void draw_dividers(const Theme *th) {
+  Box d[LAYOUT_MAX_NODES];
+  int n = divider_boxes(d);
+  COLORREF c = app.set.divider == DIVIDER_GAP ? mix(cref(th->bg), cref(th->fg), 7) : line_color(th);
+  for (int i = 0; i < n; i++) draw_fill(d[i].x, d[i].y, d[i].w, d[i].h, c);
+}
+
+/* Moves `right` left until [right - width, right] is clear of every divider that
+ * reaches the status bar. */
+static int clear_of_dividers(Box bar, int right, int width, const Box *d, int n) {
+  int gap = app_scale(10);
+  for (int moved = 1, pass = 0; moved && pass <= n; pass++) {
+    moved = 0;
+    for (int i = 0; i < n; i++) {
+      if (d[i].y + d[i].h <= bar.y) continue;
+      if (d[i].x < right + gap && d[i].x + d[i].w > right - width - gap) {
+        right = d[i].x - gap;
+        moved = 1;
+      }
+    }
+  }
+  return right;
+}
+
 static void draw_statusbar(const Theme *th) {
   Box b = app_statusbar_box();
   settings_hint = (Box){ 0 };
@@ -570,6 +636,9 @@ static void draw_statusbar(const Theme *th) {
   bool soft = app.set.ui_style == STYLE_SOFT;
   Ink k = chrome_ink(th);
   draw_fill(b.x, b.y, b.w, b.h, k.base);
+  draw_dividers(th); /* again: they run through this bar */
+  Box lines[LAYOUT_MAX_NODES];
+  int nlines = divider_boxes(lines);
 
   wchar_t info[200] = L"";
   Pane *p = focused_pane();
@@ -591,6 +660,8 @@ static void draw_statusbar(const Theme *th) {
     const wchar_t *keys = L"Ctrl+Shift+P", *word = L"settings";
     int ww = text_width(word, false), kw = text_width(keys, false) + app_scale(12);
     int pad = app_scale(6), w = kw + pad + ww;
+    int all = w + app_scale(20) + text_width(info, false);
+    r.w = clear_of_dividers(b, r.x + r.w, all, lines, nlines) - r.x;
     settings_hint = (Box){ r.x + r.w - w - pad, b.y, w + 2 * pad, b.h };
     bool over = !app.palette.open && box_has(settings_hint, app.hover.x, app.hover.y);
     if (over)
@@ -600,16 +671,23 @@ static void draw_statusbar(const Theme *th) {
     draw_keycap(r.x + r.w - ww - pad, b.y + b.h / 2, keys, over ? k.hover : k.base, k.fg);
     Box left_of = { r.x, b.y, r.w - w - app_scale(20), b.h };
     draw_label(left_of, info, false, k.muted, ALIGN_RIGHT);
-    taken = w + app_scale(20) + text_width(info, false);
+    taken = all;
   } else if (p) {
     wchar_t right[256];
     _snwprintf_s(right, 256, _TRUNCATE, L"%ls    Ctrl+Shift+P  settings", info);
+    r.w = clear_of_dividers(b, r.x + r.w, text_width(right, false), lines, nlines) - r.x;
     draw_label(r, right, false, mix(fg, bg, 30), ALIGN_RIGHT);
     int hint = text_width(L"Ctrl+Shift+P  settings", false);
     settings_hint = (Box){ r.x + r.w - hint, b.y, hint, b.h };
     taken = text_width(right, false);
   }
   r.w -= taken + app_scale(20);
+
+  /* a passing message may cover a divider; the standing status stops at it */
+  bool passing = app.leader_pending || (app.toast[0] && GetTickCount64() < app.toast_until);
+  for (int i = 0; i < nlines && !passing; i++)
+    if (lines[i].y + lines[i].h > b.y && lines[i].x > r.x && lines[i].x - app_scale(10) < r.x + r.w)
+      r.w = lines[i].x - app_scale(10) - r.x;
 
   wchar_t left[512] = L"";
   COLORREF color = mix(fg, bg, 15);
@@ -651,6 +729,10 @@ static void draw_statusbar(const Theme *th) {
       color = cref(th->ansi[3]);
     }
   }
+  if (passing && left[0]) {
+    int w = text_width(left, bold);
+    draw_fill(r.x - app_scale(4), b.y, (w < r.w ? w : r.w) + app_scale(8), b.h, k.base);
+  }
   draw_label(r, left, bold, color, ALIGN_LEFT);
 }
 
@@ -670,7 +752,9 @@ static void draw_pane(const Theme *th, Pane *p, bool focused, bool several) {
 
   int dim = !focused && several ? (app.set.inactive_dim == DIM_SUBTLE ? 22 : app.set.inactive_dim == DIM_STRONG ? 48 : 0) : 0;
   COLORREF bg = cref(th->bg), fg = cref(th->fg);
-  draw_fill(p->box.x, p->box.y, p->box.w, p->box.h, bg);
+  GhosttyRenderStateColors colors = GHOSTTY_INIT_SIZED(GhosttyRenderStateColors);
+  bool have = ghostty_render_state_get(p->rs, GHOSTTY_RENDER_STATE_DATA_COLORS, &colors) == GHOSTTY_SUCCESS;
+  draw_fill(p->box.x, p->box.y, p->box.w, p->box.h, have ? from_rgb(colors.background) : bg);
   draw_grid(p, focused, dim);
 
   if (p->exited) {
@@ -705,9 +789,16 @@ static void draw_pane(const Theme *th, Pane *p, bool focused, bool several) {
     Summary s = { .progress = -1 };
     summarise(p, &s);
     if (s.state == ST_BLOCKED || (s.state > ST_IDLE && s.unseen)) draw_frame(p->box, t * 2, state_color(th, s.state));
-    else if (s.state == ST_WORKING) draw_fill(p->box.x, p->box.y,
-                                         s.progress >= 0 ? p->box.w * s.progress / 100 : p->box.w, t * 2,
-                                         state_color(th, s.state));
+    else if (s.state == ST_WORKING) {
+      /* in a card, run on to the outline rather than stop just short of it */
+      int from = p->box.x, to = p->box.x + p->box.w;
+      Box card = app_card_box(), area = app_pane_area();
+      if (card.w && from == area.x) from = card.x + hairline();
+      if (card.w && to == area.x + area.w) to = card.x + card.w - hairline();
+      draw_fill(from, p->box.y, to - from, t * 2, mix(bg, state_color(th, s.state), 28));
+      draw_fill(from, p->box.y, s.progress >= 0 ? (to - from) * s.progress / 100 : to - from, t * 2,
+                state_color(th, s.state));
+    }
   }
   if (focused && several && app.set.focus_border) draw_frame(p->box, t, cref(th->accent));
   if (GetTickCount64() < p->bell_until) draw_frame(p->box, t * 3, cref(th->ansi[11]));
@@ -727,12 +818,9 @@ static double now_ms(void) {
 
 static void build(int w, int h) {
   const Theme *th = theme_get(app.set.theme);
-  COLORREF divider = mix(cref(th->bg), cref(th->fg), app.set.divider == DIVIDER_GAP ? 7 : 22);
-  Box area = app_pane_area();
   draw_fill(0, 0, w, h, cref(th->bg));
   Box card = app_card_box();
-  if (card.w) draw_panel(card, app_scale(10), cref(th->bg), mix(cref(th->bg), cref(th->fg), 15));
-  draw_fill(area.x, area.y, area.w, area.h, divider);
+  if (card.w) draw_panel(card, app_scale(10), cref(th->bg), line_color(th));
 
   if (app.ntabs) {
     Tab *t = cur_tab();
@@ -744,6 +832,7 @@ static void build(int w, int h) {
       if (p) draw_pane(th, p, ids[i] == t->focus, n > 1 && !t->zoomed);
     }
   }
+  draw_dividers(th);
   draw_tabbar(th);
   draw_statusbar(th);
   if (app.palette.open) palette_paint(w, h, app_scale(app.set.ui_style == STYLE_SOFT ? 28 : 24));

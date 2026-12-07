@@ -3,6 +3,7 @@ rem Usage:  build.bat          release build into build\
 rem         build.bat test     also build and run the unit tests
 rem         build.bat asan     AddressSanitizer build into build-asan\
 rem         build.bat analyze  MSVC static analysis
+rem Pixel check of lines and box characters: python -I tests\check_lines.py
 setlocal
 cd /d "%~dp0"
 
@@ -21,10 +22,12 @@ set OPT=/O2
 if "%1"=="asan" (set OUT=build-asan& set OPT=/Od /Zi /fsanitize=address)
 if "%1"=="analyze" (set OUT=build-analyze& set OPT=/O2 /analyze)
 if not exist %OUT% mkdir %OUT%
-rem A session host may still be running from the last build. A running exe cannot
-rem be overwritten but it can be renamed, so the sessions survive a rebuild.
-del /q %OUT%\berth-old-*.exe >nul 2>nul
+rem A session host or a demo agent may still be running from the last build. A
+rem running exe cannot be overwritten but it can be renamed, so the sessions
+rem survive a rebuild.
+del /q %OUT%\berth-old-*.exe %OUT%\demo-old-*.exe >nul 2>nul
 if exist %OUT%\berth.exe ren %OUT%\berth.exe berth-old-%RANDOM%.exe >nul 2>nul
+if exist %OUT%\demo-agent.exe ren %OUT%\demo-agent.exe demo-old-%RANDOM%.exe >nul 2>nul
 
 fxc /nologo /T vs_4_0 /E vs_main /Vn cell_vs /Fh %OUT%\cell_vs.h src\cell.hlsl >nul || exit /b 1
 fxc /nologo /T ps_4_0 /E ps_main /Vn cell_ps /Fh %OUT%\cell_ps.h src\cell.hlsl >nul || exit /b 1
@@ -36,7 +39,8 @@ cl %CFLAGS% src\main.c src\pane.c src\client.c src\host.c src\link.c src\pty.c s
    /Fe%OUT%\berth.exe /link /SUBSYSTEM:WINDOWS user32.lib gdi32.lib dwmapi.lib shell32.lib advapi32.lib d3d11.lib dxguid.lib ^
    vendor\ghostty-vt\lib\ghostty-vt.lib || exit /b 1
 cl %CFLAGS% src\demo_agent.c /Fe%OUT%\demo-agent.exe || exit /b 1
-copy /Y vendor\ghostty-vt\bin\ghostty-vt.dll %OUT%\ >nul
+rem the DLL is in use while berth runs: copy it only when it differs
+fc /b vendor\ghostty-vt\bin\ghostty-vt.dll %OUT%\ghostty-vt.dll >nul 2>nul || copy /Y vendor\ghostty-vt\bin\ghostty-vt.dll %OUT%\ >nul
 
 if "%1"=="test" (
   cl %CFLAGS% tests\test_core.c src\settings.c src\theme.c src\layout.c src\status.c src\wire.c src\workspace.c /Fe%OUT%\test_core.exe || exit /b 1

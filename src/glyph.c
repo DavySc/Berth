@@ -176,17 +176,73 @@ static void fill(int x, int y, int w, int h, int level) {
   ExtTextOutW(rdc, 0, 0, ETO_OPAQUE, &r, L"", 0, NULL);
 }
 
-/* arms as left,right,up,down; 1 light, 2 heavy */
-static const struct { uint16_t cp; uint8_t l, r, u, d; } box_lines[] = {
-  { 0x2500, 1, 1, 0, 0 }, { 0x2501, 2, 2, 0, 0 }, { 0x2502, 0, 0, 1, 1 }, { 0x2503, 0, 0, 2, 2 },
-  { 0x250C, 0, 1, 0, 1 }, { 0x250F, 0, 2, 0, 2 }, { 0x2510, 1, 0, 0, 1 }, { 0x2513, 2, 0, 0, 2 },
-  { 0x2514, 0, 1, 1, 0 }, { 0x2517, 0, 2, 2, 0 }, { 0x2518, 1, 0, 1, 0 }, { 0x251B, 2, 0, 2, 0 },
-  { 0x251C, 0, 1, 1, 1 }, { 0x2523, 0, 2, 2, 2 }, { 0x2524, 1, 0, 1, 1 }, { 0x252B, 2, 0, 2, 2 },
-  { 0x252C, 1, 1, 0, 1 }, { 0x2533, 2, 2, 0, 2 }, { 0x2534, 1, 1, 1, 0 }, { 0x253B, 2, 2, 2, 0 },
-  { 0x253C, 1, 1, 1, 1 }, { 0x254B, 2, 2, 2, 2 },
-  { 0x2574, 1, 0, 0, 0 }, { 0x2575, 0, 0, 1, 0 }, { 0x2576, 0, 1, 0, 0 }, { 0x2577, 0, 0, 0, 1 },
-  { 0x2578, 2, 0, 0, 0 }, { 0x2579, 0, 0, 2, 0 }, { 0x257A, 0, 2, 0, 0 }, { 0x257B, 0, 0, 0, 2 },
+/* U+2500..U+257F as arms: left | right << 2 | up << 4 | down << 6, where each is
+ * 0 none, 1 light, 2 heavy, 3 double. Generated from the Unicode names. Arcs and
+ * diagonals are 0 and drawn separately. */
+static const uint8_t box_arms[128] = {
+  0x05, 0x0A, 0x50, 0xA0, 0x05, 0x0A, 0x50, 0xA0, /* U+2500 */
+  0x05, 0x0A, 0x50, 0xA0, 0x44, 0x48, 0x84, 0x88, /* U+2508 */
+  0x41, 0x42, 0x81, 0x82, 0x14, 0x18, 0x24, 0x28, /* U+2510 */
+  0x11, 0x12, 0x21, 0x22, 0x54, 0x58, 0x64, 0x94, /* U+2518 */
+  0xA4, 0x68, 0x98, 0xA8, 0x51, 0x52, 0x61, 0x91, /* U+2520 */
+  0xA1, 0x62, 0x92, 0xA2, 0x45, 0x46, 0x49, 0x4A, /* U+2528 */
+  0x85, 0x86, 0x89, 0x8A, 0x15, 0x16, 0x19, 0x1A, /* U+2530 */
+  0x25, 0x26, 0x29, 0x2A, 0x55, 0x56, 0x59, 0x5A, /* U+2538 */
+  0x65, 0x95, 0xA5, 0x66, 0x69, 0x96, 0x99, 0x6A, /* U+2540 */
+  0x9A, 0xA6, 0xA9, 0xAA, 0x05, 0x0A, 0x50, 0xA0, /* U+2548 */
+  0x0F, 0xF0, 0x4C, 0xC4, 0xCC, 0x43, 0xC1, 0xC3, /* U+2550 */
+  0x1C, 0x34, 0x3C, 0x13, 0x31, 0x33, 0x5C, 0xF4, /* U+2558 */
+  0xFC, 0x53, 0xF1, 0xF3, 0x4F, 0xC5, 0xCF, 0x1F, /* U+2560 */
+  0x35, 0x3F, 0x5F, 0xF5, 0xFF, 0x00, 0x00, 0x00, /* U+2568 */
+  0x00, 0x00, 0x00, 0x00, 0x01, 0x10, 0x04, 0x40, /* U+2570 */
+  0x02, 0x20, 0x08, 0x80, 0x09, 0x90, 0x06, 0x60, /* U+2578 */
 };
+
+/* Dashed characters: how many dashes per cell, 0 for the others. */
+static int box_dashes(uint32_t cp) {
+  if (cp >= 0x2504 && cp <= 0x2507) return 3;
+  if (cp >= 0x2508 && cp <= 0x250B) return 4;
+  return cp >= 0x254C && cp <= 0x254F ? 2 : 0;
+}
+
+/* One stroke of one arm. Arms are numbered left, right, up, down and run from
+ * their cell edge to the middle, then `past` beyond the crossing line's centre
+ * (negative: stop short of it), covering that line's thickness `cross`. `off`
+ * moves the stroke sideways, for double lines. Every straight stroke is centred
+ * on (x + w / 2, y + h / 2), which is what makes neighbouring cells meet. */
+static void box_arm(int arm, int x, int y, int w, int h, int t, int off, int past, int cross) {
+  bool horizontal = arm < 2, from_start = arm == 0 || arm == 2;
+  int mid = horizontal ? x + w / 2 : y + h / 2;
+  int side = (horizontal ? y + h / 2 : x + w / 2) + off - t / 2;
+  int lo = horizontal ? x : y, hi = lo + (horizontal ? w : h);
+  if (from_start) hi = mid + past - cross / 2 + cross;
+  else lo = mid - past - cross / 2;
+  if (horizontal) fill(lo, side, hi - lo, t, 255);
+  else fill(side, lo, t, hi - lo, 255);
+}
+
+static void box_joined(const int arm[4], int x, int y, int w, int h, int light) {
+  int heavy = light * 2 + 1;
+  for (int a = 0; a < 4; a++) {
+    if (!arm[a]) continue;
+    /* the two arms crossing this one, and the one continuing it */
+    int p0 = arm[a < 2 ? 2 : 0], p1 = arm[a < 2 ? 3 : 1], opposite = arm[a ^ 1];
+    bool double_cross = p0 == 3 || p1 == 3;
+    int cross = light;
+    if (!double_cross && (p0 == 2 || p1 == 2)) cross = heavy;
+    for (int s = arm[a] == 3 ? -1 : 0; s <= (arm[a] == 3 ? 1 : 0); s += 2) {
+      int past = 0; /* meet in the middle */
+      if (double_cross) {
+        /* a double line turns at the near line on the side that has an arm,
+         * and wraps round to the far line on the side that has none */
+        if (arm[a] == 3) past = (s < 0 ? p0 : p1) ? -light : light;
+        else if (p0 && p1) past = opposite ? 0 : -light;
+        else past = light;
+      }
+      box_arm(a, x, y, w, h, arm[a] == 2 ? heavy : light, s * light, past, cross);
+    }
+  }
+}
 
 /* Draws one block element or line into the cell at (x, y). Returns false for
  * characters left to the font. */
@@ -211,36 +267,47 @@ static bool draw_box(uint32_t cp, int x, int y, int w, int h) {
     }
     return true;
   }
-  int light = app_scale(1) > 0 ? app_scale(1) : 1, heavy = light * 2 + 1;
-  int cx = x + (w - light) / 2, cy = y + (h - light) / 2;
-  if (cp >= 0x256D && cp <= 0x2570) { /* rounded corners */
-    int sx = cp == 0x256D || cp == 0x2570 ? 1 : -1; /* horizontal arm: right or left */
-    int sy = cp <= 0x256E ? 1 : -1;                 /* vertical arm: down or up */
-    int r = (w < h ? w : h) / 2;
-    int ex = sx > 0 ? x + w : x, ey = sy > 0 ? y + h : y;
+  if (cp < 0x2500 || cp > 0x257F) return false;
+  int light = app_scale(1) > 0 ? app_scale(1) : 1;
+  int mx = x + w / 2, my = y + h / 2; /* where every line is centred */
+  if (cp >= 0x256D && cp <= 0x2573) { /* arcs and diagonals */
     HPEN pen = CreatePen(PS_SOLID, light, RGB(255, 255, 255));
     HGDIOBJ old = SelectObject(rdc, pen);
-    MoveToEx(rdc, ex, cy, NULL);
-    LineTo(rdc, cx + sx * r, cy);
-    POINT bez[3] = { { cx + sx * r / 3, cy }, { cx, cy + sy * r / 3 }, { cx, cy + sy * r } };
-    PolyBezierTo(rdc, bez, 3);
-    LineTo(rdc, cx, ey);
+    if (cp <= 0x2570) {
+      int sx = cp == 0x256D || cp == 0x2570 ? 1 : -1; /* horizontal arm: right or left */
+      int sy = cp <= 0x256E ? 1 : -1;                 /* vertical arm: down or up */
+      int r = (w < h ? w : h) / 2;
+      /* LineTo leaves out its last pixel */
+      MoveToEx(rdc, sx > 0 ? x + w - 1 : x, my, NULL);
+      LineTo(rdc, mx + sx * r, my);
+      POINT bez[3] = { { mx + sx * r / 3, my }, { mx, my + sy * r / 3 }, { mx, my + sy * r } };
+      PolyBezierTo(rdc, bez, 3);
+      LineTo(rdc, mx, sy > 0 ? y + h : y - 1);
+    } else {
+      if (cp != 0x2572) { MoveToEx(rdc, x + w, y, NULL); LineTo(rdc, x, y + h); }
+      if (cp != 0x2571) { MoveToEx(rdc, x, y, NULL); LineTo(rdc, x + w, y + h); }
+    }
     SelectObject(rdc, old);
     DeleteObject(pen);
     return true;
   }
-  for (size_t i = 0; i < sizeof box_lines / sizeof box_lines[0]; i++) {
-    if (box_lines[i].cp != cp) continue;
-    int t[4] = { box_lines[i].l, box_lines[i].r, box_lines[i].u, box_lines[i].d };
-    for (int a = 0; a < 4; a++) t[a] = t[a] == 2 ? heavy : t[a] ? light : 0;
-    int mx = x + w / 2, my = y + h / 2;
-    if (t[0]) fill(x, my - t[0] / 2, mx - x + (light + 1) / 2, t[0], 255);
-    if (t[1]) fill(mx - light / 2, my - t[1] / 2, x + w - mx + light / 2, t[1], 255);
-    if (t[2]) fill(mx - t[2] / 2, y, t[2], my - y + (light + 1) / 2, 255);
-    if (t[3]) fill(mx - t[3] / 2, my - light / 2, t[3], y + h - my + light / 2, 255);
+  int packed_arms = box_arms[cp - 0x2500];
+  int arm[4] = { packed_arms & 3, packed_arms >> 2 & 3, packed_arms >> 4 & 3, packed_arms >> 6 & 3 };
+  int dashes = box_dashes(cp);
+  if (dashes) {
+    bool horizontal = arm[0] != 0;
+    int t = (horizontal ? arm[0] : arm[2]) == 2 ? light * 2 + 1 : light;
+    int length = horizontal ? w : h;
+    for (int i = 0; i < dashes; i++) {
+      int from = length * i / dashes, to = length * (i + 1) / dashes;
+      int gap = (to - from) / 3 > 0 ? (to - from) / 3 : 1;
+      if (horizontal) fill(x + from, my - t / 2, to - from - gap, t, 255);
+      else fill(mx - t / 2, y + from, t, to - from - gap, 255);
+    }
     return true;
   }
-  return false;
+  box_joined(arm, x, y, w, h, light);
+  return true;
 }
 
 /* ------------------------------------------------------------------ cache */

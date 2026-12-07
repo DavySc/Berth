@@ -31,6 +31,13 @@
 - Rounded shapes and shadows are one more case in the cell shader, computed from
   the distance to the box. No new draw calls, textures or instance fields.
 
+- **Lines**: a line ends on another line or on the window's edge. Split dividers
+  therefore run on through the status bar, which has no line of its own, and out
+  to the card's outline. Status text moves aside for them.
+- All 128 box-drawing characters are drawn by berth (`box_drawing = builtin`), not
+  by the font, so they join at any line height. Powerline symbols still come from
+  the font and may not fill a tall cell.
+
 ## Sessions (host and window)
 - **The same exe twice.** `berth.exe --host` has no window and owns each ConPTY,
   its job and the real terminal. A window keeps a copy of each terminal: a
@@ -94,6 +101,12 @@ window, 90 s of fuzzing on the message and layout parsers.
 Look: scripted screenshots of all three tab positions, `soft` and `flat`, the
 card, a dark and a light theme, the shaded bars, a 420x300 window; scripted hover
 and clicks on the close button, "New tab" and the settings hint; `/analyze`, ASan.
+
+Lines: `python -I tests\check_lines.py` reads screenshots back and checks that
+split dividers end on something (every tab position, card, status bar, both
+styles) and that box characters reach their cell edges (four line height, spacing
+and size combinations); also under ASan. Not covered by it: joins inside a
+character (looked at once, magnified), display scaling above 100%.
 
 ## NOT tested: try these first
 - **The look with a real mouse and display**: hover while moving (it was scripted),
