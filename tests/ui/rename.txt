@@ -1,0 +1,38 @@
+# A tab keeps the name you give it; empty gives it back to the program.
+wait 800
+expect >
+key Ctrl+Shift+R
+key w
+key e
+key b
+key Enter
+titled web - berth
+# the name stays with its tab
+key Ctrl+Shift+T
+wait 600
+key Ctrl+Shift+R
+key d
+key b
+key Enter
+titled db - berth
+key Ctrl+Tab
+titled web - berth
+key Ctrl+Tab
+titled db - berth
+# Escape leaves it as it was
+key Ctrl+Shift+R
+key x
+key Escape
+titled db - berth
+# a double click on a tab renames it
+click 60 20
+click 60 20
+key Back
+key Back
+key Back
+key a
+key Enter
+titled a - berth
+# and typing reaches the shell again
+type echo STILL-HERE\r
+expect STILL-HERE

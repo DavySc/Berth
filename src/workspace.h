@@ -6,6 +6,7 @@
  *   current N
  *   tab FOCUS ZOOMED TREE          TREE := p ID | v PERMILLE TREE TREE (side by side)
  *                                                | h PERMILLE TREE TREE (stacked)
+ *   name N UNIT...                 only after a tab that was given a name
  *
  * Thread: any; no state.  Locks: none.  Owns: nothing. */
 #ifndef BERTH_WORKSPACE_H
@@ -18,11 +19,13 @@
 
 #define MAX_TABS 24
 #define WORKSPACE_MAX_TEXT 16384
+#define TAB_NAME_MAX 32
 
 typedef struct {
   Layout layout;
   int focus;     /* pane id */
   bool zoomed;
+  wchar_t name[TAB_NAME_MAX]; /* empty: the program's title */
 } Tab;
 
 typedef struct {

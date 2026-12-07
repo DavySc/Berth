@@ -1,0 +1,4 @@
+# args: -d C:\Windows
+wait 800
+expect C:\Windows>
+check tabs=1

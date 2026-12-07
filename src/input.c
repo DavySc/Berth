@@ -4,6 +4,7 @@
 #include "app.h"
 #include "modes.h"
 #include "pointer.h"
+#include "text.h"
 #include <stdlib.h>
 #include <string.h>
 
@@ -384,6 +385,32 @@ static bool bracketed(Pane *p) {
   ghostty_terminal_get(p->term, GHOSTTY_TERMINAL_DATA_MODE, &m);
   pane_unlock(p);
   return m.value;
+}
+
+void input_insert_paths(Pane *p, const wchar_t *const *paths, int n) {
+  static wchar_t line[8192];
+  static char utf8[3 * 8192];
+  static uint8_t out[3 * 8192 + 64];
+  size_t len = 0;
+  int refused = 0;
+  if (p->exited) return;
+  for (int i = 0; i < n; i++) {
+    /* room is kept for the space after it */
+    if (!text_quote_path((const uint16_t *)paths[i], (uint16_t *)line + len, _countof(line) - len - 1)) {
+      refused++;
+      continue;
+    }
+    len += wcslen(line + len);
+    line[len++] = L' ';
+  }
+  if (refused) app_toast(L"%d path%ls too long or unsafe to type; not inserted", refused, refused == 1 ? L"" : L"s");
+  int bytes = len ? WideCharToMultiByte(CP_UTF8, 0, line, (int)len, utf8, sizeof utf8, NULL, NULL) : 0;
+  size_t written = 0;
+  if (bytes <= 0 || ghostty_paste_encode(utf8, (size_t)bytes, bracketed(p), out, sizeof out, &written) !=
+                        GHOSTTY_SUCCESS || written > sizeof out)
+    return;
+  before_typing(p);
+  pane_write(p, out, written);
 }
 
 void input_paste(Pane *p) {

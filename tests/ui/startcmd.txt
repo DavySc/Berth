@@ -1,0 +1,5 @@
+# args: -d C:\Windows -- cmd /k echo "from args" & cd
+wait 800
+expect "from args"
+expect C:\Windows
+check tabs=1

@@ -30,6 +30,28 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
   }
   free(exact);
 
+  /* the bytes as a path and as a command line, both exactly sized */
+  static uint16_t path[256];
+  size_t chars = size - 2 < 255 ? size - 2 : 255;
+  for (size_t i = 0; i < chars; i++)
+    path[i] = data[2 + i] < 0xE0 ? data[2 + i] : (uint16_t)(0x2000 + data[2 + i] - 0xE0);
+  path[chars] = 0;
+  size_t quote_cap = 1 + (size_t)data[0] * 2;
+  uint16_t *quoted = malloc(quote_cap * sizeof *quoted);
+  if (!quoted) return 0;
+  if (text_quote_path(path, quoted, quote_cap)) {
+    size_t len = 0;
+    while (len < quote_cap && quoted[len]) len++;
+    if (len == quote_cap || !len) abort();
+    /* whatever opens a quote closes it, and nothing in between does */
+    if (quoted[0] == '"')
+      for (size_t i = 1; i < len; i++)
+        if ((quoted[i] == '"') != (i == len - 1)) abort();
+  }
+  free(quoted);
+  const uint16_t *rest = text_after_dashes(path);
+  if (rest && !(rest > path && rest < path + chars && *rest && *rest != ' ')) abort();
+
   int room = 1 + data[1] % 32; /* exactly sized, so an overrun is seen */
   uint16_t *wide = malloc((size_t)room * sizeof *wide);
   if (!wide) return 0;

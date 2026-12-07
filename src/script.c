@@ -18,6 +18,7 @@
  *   check K=V   a field of "info"           focus 1|0  of the window
  *   down|up left|middle|right X Y           nudge DX DY (pixels)
  *   capturelost                             unicode HEX  as SendInput types it
+ *   drop X Y PATH|PATH   files dragged there titled TEXT    the window's title
  * Wherever X Y is a position, @COL ROW names the middle of a cell. */
 #include "script.h"
 #include "app.h"
@@ -26,6 +27,7 @@
 #include "input.h"
 #include "mouse.h"
 #include "render.h"
+#include <shlobj_core.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -320,6 +322,28 @@ static bool test_command(const char *cmd, char *arg) {
   } else if (!strcmp(cmd, "nudge")) {
     int dx = 0, dy = 0;
     if (sscanf_s(arg, "%d %d", &dx, &dy) == 2) mouse(WM_MOUSEMOVE, at.x + dx, at.y + dy);
+  } else if (!strcmp(cmd, "titled")) {
+    wchar_t title[300] = L"";
+    GetWindowTextW(app.hwnd, title, 300);
+    same_wide("titled", title, arg);
+  } else if (!strcmp(cmd, "drop")) {
+    /* what the shell hands a window: a header, then the names, each ended */
+    char *paths = strchr(arg, ' ');
+    paths = paths ? strchr(paths + 1, ' ') : NULL;
+    HGLOBAL mem = GlobalAlloc(GMEM_MOVEABLE | GMEM_ZEROINIT, sizeof(DROPFILES) + 2048 * sizeof(wchar_t));
+    DROPFILES *d = mem ? GlobalLock(mem) : NULL;
+    if (paths) *paths++ = 0;
+    if (!d || !paths || !point(arg, &to)) { verdict(false, "drop", "X Y PATH"); return true; }
+    d->pFiles = sizeof *d;
+    d->pt = to;
+    d->fWide = TRUE;
+    wchar_t *names = (wchar_t *)(d + 1);
+    int n = MultiByteToWideChar(CP_UTF8, 0, paths, -1, names, 2046);
+    for (int i = 0; i < n; i++)
+      if (names[i] == L'|') names[i] = 0;
+    GlobalUnlock(mem);
+    paint_now();
+    mouse_message(app.hwnd, WM_DROPFILES, (WPARAM)mem, 0); /* frees it */
   } else if (!strcmp(cmd, "capturelost")) {
     mouse_message(app.hwnd, WM_CAPTURECHANGED, 0, 0);
   } else if (!strcmp(cmd, "unicode")) {

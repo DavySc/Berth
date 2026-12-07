@@ -107,6 +107,9 @@ select inside programs that use the mouse.
 | Search the scrollback | **Ctrl+Shift+F** (leader /), type. Enter or Up goes older, Shift+Enter or Down newer, Esc closes. Upper and lower case ASCII match each other |
 | Select with the keyboard | **Ctrl+Shift+X** (leader [) |
 | Jump between split panes | **Ctrl+W** then **h j k l**. Only while the tab is split. Any other key goes to the program together with the Ctrl+W; Ctrl+W twice sends one (`vim_panes = off` turns it off) |
+| Rename a tab | **Ctrl+Shift+R** (leader ,), or double-click it. An empty name follows the program again |
+| Type a file's path | **Drag the file** onto a pane. It is quoted for cmd and PowerShell, and Enter is left to you |
+| Start in a folder, or with a command | `berth -d FOLDER`, `berth -- ssh me@host`. With programs still running, this adds a tab beside them |
 | Open a web address | **Middle-click** it (hold Shift too inside programs that use the mouse). http and https only. A middle click anywhere else still pastes |
 | A new tab or split where you are | Just open one: cmd and PowerShell panes start in the focused pane's folder |
 

@@ -97,6 +97,7 @@ static void keys(void) {
   CHECK(action(&s, key(GHOSTTY_KEY_TAB, CTRL), one) == ACT_NEXT_TAB);
   CHECK(action(&s, key(GHOSTTY_KEY_TAB, CTRL | SHIFT), one) == ACT_PREV_TAB);
   CHECK(action(&s, key(GHOSTTY_KEY_F11, 0), one) == ACT_FULLSCREEN);
+  CHECK(action(&s, key(GHOSTTY_KEY_R, CTRL | SHIFT), one) == ACT_RENAME_TAB);
   CHECK(action(&s, key(GHOSTTY_KEY_DIGIT_3, ALT), one) == ACT_TAB_1 + 2);
   /* Alt+arrows belong to the shell until the tab is split */
   CHECK(goes_to(&s, key(GHOSTTY_KEY_ARROW_LEFT, ALT), one) == KEY_PROGRAM);

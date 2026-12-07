@@ -206,6 +206,36 @@ static void context_menu(Pane *p, int x, int y) {
   if (cmd) action_run((Action)cmd);
 }
 
+#define DROP_MAX 64
+
+/* Files dragged onto the window go to the pane they were dropped on. */
+static void dropped(HDROP drop) {
+  static wchar_t path[DROP_MAX][MAX_PATH];
+  const wchar_t *paths[DROP_MAX];
+  UINT count = DragQueryFileW(drop, 0xFFFFFFFF, NULL, 0);
+  int n = 0;
+  for (UINT i = 0; i < count && n < DROP_MAX; i++) {
+    UINT len = DragQueryFileW(drop, i, NULL, 0);
+    if (!len || len >= MAX_PATH || !DragQueryFileW(drop, i, path[n], MAX_PATH)) continue;
+    paths[n] = path[n];
+    n++;
+  }
+  POINT at_point = { 0 };
+  DragQueryPoint(drop, &at_point);
+  DragFinish(drop);
+  Pane *p = pane_at(at_point.x, at_point.y);
+  if (!p) p = focused_pane();
+  if (!p || !n) return;
+  if (app.palette.open) palette_close();
+  copy_end(false);
+  find_close();
+  focus_pane(p);
+  app.keys.window_pending = false;
+  input_insert_paths(p, paths, n);
+  if (!app.scripted) SetForegroundWindow(app.hwnd); /* the next key belongs here */
+  app_redraw();
+}
+
 static void button_down(HWND h, GhosttyMouseButton button, int x, int y) {
   last_pos.x = x;
   last_pos.y = y;
@@ -233,6 +263,9 @@ static void button_down(HWND h, GhosttyMouseButton button, int x, int y) {
     else {
       app.cur = tab;
       app_relayout();
+      if (button == GHOSTTY_MOUSE_BUTTON_LEFT &&
+          pointer_click(&clicks, x, y, GetTickCount64(), GetDoubleClickTime(), app.cell_w, app.cell_h) == 2)
+        action_run(ACT_RENAME_TAB);
     }
     app_redraw();
     return;
@@ -419,6 +452,7 @@ bool mouse_message(HWND h, UINT m, WPARAM wp, LPARAM lp) {
     }
     case WM_MOUSELEAVE: hover(-1, -1); return true;
     case WM_MOUSEWHEEL: wheel(h, wp, lp); return true;
+    case WM_DROPFILES: dropped((HDROP)wp); return true;
     case WM_CAPTURECHANGED: capture_lost(); return true;
     default: return false;
   }

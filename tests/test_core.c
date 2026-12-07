@@ -314,6 +314,45 @@ static void test_pane_state(void) {
   CHECK(wire_state(wire, n, &back) && !memcmp(&back, &s, sizeof s));
 }
 
+/* A dropped file may be named anything, and Enter comes next. */
+static void test_dropped(void) {
+  static const struct { const wchar_t *path, *want; } cases[] = {
+    { L"C:\\a\\file.txt", L"C:\\a\\file.txt" },
+    { L"C:\\Program Files", L"\"C:\\Program Files\"" },
+    { L"C:\\it's & (new)", L"\"C:\\it's & (new)\"" },
+    { L"C:\\$(calc).txt", L"'C:\\$(calc).txt'" },
+    { L"C:\\a`b's", L"'C:\\a`b''s'" },
+    { L"C:\\$x\x2019" L"", L"'C:\\$x\x2019" L"\x2019" L"'" },
+    { L"C:\\\x201d" L";calc", L"'C:\\\x201d" L";calc'" },
+    { L"C:\\$x&calc", NULL },
+    { L"C:\\`^", NULL },
+    { L"", NULL },
+  };
+  wchar_t out[128];
+  for (size_t i = 0; i < sizeof cases / sizeof cases[0]; i++) {
+    bool ok = text_quote_path((const uint16_t *)cases[i].path, (uint16_t *)out, 128);
+    CHECK(cases[i].want ? ok && !wcscmp(out, cases[i].want) : !ok);
+  }
+  /* exactly enough room, and one short of it */
+  CHECK(text_quote_path((const uint16_t *)L"a b", (uint16_t *)out, 6));
+  CHECK(!text_quote_path((const uint16_t *)L"a b", (uint16_t *)out, 5));
+
+  static const struct { const wchar_t *line, *want; } lines[] = {
+    { L"berth.exe -d x", NULL },
+    { L"berth.exe -- cmd /k dir", L"cmd /k dir" },
+    { L"-- a", L"a" },
+    { L"\"C:\\a -- b\\berth.exe\" --  \"x y\" z", L"\"x y\" z" },
+    { L"berth.exe -d \"q -- r\"", NULL },
+    { L"berth.exe --dir x --", NULL },
+    { L"berth.exe --session --x", NULL },
+    { L"berth.exe \\\" -- a", L"a" },
+  };
+  for (size_t i = 0; i < sizeof lines / sizeof lines[0]; i++) {
+    const wchar_t *rest = (const wchar_t *)text_after_dashes((const uint16_t *)lines[i].line);
+    CHECK(lines[i].want ? rest && !wcscmp(rest, lines[i].want) : !rest);
+  }
+}
+
 static void test_workspace(void) {
   static Workspace a, b;
   static char text[WORKSPACE_MAX_TEXT], again[WORKSPACE_MAX_TEXT];
@@ -354,6 +393,17 @@ static void test_workspace(void) {
   };
   for (size_t i = 0; i < sizeof bad / sizeof bad[0]; i++)
     CHECK(!workspace_parse(&b, bad[i], strlen(bad[i])) && b.ntabs == 0);
+
+  /* a tab's name comes back as it was given, and only named tabs mention one */
+  a.tab[1].name[0] = 0;
+  wcscpy_s(a.tab[0].name, TAB_NAME_MAX, L"db \x00e9 7\nname 1");
+  n = workspace_format(&a, text, sizeof text);
+  CHECK(n && workspace_parse(&b, text, n) == false); /* no line breaks in a name */
+  wcscpy_s(a.tab[0].name, TAB_NAME_MAX, L"db \x00e9 7");
+  n = workspace_format(&a, text, sizeof text);
+  CHECK(workspace_parse(&b, text, n) && !wcscmp(b.tab[0].name, a.tab[0].name) && !b.tab[1].name[0]);
+  static const char *long_name = "berth-workspace 1 window 0 0 1 1 0 current 0 tab 1 0 p 1 name 32 65";
+  CHECK(!workspace_parse(&b, long_name, strlen(long_name)));
 
   /* a tree deeper than a tab can hold is refused, not overrun */
   size_t m = (size_t)snprintf(text, sizeof text, "berth-workspace 1 window 0 0 1 1 0 current 0 tab 1 0");
@@ -461,6 +511,7 @@ int main(void) {
   test_settings();
   test_wire();
   test_pane_state();
+  test_dropped();
   test_workspace();
   printf("%d checks, %d failures\n", checks, failures);
   return failures ? 1 : 0;

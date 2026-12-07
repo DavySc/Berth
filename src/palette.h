@@ -17,9 +17,12 @@ typedef struct {
   wchar_t query[64];
   int qlen;
   int sel, top;
+  int renaming; /* not 0: the query names the tab holding this pane */
 } Palette;
 
 void palette_open(void);
+/* The panel as a one line editor for a tab's name. */
+void palette_rename(int pane, const wchar_t *now);
 void palette_close(void);
 bool palette_key(const KeyPress *k);
 bool palette_click(int x, int y, bool right);

@@ -231,7 +231,8 @@ static void collect(FrameInput *in, int width, int height) {
   for (int t = 0; t < app.ntabs; t++) {
     const Tab *tab = &app.tab[t];
     tabs[t].status = FRAME_NO_STATUS;
-    tabs[t].title[0] = 0;
+    tabs[t].named = tab->name[0] != 0;
+    wcsncpy_s(tabs[t].title, PANE_TITLE_MAX, tab->name, _TRUNCATE);
     int ids[LAYOUT_MAX_PANES];
     int n = layout_panes(&tab->layout, ids, LAYOUT_MAX_PANES);
     for (int i = 0; i < n; i++) {
@@ -247,7 +248,7 @@ static void collect(FrameInput *in, int width, int height) {
       pane_lock(p);
       frame_summary_add(&own, &p->meta);
       frame_summary_add(&tabs[t].status, &p->meta);
-      if (ids[i] == tab->focus) wcsncpy_s(tabs[t].title, PANE_TITLE_MAX, p->meta.title, _TRUNCATE);
+      if (ids[i] == tab->focus && !tabs[t].named) wcsncpy_s(tabs[t].title, PANE_TITLE_MAX, p->meta.title, _TRUNCATE);
       if (v) read_visible(p, v, spans + (size_t)in->npanes * PANE_SPANS);
       pane_unlock(p);
 

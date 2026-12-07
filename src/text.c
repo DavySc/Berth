@@ -180,3 +180,59 @@ int text_utf16(const uint8_t *s, size_t len, uint16_t *out, int cap) {
   out[n] = 0;
   return n;
 }
+
+static bool one_of(uint16_t c, const char *set) {
+  for (; *set; set++)
+    if (c == (uint16_t)(unsigned char)*set) return true;
+  return false;
+}
+
+/* PowerShell reads the typographic quotes as quotes too. */
+static bool single_quote(uint16_t c) { return c == '\'' || (c >= 0x2018 && c <= 0x201B); }
+
+bool text_quote_path(const uint16_t *path, uint16_t *out, size_t cap) {
+  bool bare = true, expands = false, cmd_syntax = false;
+  size_t n = 0, extra = 0;
+  for (; path[n]; n++) {
+    uint16_t c = path[n];
+    if (c < 0x20 || c == '"') return false; /* not in a Windows file name */
+    bool plain = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
+                 one_of(c, "\\/:._-~");
+    bare = bare && plain;
+    /* inside double quotes PowerShell still reads these */
+    expands = expands || c == '$' || c == '`' || (c >= 0x201C && c <= 0x201E);
+    cmd_syntax = cmd_syntax || one_of(c, "&|<>^"); /* cmd reads these inside single quotes */
+    if (single_quote(c)) extra++;
+  }
+  if (!n || (expands && cmd_syntax)) return false;
+  uint16_t quote = bare ? 0 : expands ? '\'' : '"';
+  if (n + (quote ? 2 : 0) + (quote == '\'' ? extra : 0) + 1 > cap) return false;
+  size_t w = 0;
+  if (quote) out[w++] = quote;
+  for (size_t i = 0; i < n; i++) {
+    out[w++] = path[i];
+    if (quote == '\'' && single_quote(path[i])) out[w++] = path[i]; /* twice means once */
+  }
+  if (quote) out[w++] = quote;
+  out[w] = 0;
+  return true;
+}
+
+const uint16_t *text_after_dashes(const uint16_t *line) {
+  bool quoted = false, start = true;
+  size_t slashes = 0;
+  for (size_t i = 0; line[i]; i++) {
+    uint16_t c = line[i];
+    bool space = c == ' ' || c == '\t';
+    if (!quoted && start && c == '-' && line[i + 1] == '-' &&
+        (!line[i + 2] || line[i + 2] == ' ' || line[i + 2] == '\t')) {
+      const uint16_t *rest = line + i + 2;
+      while (*rest == ' ' || *rest == '\t') rest++;
+      return *rest ? rest : NULL;
+    }
+    if (c == '"' && slashes % 2 == 0) quoted = !quoted; /* \" is a quote character */
+    slashes = c == '\\' ? slashes + 1 : 0;
+    start = !quoted && space;
+  }
+  return NULL;
+}

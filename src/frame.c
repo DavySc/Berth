@@ -364,6 +364,7 @@ static int indicator(Canvas *c, const Summary *s, int right, int mid_y) {
 /* ------------------------------------------------------------------ tab bar */
 /* shells often use their full path as the title: show just the file name */
 static void tab_name(const TabView *t, wchar_t *out, int cap) {
+  if (t->named) { _snwprintf_s(out, (size_t)cap, _TRUNCATE, L"%ls", t->title); return; }
   const wchar_t *slash = wcsrchr(t->title, L'\\');
   const wchar_t *name = slash && slash[1] ? slash + 1 : t->title;
   if (!name[0]) name = L"shell";
@@ -822,7 +823,8 @@ static void palette(Canvas *c, const PaletteView *v) {
   _snwprintf_s(query, 96, _TRUNCATE, L"%ls\x2502", v->query);
   label(c, (Box){ x + pad, y + pad / 2, width - 2 * pad, row_h }, query, false, fg, ALIGN_LEFT);
   if (!v->query[0])
-    label(c, (Box){ x + pad * 2, y + pad / 2, width - 3 * pad, row_h }, L"type to filter", false, muted, ALIGN_LEFT);
+    label(c, (Box){ x + pad * 2, y + pad / 2, width - 3 * pad, row_h }, v->renaming ? L"name for this tab" : L"type to filter",
+          false, muted, ALIGN_LEFT);
   fill(c, x, y + at->header - 1, width, 1, mix(bg, fg, soft ? 14 : 20));
 
   for (int i = 0; i < v->nrows; i++) {
@@ -853,7 +855,9 @@ static void palette(Canvas *c, const PaletteView *v) {
             it->setting ? accent : muted, ALIGN_RIGHT);
   }
   label(c, (Box){ x + pad, y + at->height - at->footer, width - 2 * pad, at->footer },
-        L"\x2191\x2193 pick    \x2190\x2192 change    Ctrl+Shift+B flip    Ctrl+Shift+S save    Esc close", false,
+        v->renaming ? L"Enter rename    Esc cancel"
+                    : L"\x2191\x2193 pick    \x2190\x2192 change    Ctrl+Shift+B flip    Ctrl+Shift+S save    Esc close",
+        false,
         muted, ALIGN_LEFT);
 }
 

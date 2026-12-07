@@ -3,7 +3,8 @@ r"""Runs tests\ui\*.txt, each in its own hidden window and private session.
     python -I tests\run_ui.py [name ...]      BERTH_BUILD=build-asan to pick a build
 
 A script passes when berth exits with 0 (no FAIL in its log). {TMP} and {HOME}
-in a script stand for a scratch folder and the user's profile."""
+in a script stand for a scratch folder and the user's profile. A first line
+"# args: ..." is added to berth's command line."""
 import os, pathlib, subprocess, sys, tempfile
 
 TESTS = pathlib.Path(__file__).resolve().parent
@@ -16,9 +17,11 @@ def run(script, tmp):
     copy = tmp / script.name
     copy.write_text(text, encoding="utf-8")
     log = pathlib.Path(str(copy) + ".log")
+    first = text.split("\n", 1)[0]
+    extra = first[len("# args: "):] if first.startswith("# args: ") else ""
     try:
-        code = subprocess.run([str(EXE), "--config", str(TESTS / "ui" / "test.conf"), "--script", str(copy)],
-                              timeout=180).returncode
+        line = subprocess.list2cmdline([str(EXE), "--config", str(TESTS / "ui" / "test.conf"), "--script", str(copy)])
+        code = subprocess.run(line + " " + extra, timeout=180).returncode
     except subprocess.TimeoutExpired:
         code = "timeout"
     lines = log.read_text(encoding="utf-8", errors="replace").splitlines() if log.exists() else []

@@ -106,6 +106,7 @@ typedef struct {
 typedef struct {
   wchar_t title[PANE_TITLE_MAX]; /* of its focused pane, as the program set it */
   Summary status;                /* of all its panes */
+  bool named;                    /* title is the name you gave the tab */
 } TabView;
 
 /* Where the settings panel is, for a window this size with this many entries. */
@@ -123,6 +124,7 @@ typedef struct {
   const wchar_t *query; /* "" when nothing is typed */
   const PaletteRow *rows; /* the ones in view */
   int nrows, selected;    /* selected: which of those, or -1 */
+  bool renaming;          /* the query is a tab's new name */
 } PaletteView;
 
 typedef struct {

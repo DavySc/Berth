@@ -53,6 +53,7 @@ static Action direct(const KeyPress *k, bool ctrl, bool shift, bool alt, bool sp
       case GHOSTTY_KEY_D: return ACT_SPLIT_RIGHT;
       case GHOSTTY_KEY_E: return ACT_SPLIT_DOWN;
       case GHOSTTY_KEY_Z: return ACT_ZOOM;
+      case GHOSTTY_KEY_R: return ACT_RENAME_TAB;
       case GHOSTTY_KEY_J: return ACT_ATTENTION;
       case GHOSTTY_KEY_TAB: return ACT_PREV_TAB;
       default: break;
@@ -123,6 +124,7 @@ static Action after_leader(const KeyPress *k) {
     case L'n': return ACT_NEXT_TAB;
     case L'p': return ACT_PREV_TAB;
     case L'z': return ACT_ZOOM;
+    case L',': return ACT_RENAME_TAB;
     case L'a': return ACT_ATTENTION;
     case L':': return ACT_PALETTE;
     case L']': return ACT_PASTE;

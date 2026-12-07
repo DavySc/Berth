@@ -56,6 +56,7 @@ void app_redraw(void);
 bool app_step(DWORD timeout, int *exit_code); /* one turn of the main loop */
 void app_relayout(void);          /* recompute pane boxes and resize ptys */
 void app_close_tab(int tab);      /* ends every program in it */
+void app_rename_tab(int pane, const wchar_t *name); /* the tab holding the pane */
 void app_settings_changed(void);  /* re-apply everything */
 void app_change_setting(int i, int dir);
 Box app_pane_area(void);

@@ -22,6 +22,7 @@ static const Command commands[] = {
   { ACT_SPLIT_DOWN, L"Split down", L"Ctrl+Shift+E", L"leader s" },
   { ACT_CLOSE_PANE, L"Close pane", L"Ctrl+Shift+W", L"leader x" },
   { ACT_ZOOM, L"Zoom pane", L"Ctrl+Shift+Z", L"leader z" },
+  { ACT_RENAME_TAB, L"Rename tab", L"Ctrl+Shift+R", L"leader ," },
   { ACT_NEXT_TAB, L"Next tab", L"Ctrl+Tab", L"leader n" },
   { ACT_PREV_TAB, L"Previous tab", L"Ctrl+Shift+Tab", L"leader p" },
   { ACT_ATTENTION, L"Jump to pane that needs you", L"Ctrl+Shift+J", L"leader a" },
@@ -87,6 +88,15 @@ static void add(int setting, Action act, const wchar_t *group, const wchar_t *na
 
 static void build(void) {
   nitems = 0;
+  if (app.palette.renaming) { /* one row that says what Enter will do */
+    Item *it = &items[nitems++];
+    it->setting = -1;
+    it->act = ACT_NONE;
+    wcscpy_s(it->group, 16, L"Tab");
+    wcscpy_s(it->name, 96, app.palette.qlen ? L"Enter: use this name" : L"Enter: follow the program's title");
+    app.palette.sel = app.palette.top = 0;
+    return;
+  }
   for (int i = 0; i < settings_preset_count() && i < 8; i++) {
     wchar_t name[96];
     _snwprintf_s(name, 96, _TRUNCATE, L"Try preset: %hs", settings_preset_name(i));
@@ -106,10 +116,19 @@ static void build(void) {
 
 void palette_open(void) {
   app.palette.open = true;
+  app.palette.renaming = 0;
   app.palette.qlen = 0;
   app.palette.query[0] = 0;
   build();
   app_redraw();
+}
+
+void palette_rename(int pane, const wchar_t *now) {
+  palette_open();
+  app.palette.renaming = pane;
+  wcsncpy_s(app.palette.query, 64, now, _TRUNCATE);
+  app.palette.qlen = (int)wcslen(app.palette.query);
+  build();
 }
 
 void palette_close(void) {
@@ -125,6 +144,11 @@ static void move(int delta) {
 static void activate(int dir) {
   if (app.palette.sel < 0 || app.palette.sel >= nitems) return;
   Item it = items[app.palette.sel];
+  if (app.palette.renaming) {
+    palette_close();
+    app_rename_tab(app.palette.renaming, app.palette.query);
+    return;
+  }
   if (it.setting >= 0) {
     app_change_setting(it.setting, dir);
     return;
@@ -212,5 +236,5 @@ void palette_view(PaletteView *v, int width, int height) {
     }
   }
   *v = (PaletteView){ .at = at, .query = app.palette.qlen ? app.palette.query : L"", .rows = rows, .nrows = n,
-                      .selected = app.palette.sel - app.palette.top };
+                      .selected = app.palette.sel - app.palette.top, .renaming = app.palette.renaming != 0 };
 }

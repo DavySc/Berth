@@ -27,6 +27,16 @@ int text_word(const uint32_t *cells, int n, int x, WordMove move);
  * computer's name. Writes UTF-8 with backslashes. */
 bool text_folder(const char *report, size_t len, const char *host, char *out, size_t cap);
 
+/* A file's path as it may be typed into a shell, whichever of cmd and PowerShell
+ * runs there: bare when that is safe, else quoted. False if it does not fit, or
+ * if no one way of quoting it is safe in both. Dropped files can have any name,
+ * and the next thing pressed is Enter. */
+bool text_quote_path(const uint16_t *path, uint16_t *out, size_t cap);
+
+/* What follows the first "--" argument of a Windows command line, or NULL. The
+ * rest is a command line of its own and keeps its quoting. */
+const uint16_t *text_after_dashes(const uint16_t *line);
+
 /* UTF-8 to UTF-16, always terminated, cut before a character that does not fit.
  * A byte that is not part of a valid sequence becomes U+FFFD. cap >= 1.
  * Returns the number of units written, without the terminator. */

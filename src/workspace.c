@@ -1,4 +1,5 @@
 #include "workspace.h"
+#include <stdint.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -26,6 +27,16 @@ static void put_tree(Out *o, const Layout *l, int n) {
   put_tree(o, l, nd->b);
 }
 
+/* As numbers, so that any name reads back as it was written. */
+static void put_name(Out *o, const wchar_t *name) {
+  int n = 0;
+  while (n < TAB_NAME_MAX - 1 && name[n]) n++;
+  if (!n) return;
+  put(o, "name ", n, 1);
+  for (int i = 0; i < n; i++) put(o, " ", (int)(uint16_t)name[i], 1);
+  put(o, "\n", 0, 0);
+}
+
 size_t workspace_format(const Workspace *w, char *out, size_t cap) {
   if (!cap) return 0;
   Out o = { out, cap, 0, false };
@@ -43,6 +54,7 @@ size_t workspace_format(const Workspace *w, char *out, size_t cap) {
     put(&o, " ", w->tab[t].zoomed, 1);
     put_tree(&o, &w->tab[t].layout, w->tab[t].layout.root);
     put(&o, "\n", 0, 0);
+    put_name(&o, w->tab[t].name);
   }
   return o.full ? 0 : o.len;
 }
@@ -135,6 +147,10 @@ bool workspace_parse(Workspace *w, const char *text, size_t len) {
     int used = 1, leaves = 0;
     t->layout.root = 0;
     read_tree(&in, &t->layout, 0, -1, &used, &leaves, &seen);
+    if (!in.bad && word(&in, "name ")) {
+      int n = number(&in, 1, TAB_NAME_MAX - 1);
+      for (int i = 0; i < n && !in.bad; i++) t->name[i] = (wchar_t)number(&in, 32, 0xFFFF);
+    }
   }
   skip_space(&in);
   if (in.bad || in.p != in.end) goto bad;

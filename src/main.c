@@ -90,6 +90,8 @@ static void place_pane(Pane *p, Box box) {
   p->grid = (Box){ box.x + pad, box.y + pad, p->cols * app.cell_w, p->rows * app.cell_h };
 }
 
+static void set_window_title(void);
+
 void app_relayout(void) {
   if (IsIconic(app.hwnd)) return;
   Box area = app_pane_area();
@@ -105,6 +107,7 @@ void app_relayout(void) {
       place_pane(p, tab->zoomed && ids[i] == tab->focus ? area : layout_box(&tab->layout, ids[i]));
     }
   }
+  set_window_title(); /* another tab or pane may be in front now */
   app_redraw();
 }
 
@@ -268,7 +271,8 @@ static bool current_folder(char *out, size_t cap) {
   return ok;
 }
 
-static Pane *new_pane(const wchar_t *cmdline) {
+/* cmdline NULL: the shell. dir NULL: wherever the settings say. */
+static Pane *new_pane(const wchar_t *cmdline, const char *dir) {
   wchar_t shell[1024];
   char folder[1024] = ""; /* where to start it; empty: the home folder */
   if (!cmdline) {
@@ -279,6 +283,7 @@ static Pane *new_pane(const wchar_t *cmdline) {
       if (!current_folder(folder, sizeof folder)) folder[0] = 0;
     }
   }
+  if (dir) strncpy_s(folder, sizeof folder, dir, _TRUNCATE);
   Box area = app_pane_area();
   int cols = area.w / app.cell_w, rows = area.h / app.cell_h;
   Pane *p = NULL;
@@ -292,9 +297,9 @@ static Pane *new_pane(const wchar_t *cmdline) {
   return p;
 }
 
-static bool new_tab(const wchar_t *cmdline) {
+static bool new_tab(const wchar_t *cmdline, const char *dir) {
   if (app.ntabs >= MAX_TABS) { app_toast(L"Tab limit reached"); return false; }
-  Pane *p = new_pane(cmdline);
+  Pane *p = new_pane(cmdline, dir);
   if (!p) return false;
   Tab *t = &app.tab[app.ntabs];
   memset(t, 0, sizeof *t);
@@ -309,7 +314,7 @@ static void split(bool side_by_side, const wchar_t *cmdline) {
   if (!app.ntabs) return;
   Tab *t = cur_tab();
   if (layout_count(&t->layout) >= LAYOUT_MAX_PANES) { app_toast(L"Pane limit reached"); return; }
-  Pane *p = new_pane(cmdline);
+  Pane *p = new_pane(cmdline, NULL);
   if (!p) return;
   if (!layout_split(&t->layout, t->focus, p->id, side_by_side)) { pane_kill(p); return; }
   t->focus = p->id;
@@ -395,6 +400,24 @@ static bool restore_workspace(const Attached *a) {
   return w.maximized;
 }
 
+void app_rename_tab(int pane, const wchar_t *name) {
+  for (int t = 0; t < app.ntabs; t++) {
+    int ids[LAYOUT_MAX_PANES];
+    int n = layout_panes(&app.tab[t].layout, ids, LAYOUT_MAX_PANES);
+    for (int i = 0; i < n; i++) {
+      if (ids[i] != pane) continue;
+      while (*name == L' ') name++;
+      wcsncpy_s(app.tab[t].name, TAB_NAME_MAX, name, _TRUNCATE);
+      size_t len = wcslen(app.tab[t].name);
+      if (len && IS_HIGH_SURROGATE(app.tab[t].name[len - 1])) app.tab[t].name[len - 1] = 0;
+      save_workspace(); /* now, so the name outlives a window that dies */
+      set_window_title();
+      app_redraw();
+      return;
+    }
+  }
+}
+
 static void focus_changed(void) {
   Pane *p = focused_pane();
   if (p) {
@@ -476,7 +499,7 @@ static void demo(const wchar_t *args, bool in_split) {
   wchar_t cmd[MAX_PATH + 32];
   _snwprintf_s(cmd, MAX_PATH + 32, _TRUNCATE, L"\"%ls\\demo-agent.exe\"%ls", exe_dir, args);
   if (in_split) split(true, cmd);
-  else new_tab(cmd);
+  else new_tab(cmd, NULL);
 }
 
 void action_run(Action a) {
@@ -496,7 +519,8 @@ void action_run(Action a) {
   Pane *p = focused_pane();
   switch (a) {
     case ACT_PALETTE: if (app.palette.open) palette_close(); else palette_open(); break;
-    case ACT_NEW_TAB: new_tab(NULL); break;
+    case ACT_NEW_TAB: new_tab(NULL, NULL); break;
+    case ACT_RENAME_TAB: palette_rename(cur_tab()->focus, cur_tab()->name); break;
     case ACT_CLOSE_PANE: if (p) close_pane(p->id); break;
     case ACT_SPLIT_RIGHT: split(true, NULL); break;
     case ACT_SPLIT_DOWN: split(false, NULL); break;
@@ -594,7 +618,9 @@ static bool pane_visible(int id) {
 static void set_window_title(void) {
   wchar_t title[300] = L"berth";
   Pane *p = focused_pane();
-  if (p) {
+  if (app.ntabs && cur_tab()->name[0]) {
+    _snwprintf_s(title, 300, _TRUNCATE, L"%ls - berth", cur_tab()->name);
+  } else if (p) {
     pane_lock(p);
     if (p->meta.title[0]) _snwprintf_s(title, 300, _TRUNCATE, L"%ls - berth", p->meta.title);
     pane_unlock(p);
@@ -877,18 +903,34 @@ static void locate_files(const wchar_t *config_override) {
   else _snwprintf_s(config_path, MAX_PATH, _TRUNCATE, L"%ls\\berth.conf", exe_dir);
 }
 
+/* The folder named on the command line, absolute, as UTF-8. */
+static bool start_folder(const wchar_t *given, char *out, size_t cap) {
+  wchar_t path[MAX_PATH], full[MAX_PATH];
+  wcsncpy_s(path, MAX_PATH, given, _TRUNCATE);
+  size_t n = wcslen(path);
+  /* "C:\" in quotes arrives as C:": the backslash escaped the quote */
+  if (n && path[n - 1] == L'"') path[n - 1] = L'\\';
+  DWORD got = GetFullPathNameW(path, MAX_PATH, full, NULL);
+  if (!got || got >= MAX_PATH) return false;
+  DWORD what = GetFileAttributesW(full);
+  if (what == INVALID_FILE_ATTRIBUTES || !(what & FILE_ATTRIBUTE_DIRECTORY)) return false;
+  return WideCharToMultiByte(CP_UTF8, 0, full, -1, out, (int)cap, NULL, NULL) > 0;
+}
+
 int WINAPI wWinMain(_In_ HINSTANCE inst, _In_opt_ HINSTANCE prev, _In_ PWSTR cmdline, _In_ int show) {
   (void)prev;
   (void)cmdline;
-  const wchar_t *config = NULL, *script = NULL, *session = NULL;
+  const wchar_t *config = NULL, *script = NULL, *session = NULL, *dir = NULL;
   bool as_host = false, kill = false;
   int argc = 0;
   wchar_t **argv = CommandLineToArgvW(GetCommandLineW(), &argc);
   for (int i = 1; argv && i < argc; i++) {
-    if (wcscmp(argv[i], L"--host") == 0) as_host = true;
+    if (wcscmp(argv[i], L"--") == 0) break; /* the rest is the command to run */
+    else if (wcscmp(argv[i], L"--host") == 0) as_host = true;
     else if (wcscmp(argv[i], L"--kill") == 0) kill = true;
     else if (i + 1 >= argc) break;
     else if (wcscmp(argv[i], L"--config") == 0) config = argv[++i];
+    else if (wcscmp(argv[i], L"-d") == 0 || wcscmp(argv[i], L"--dir") == 0) dir = argv[++i];
     else if (wcscmp(argv[i], L"--script") == 0) script = argv[++i];
     else if (wcscmp(argv[i], L"--session") == 0) session = argv[++i];
   }
@@ -949,11 +991,24 @@ int WINAPI wWinMain(_In_ HINSTANCE inst, _In_opt_ HINSTANCE prev, _In_ PWSTR cmd
   app_settings_changed();
   bool maximize = restore_workspace(&attached);
   if (app.ntabs) app_relayout();
-  else if (!new_tab(NULL)) return 2;
+
+  /* -d FOLDER and -- COMMAND ask for a tab of their own, next to any that are
+   * still running */
+  const wchar_t *command = (const wchar_t *)text_after_dashes((const uint16_t *)GetCommandLineW());
+  char folder[WIRE_MAX_FOLDER + 1];
+  bool found = dir && start_folder(dir, folder, sizeof folder);
+  if (found || command) {
+    /* a command starts where berth was started, unless told otherwise */
+    if (!found && !start_folder(L".", folder, sizeof folder)) folder[0] = 0;
+    new_tab(command, folder);
+  }
+  if (!app.ntabs && !new_tab(NULL, NULL)) return 2;
+  DragAcceptFiles(app.hwnd, TRUE);
   if (!app.scripted) {
     ShowWindow(app.hwnd, maximize ? SW_SHOWMAXIMIZED : show);
     UpdateWindow(app.hwnd);
-    if (attached.old_host)
+    if (dir && !found) app_toast(L"No such folder: %ls", dir);
+    else if (attached.old_host)
       app_toast(L"Sessions from an older build are still running; berth.exe --kill ends them");
     else if (GetFileAttributesW(config_path) == INVALID_FILE_ATTRIBUTES)
       app_toast(L"Welcome. Ctrl+Shift+P opens every setting; try the presets first.");

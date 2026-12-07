@@ -1,0 +1,17 @@
+# Files dragged onto a pane: their paths, quoted for the shell, no Enter.
+wait 800
+expect >
+forget
+drop @5 3 C:\Windows\win.ini|C:\Program Files
+sent C:\\Windows\\win.ini "C:\\Program Files" 
+# no way of quoting this is safe in both cmd and PowerShell
+drop @5 3 C:\x\$a&calc
+sent 
+drop @5 3 C:\x\$(calc)
+sent 'C:\\x\\$(calc)' 
+# a path goes to the pane it was dropped on
+key Ctrl+Shift+D
+expect >
+forget
+drop @2 1 C:\left
+check panes=2
