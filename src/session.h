@@ -12,7 +12,11 @@
  * window (the "view"); it gets every pane once, oldest first, and from then on
  * whatever happens to it, in order.
  *
+ * A window that arrives while the one before it is closing is not turned away:
+ * if that process is gone, the newcomer is answered once its connection ends.
+ *
  * Invariants:
+ *   - there is a connection waiting only while there is a view
  *   - a pane the window has been sent gets every later change sent too, and one
  *     it has not been sent gets nothing: so no output is lost or sent twice
  *   - pane ids are unique, and next_id is above every id ever used
@@ -52,6 +56,7 @@ typedef struct {
   void (*resize)(void *ctx, int pane, int cols, int rows);
   void (*end)(void *ctx, int pane); /* kill it; nothing more may be heard of it */
   bool (*busy)(void *ctx, int pane); /* it has programs of its own running */
+  bool (*alive)(void *ctx, int conn); /* the process at the other end still runs */
 } SessionIo;
 
 Session *session_new(const SessionIo *io);

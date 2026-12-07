@@ -27,16 +27,17 @@ struct Session {
   Pane *pane[PANES]; /* non-NULL: complete, and its program was started */
   int next_id;
   Settings set;
-  char start_folder[1024]; /* for the next new pane, UTF-8 */
   char layout[WORKSPACE_MAX_TEXT];
   size_t layout_len;
 
   int view;          /* the window's connection, 0 if there is none */
   bool attaching;    /* it is still being sent the panes */
   int sent_up_to;    /* while attaching: the highest pane id sent */
+  int waiting;       /* the next window, until the closed one's end arrives */
 
   bool quit, had_view;
-  PaneState state;   /* room to build a message in */
+  PaneState state;                    /* room to build a message in */
+  uint8_t encoded[WIRE_MAX_STATE];
 };
 
 /* ------------------------------------------------------------------ to the window */
@@ -171,9 +172,13 @@ static bool new_pane(Session *s, const WireMsg *m) {
   for (int i = 0; i < PANES; i++)
     if (!s->pane[i]) { slot = i; break; }
   if (slot < 0 || !m->id || m->id > PANE_ID_MAX) return false;
+  /* wire_parse has checked both lengths */
+  char folder[WIRE_MAX_FOLDER + 1] = { 0 };
+  if (m->folder_len) memcpy(folder, m->data, m->folder_len);
+  size_t command = m->len - m->folder_len;
   wchar_t cmd[WIRE_MAX_CMDLINE + 1] = { 0 };
-  memcpy(cmd, m->data, m->len);
-  if (wcslen(cmd) != m->len / 2) return false;
+  memcpy(cmd, m->data + m->folder_len, command);
+  if (wcslen(cmd) != command / 2) return false;
 
   Pane *p = calloc(1, sizeof *p);
   if (!p) return false;
@@ -192,11 +197,9 @@ static bool new_pane(Session *s, const WireMsg *m) {
   ghostty_terminal_resize(p->term, (uint16_t)p->cols, (uint16_t)p->rows, m->cell_w, m->cell_h);
   term_apply_settings(p->term, &s->set, true);
 
-  SessionSpawn what = { .pane = p->id, .cmdline = cmd, .folder = s->start_folder, .cols = p->cols,
+  SessionSpawn what = { .pane = p->id, .cmdline = cmd, .folder = folder, .cols = p->cols,
                         .rows = p->rows, .bundled = s->set.conpty == CONPTY_BUNDLED };
-  bool started = s->io.spawn(s->io.ctx, &what);
-  s->start_folder[0] = 0; /* asked for once */
-  if (!started) { free_pane(p); return false; }
+  if (!s->io.spawn(s->io.ctx, &what)) { free_pane(p); return false; }
   s->pane[slot] = p;
   if (p->id >= s->next_id) s->next_id = p->id + 1;
   return true;
@@ -211,24 +214,7 @@ static void reap(Session *s) {
 }
 
 /* ------------------------------------------------------------------ settings */
-static void read_start_folder(Session *s, const uint8_t *text, size_t len) {
-  static const char key[] = "\nstart_folder=";
-  const size_t klen = sizeof key - 1;
-  s->start_folder[0] = 0;
-  for (size_t i = 0; i + klen <= len; i++) {
-    if (memcmp(text + i, key, klen)) continue;
-    size_t from = i + klen, to = from;
-    while (to < len && text[to] != '\n') to++;
-    if (to - from < sizeof s->start_folder) {
-      memcpy(s->start_folder, text + from, to - from);
-      s->start_folder[to - from] = 0;
-    }
-    return;
-  }
-}
-
 static void apply_config(Session *s, const uint8_t *text, size_t len) {
-  read_start_folder(s, text, len);
   Settings old = s->set, new;
   settings_defaults(&new);
   if (len) settings_parse(&new, (const char *)text, len);
@@ -257,7 +243,7 @@ static void send_pane(Session *s, const Pane *p) {
   WireMsg m = { .type = MSG_PANE, .id = (uint32_t)p->id, .cols = (uint16_t)p->cols,
                 .rows = (uint16_t)p->rows, .cell_w = 1, .cell_h = 1,
                 .exited = p->exited, .value = p->exit_code };
-  view_send(s, &m, &s->state, sizeof s->state);
+  view_send(s, &m, s->encoded, wire_state_put(&s->state, s->encoded));
   /* Fails only inside an unfinished sequence longer than we track; the window
    * then starts from a blank screen and the program's next output. */
   if (ghostty_snapshot_encode_alloc(p->term, NULL, &snapshot, &len) == GHOSTTY_SUCCESS) {
@@ -291,17 +277,7 @@ static void attach_next(Session *s) {
   view_send(s, &end, NULL, 0);
 }
 
-static void hello(Session *s, int conn, const WireMsg *m) {
-  /* stopping must work across versions, so it is checked first */
-  if (m->value == HELLO_SHUTDOWN) {
-    s->quit = true;
-    return; /* the connection stays open until the host is gone */
-  }
-  if (m->protocol != WIRE_PROTOCOL || s->view) {
-    welcome(s, conn, m->protocol != WIRE_PROTOCOL ? WELCOME_WRONG_VERSION : WELCOME_TAKEN);
-    s->io.hangup(s->io.ctx, conn);
-    return;
-  }
+static void attach(Session *s, int conn) {
   s->view = conn;
   s->had_view = true;
   s->attaching = true;
@@ -310,13 +286,56 @@ static void hello(Session *s, int conn, const WireMsg *m) {
   attach_next(s);
 }
 
+static void refuse(Session *s, int conn, uint32_t why) {
+  welcome(s, conn, why);
+  s->io.hangup(s->io.ctx, conn);
+}
+
+static bool alive(const Session *s, int conn) { return s->io.alive(s->io.ctx, conn); }
+
+static void hello(Session *s, int conn, const WireMsg *m) {
+  /* stopping must work across versions, so it is checked first */
+  if (m->value == HELLO_SHUTDOWN) {
+    s->quit = true;
+    return; /* the connection stays open until the host is gone */
+  }
+  if (m->protocol != WIRE_PROTOCOL) refuse(s, conn, WELCOME_WRONG_VERSION);
+  else if (!s->view) attach(s, conn);
+  /* The window we have is gone and we have not heard yet: its last messages are
+   * still on their way. Answer when they are in, in detach(). */
+  else if (!alive(s, s->view) && (!s->waiting || !alive(s, s->waiting))) s->waiting = conn;
+  else refuse(s, conn, WELCOME_TAKEN);
+}
+
 static void detach(Session *s) {
   s->view = 0;
   s->attaching = false;
   reap(s);
+  if (!s->waiting) return;
+  int next = s->waiting;
+  s->waiting = 0;
+  attach(s, next);
 }
 
 /* ------------------------------------------------------------------ requests */
+/* The window's copy changes size only when told to here, so that it does so
+ * between the same two bytes of output as this terminal. */
+static void resize(Session *s, Pane *p, const WireMsg *m) {
+  int cols = m->cols < 2 ? 2 : m->cols;
+  if (ghostty_terminal_resize(p->term, (uint16_t)cols, m->rows, m->cell_w, m->cell_h) == GHOSTTY_SUCCESS) {
+    if (cols != p->cols || m->rows != p->rows) s->io.resize(s->io.ctx, p->id, cols, m->rows);
+    p->cols = cols;
+    p->rows = m->rows;
+  }
+  /* always answered, with the size there is now: the window asks for one at a
+   * time and waits (mirror.h) */
+  if (streams(s, p)) {
+    WireMsg done = { .type = MSG_RESIZED, .id = (uint32_t)p->id, .cols = (uint16_t)p->cols,
+                     .rows = (uint16_t)p->rows, .cell_w = m->cell_w, .cell_h = m->cell_h };
+    view_send(s, &done, NULL, 0);
+  }
+}
+
 static void request(Session *s, const WireMsg *m) {
   int slot = slot_of(s, m->id);
   Pane *p = slot >= 0 ? s->pane[slot] : NULL;
@@ -333,13 +352,7 @@ static void request(Session *s, const WireMsg *m) {
       if (p && m->len) s->io.input(s->io.ctx, p->id, m->data, m->len);
       break;
     case MSG_RESIZE:
-      if (p) {
-        int cols = m->cols < 2 ? 2 : m->cols;
-        ghostty_terminal_resize(p->term, (uint16_t)cols, m->rows, m->cell_w, m->cell_h);
-        if (cols != p->cols || m->rows != p->rows) s->io.resize(s->io.ctx, p->id, cols, m->rows);
-        p->cols = cols;
-        p->rows = m->rows;
-      }
+      if (p) resize(s, p, m);
       break;
     case MSG_KILL:
       if (p) remove_pane(s, slot);
@@ -370,6 +383,7 @@ void session_frame(Session *s, int conn, uint8_t type, const uint8_t *payload, s
   bool parsed = wire_parse(type, payload, len, &m);
   /* not our protocol, or talking before saying hello: drop it */
   if (!parsed || (conn != s->view && m.type != MSG_HELLO)) {
+    if (conn == s->waiting) s->waiting = 0;
     if (conn == s->view) detach(s);
     s->io.hangup(s->io.ctx, conn);
     return;
@@ -383,6 +397,7 @@ void session_sent(Session *s, int conn) {
 }
 
 void session_closed(Session *s, int conn) {
+  if (conn == s->waiting) s->waiting = 0;
   if (conn == s->view) detach(s);
 }
 

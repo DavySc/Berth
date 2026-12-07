@@ -153,6 +153,24 @@ the next match afterwards.
 The longest slices and the 14 ms step are inside the library's `feed`. Key-to-present
 latency was not re-measured after these features.
 
+## Resizing, now that the host decides when
+Release build, screen locked, hidden window.
+From asking for a size to the window's copy having it (two reflows and a round
+trip; before protocol 2 the window reflowed at once, which was not timed):
+
+| Scrollback in the pane | median | 95th percentile | worst of 61 |
+| --- | --- | --- | --- |
+| empty | 0.65 ms | 0.96 ms | 27 ms |
+| 100,000 lines | 11.8 ms | 16.7 ms | 28 ms |
+
+A drag with four tabs of 100,000 lines each (the window moved with
+`SetWindowPos`), time from the last size to the text settling:
+
+| Drag | one size at a time (as built) | every size sent |
+| --- | --- | --- |
+| 60 steps a second, 2 s | 61 ms | 2.7 s |
+| 144 steps a second, 1.5 s | 95 ms | over 6 s |
+
 ## Not measured
 Ghostty itself (no native Windows build), true key-to-pixel
 latency, GPU load and power draw.

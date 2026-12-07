@@ -22,18 +22,14 @@ static void frame(const uint8_t *data, size_t size) {
 }
 
 static void state(const uint8_t *data, size_t size) {
-  static PaneState s;
-  static uint8_t full[sizeof(PaneState)];
-  /* repeat the input to fill a whole state, so the checks get exercised */
-  if (!size) return;
-  for (size_t i = 0; i < sizeof full; i++) full[i] = data[i % size];
-  memcpy(full + offsetof(PaneState, status) + offsetof(StatusSet, count), data, size < 4 ? size : 4);
-  if (!wire_state(full, sizeof full, &s)) return;
-  size_t total = 0;
-  for (int i = 0; i < s.status.count; i++)
-    total += strlen(s.status.rec[i].id) + strlen(s.status.rec[i].msg);
+  static PaneState s, back;
+  static uint8_t again[WIRE_MAX_STATE];
+  if (!wire_state(data, size, &s)) return;
+  /* what parsed must encode back to the same bytes, and parse the same */
+  size_t n = wire_state_put(&s, again);
+  if (n != size || memcmp(again, data, n)) abort();
+  if (!wire_state(again, n, &back) || memcmp(&back, &s, sizeof s)) abort();
   status_end_of_program(&s.status);
-  if (total > sizeof s) abort();
 }
 
 static void workspace(const uint8_t *data, size_t size) {

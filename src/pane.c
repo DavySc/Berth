@@ -156,6 +156,9 @@ void pane_apply(const WireMsg *m) {
     InterlockedIncrement(&p->output_seq);
     pane_unlock(p);
     post_once(&p->output_posted, WM_APP_OUTPUT, p->id);
+    /* not through post_once: hidden panes have a size too, and there is only
+     * ever one answer outstanding */
+    if (m->type == MSG_RESIZED) PostMessageW(main_window, WM_APP_SIZED, (WPARAM)p->id, 0);
   }
   ReleaseSRWLockShared(&table);
 }
@@ -232,10 +235,11 @@ static Pane *pane_new(HWND hwnd, int id, int cols, int rows, const Settings *s) 
   return p;
 }
 
-bool pane_create(Pane **out, HWND hwnd, const wchar_t *cmdline, int cols, int rows,
+bool pane_create(Pane **out, HWND hwnd, const wchar_t *cmdline, const char *folder, int cols, int rows,
                  int cell_w, int cell_h, const Settings *s) {
-  size_t units = wcslen(cmdline);
+  size_t units = wcslen(cmdline), where = strlen(folder);
   if (!units || units > WIRE_MAX_CMDLINE) return false;
+  if (where > WIRE_MAX_FOLDER) where = 0; /* the home folder, then */
   if (cols < 2) cols = 2;
   if (rows < 1) rows = 1;
   if (cols > 1000) cols = 1000;
@@ -247,8 +251,11 @@ bool pane_create(Pane **out, HWND hwnd, const wchar_t *cmdline, int cols, int ro
   term_program_title(cmdline, p->title, 256);
   ghostty_terminal_resize(p->term, (uint16_t)cols, (uint16_t)rows, (uint32_t)cell_w, (uint32_t)cell_h);
   WireMsg m = { .type = MSG_NEW, .id = (uint32_t)p->id, .cols = (uint16_t)cols, .rows = (uint16_t)rows,
-                .cell_w = (uint16_t)cell_w, .cell_h = (uint16_t)cell_h };
-  client_send(&m, cmdline, units * sizeof *cmdline);
+                .cell_w = (uint16_t)cell_w, .cell_h = (uint16_t)cell_h, .folder_len = (uint16_t)where };
+  uint8_t data[WIRE_MAX_FOLDER + WIRE_MAX_CMDLINE * sizeof(wchar_t)];
+  memcpy(data, folder, where);
+  memcpy(data + where, cmdline, units * sizeof *cmdline);
+  client_send(&m, data, where + units * sizeof *cmdline);
   *out = p;
   return true;
 }
@@ -320,14 +327,23 @@ void pane_resize(Pane *p, int cols, int rows, int cell_w, int cell_h) {
   if (cols > 1000) cols = 1000;
   if (rows > 500) rows = 500;
   bool changed = cols != p->cols || rows != p->rows || cell_w != p->cell_w || cell_h != p->cell_h;
-  WireMsg m = { .type = MSG_RESIZE, .id = (uint32_t)p->id, .cols = (uint16_t)cols, .rows = (uint16_t)rows,
-                .cell_w = (uint16_t)cell_w, .cell_h = (uint16_t)cell_h };
-  pane_lock(p);
-  mirror_resize_wanted(p->term, &m);
-  pane_unlock(p);
+  /* The terminal follows when the host says so (mirror.h); until then it is
+   * drawn clipped to the new size. With no host left there is nobody to ask. */
+  if (p->lost && changed) {
+    pane_lock(p);
+    ghostty_terminal_resize(p->term, (uint16_t)cols, (uint16_t)rows, (uint32_t)cell_w, (uint32_t)cell_h);
+    pane_unlock(p);
+  }
   p->cols = cols;
   p->rows = rows;
   p->cell_w = cell_w;
   p->cell_h = cell_h;
-  if (changed) client_send(&m, NULL, 0);
+  WireMsg m;
+  if (mirror_want(&p->size, (uint32_t)p->id, cols, rows, cell_w, cell_h, &m)) client_send(&m, NULL, 0);
+}
+
+void pane_size_answered(int id) {
+  Pane *p = pane_by_id(id);
+  WireMsg m;
+  if (p && mirror_answered(&p->size, (uint32_t)id, &m)) client_send(&m, NULL, 0);
 }

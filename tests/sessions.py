@@ -227,6 +227,30 @@ def t_host_dies():
     check("window survives and closes normally", w.wait(30) == 0 and (HERE / "lost.bmp").exists())
 
 
+def t_resize():
+    print("resizing while a program prints leaves window and host equal")
+    # text placed from the right edge lands elsewhere if the two sides resize at different points
+    B = chr(92)
+    (HERE / "flood.py").write_text(
+        "import sys, time" + chr(10) +
+        "for i in range(20000):" + chr(10) +
+        f"    sys.stdout.write(f'n{{i:05d}}{B}x1b[999G{B}x1b[6D<edge>{B}n')" + chr(10) +
+        "    if i % 10 == 0: sys.stdout.flush(); time.sleep(0.001)" + chr(10) +
+        "print('FLOOD-' + 'END')" + chr(10))
+    resizes = []
+    for k in range(40):
+        resizes += [f"size {700 + 37 * (k % 9)} 600", "wait 20"]
+    live, _, _ = window("t-div", ["size 1000 600", "wait 800", f'type python -I "{esc(HERE / "flood.py")}"{B}r',
+                                  "expect n00100", *resizes, "size 1000 600", "expect FLOOD-END", "wait 1500",
+                                  "dump live.txt"], config="big.conf", timeout=200)
+    again, _, _ = window("t-div", ["wait 1000", "dump again.txt"], config="big.conf")
+    read = lambda n: (HERE / n).read_text(encoding="utf-8", errors="replace").splitlines()
+    a, b = read("live.txt"), read("again.txt")
+    differ = sum(x != y for x, y in zip(a, b)) + abs(len(a) - len(b))
+    check("every line is the same in both", differ == 0 and len(a) > 20000 and "FAIL" not in live + again,
+          f"{differ} of {len(a)}/{len(b)} lines differ")
+
+
 def main():
     conf("e.conf")
     conf("big.conf", "scrollback = 100000\n")

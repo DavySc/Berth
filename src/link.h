@@ -21,6 +21,10 @@ bool link_send(Link *l, const WireMsg *m, const void *data, size_t len);
 int link_recv(Link *l, uint8_t *type, uint8_t **buf, size_t *cap, uint32_t *len,
               uint32_t max, DWORD timeout);
 size_t link_pending(Link *l);          /* bytes queued but not yet written */
+/* For the host: take a hold on the process at the other end, right after it
+ * connected, and later ask whether it still runs. Unknown counts as running. */
+void link_watch_peer(Link *l);
+bool link_peer_alive(const Link *l);
 /* Calls fn once, from the writer thread or this one, when everything queued so
  * far has been written. Never, if the link breaks first. One at a time: a later
  * call replaces an earlier one that has not fired. */

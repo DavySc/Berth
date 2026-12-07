@@ -29,7 +29,7 @@ static void refresh_unseen(StatusSet *s) {
 }
 
 void status_apply(StatusSet *s, const StatusReport *r) {
-  char id[sizeof s->rec[0].id];
+  char id[sizeof s->rec[0].id] = { 0 }; /* all of it goes into the record */
   /* An id too long to store would be truncated into a different record: ignore it. */
   if (r->id.n >= sizeof id) return;
   copy_str(id, sizeof id, r->id);

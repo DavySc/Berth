@@ -15,6 +15,7 @@
 #include <stdint.h>
 
 #include "layout.h"
+#include "mirror.h"
 #include "settings.h"
 #include "status.h"
 #include "theme.h"
@@ -26,6 +27,7 @@
 #define WM_APP_EXIT   (WM_APP + 3) /* wParam = pane id: the process ended */
 #define WM_APP_FAILED (WM_APP + 4) /* wParam = pane id: the command did not start */
 #define WM_APP_LOST   (WM_APP + 5) /* the session host went away */
+#define WM_APP_SIZED  (WM_APP + 6) /* wParam = pane id: a resize was answered */
 
 #define MAX_PANES 64
 
@@ -56,7 +58,8 @@ typedef struct Pane {
   ULONGLONG held_since;
 
   /* UI thread only */
-  int cols, rows, cell_w, cell_h; /* what the host was last told */
+  int cols, rows, cell_w, cell_h; /* wanted; the terminal follows (mirror.h) */
+  MirrorAsk size;     /* getting the host to agree */
   Box box;            /* whole pane area in client pixels */
   Box grid;           /* the character grid inside it */
   bool exited;
@@ -65,7 +68,7 @@ typedef struct Pane {
   ULONGLONG bell_until;
 } Pane;
 
-bool pane_create(Pane **out, HWND hwnd, const wchar_t *cmdline, int cols, int rows,
+bool pane_create(Pane **out, HWND hwnd, const wchar_t *cmdline, const char *folder, int cols, int rows,
                  int cell_w, int cell_h, const Settings *s);
 void pane_destroy(Pane *p);     /* forget it here; the program runs on */
 void pane_destroy_all(void);
@@ -78,6 +81,7 @@ void pane_adopt(HWND hwnd, int id, int cols, int rows, const Settings *s,
 void pane_restore(Pane *p, const uint8_t *snapshot, size_t len, const Settings *s);
 /* from the link's reader thread */
 void pane_apply(const WireMsg *m); /* output for one pane */
+void pane_size_answered(int id);   /* WM_APP_SIZED: ask for the next, if any */
 void pane_report_exit(int id, DWORD code);
 void pane_write(Pane *p, const void *data, size_t len); /* never blocks */
 void pane_resize(Pane *p, int cols, int rows, int cell_w, int cell_h);

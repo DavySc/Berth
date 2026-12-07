@@ -57,10 +57,9 @@ goto built
 :unit
 cl %CFLAGS% tests\test_core.c src\settings.c src\theme.c src\layout.c src\status.c src\wire.c src\workspace.c src\text.c src\queue.c /Fe%OUT%\test_core.exe /link /INCREMENTAL:NO || exit /b 1
 %OUT%\test_core.exe || exit /b 1
-rem The session host and the window's copy, through random histories. The two
-rem options leave out what protocol 1 is known to get wrong (see tests\sim.c).
+rem The session host and the window's copy, through random histories.
 cl %CFLAGS% tests\sim.c src\session.c src\mirror.c src\term.c src\wire.c src\status.c src\settings.c src\theme.c src\text.c /Fe%OUT%\sim.exe /link /INCREMENTAL:NO vendor\ghostty-vt\lib\ghostty-vt.lib || exit /b 1
-%OUT%\sim.exe --no-resize --tidy || exit /b 1
+%OUT%\sim.exe || exit /b 1
 :built
 echo built %OUT%\berth.exe
 exit /b 0

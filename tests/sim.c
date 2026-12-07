@@ -10,13 +10,11 @@
  *   SAME      what a window shows is a state the host's terminal has been in
  *   CAUGHTUP  with nothing in flight, window and host agree
  *   HOME      opening a window after the last one is gone gets the session
+ *   SIZE      once all is quiet, a pane has the size last asked for
+ * ("the host's terminal" has one exception, at "twins" below.)
  *
  * Usage:  sim [seeds [first]]      a failure prints its seed; "sim 1 SEED -v"
- *                                  replays it and tells the whole story
- *         --no-resize              windows never resize
- *         --tidy                   the host notices that a window is gone before
- *                                  it reads another window's greeting
- * (The two options switch off what protocol 1 is known to get wrong.) */
+ *                                  replays it and tells the whole story */
 #include "../src/check.h"
 #include "../src/mirror.h"
 #include "../src/session.h"
@@ -33,7 +31,7 @@
 #define QUEUE 512     /* frames in flight in one direction */
 #define TRACE 48
 
-static bool no_resize, tidy, verbose;
+static bool verbose;
 
 /* ------------------------------------------------------------------ chance and story */
 static uint64_t rng;
@@ -95,7 +93,7 @@ typedef struct {
 
 typedef struct { Frame at[QUEUE]; unsigned head, n; } Pipe;
 
-typedef struct { int id; GhosttyTerminal term; int cols, rows; bool exited; } Copy;
+typedef struct { int id; GhosttyTerminal term; bool exited; MirrorAsk size; } Copy;
 
 typedef struct {
   bool used, alive;    /* alive: the window's process runs */
@@ -115,6 +113,37 @@ static struct {
   struct { int id; bool alive; char held[160]; size_t nheld; } program[64];
   const char *broken;    /* which property, or NULL */
 } world;
+
+static unsigned long long nunlike; /* restored panes unlike the host, over all histories */
+
+/* ------------------------------------------------------------------ twins
+ * libghostty-vt 1.0.3 does not carry all of a terminal in a snapshot. Seen so
+ * far: a wrapped line reaching into the scrollback, with its next row erased and
+ * the cursor elsewhere, looks the same after restoring but joins differently
+ * when widened, then or any number of changes later. No protocol can fix that.
+ *
+ * So beside every copy restored from a snapshot there is a twin: decoded from
+ * the same bytes, and given the host's output and resizes by this file, not by
+ * berth. Once such a pane has been resized, the window must match the twin
+ * instead of the host. Everything else is held to the host itself. */
+static struct Twin {
+  GhosttyTerminal term;
+  bool resized;
+} twin[WINDOWS + 1][1024];
+
+static struct Twin *twin_of(int conn, int pane) { return &twin[conn][pane % 1024]; }
+
+static void twin_drop(struct Twin *t) {
+  if (t->term) ghostty_terminal_free(t->term);
+  *t = (struct Twin){ 0 };
+}
+
+/* What the window `conn` ought to show for this pane. */
+static GhosttyTerminal reference(int conn, int pane) {
+  const struct Twin *t = twin_of(conn, pane);
+  GhosttyTerminal host = session_terminal(world.s, pane);
+  return host && t->term && t->resized ? t->term : host;
+}
 
 static void broke(const char *property, const char *why) {
   if (world.broken) return;
@@ -164,7 +193,13 @@ static void io_send(void *ctx, int conn, const WireMsg *m, const void *data, siz
     for (int i = 1; i <= world.nwindows; i++) another |= i != conn && world.w[i].alive;
     if (!another) broke("HOME", "a window was refused with no other window running");
   }
-  GhosttyTerminal t = m->type == MSG_DATA || m->type == MSG_SNAPSHOT ? session_terminal(world.s, (int)m->id) : NULL;
+  if (m->type == MSG_SNAPSHOT) {
+    struct Twin *born = twin_of(conn, (int)m->id);
+    twin_drop(born);
+    if (!mirror_decode(data, len, &born->term)) born->term = NULL;
+  }
+  bool shows = m->type == MSG_DATA || m->type == MSG_SNAPSHOT || m->type == MSG_RESIZED;
+  GhosttyTerminal t = shows ? reference(conn, (int)m->id) : NULL;
   if (t) {
     Frame *f = &w->down.at[(w->down.head + w->down.n - 1) % QUEUE];
     f->shows = digest(t);
@@ -214,6 +249,7 @@ static void io_end(void *ctx, int pane) {
 }
 
 static bool io_busy(void *ctx, int pane) { (void)ctx; return pane % 2 == 0; }
+static bool io_alive(void *ctx, int conn) { (void)ctx; return world.w[conn].alive; }
 
 /* ------------------------------------------------------------------ what programs print */
 static void program_prints(int i) {
@@ -244,6 +280,10 @@ static void program_prints(int i) {
     n -= keep;
   }
   tell("pane %d prints %zu bytes", world.program[i].id, n);
+  for (int w = 1; w <= WINDOWS; w++) {
+    GhosttyTerminal t = twin_of(w, world.program[i].id)->term;
+    if (t && n) ghostty_terminal_vt_write(t, (const uint8_t *)out, n);
+  }
   session_output(world.s, world.program[i].id, (const uint8_t *)out, n);
 }
 
@@ -258,7 +298,7 @@ static Copy *new_copy(Window *w, int id, int cols, int rows) {
   for (int i = 0; i < PANES * 2; i++) {
     Copy *c = &w->copy[i];
     if (c->term) continue;
-    *c = (Copy){ .id = id, .cols = cols, .rows = rows };
+    *c = (Copy){ .id = id };
     ASSERT(ghostty_terminal_new(NULL, &c->term, (uint16_t)cols, (uint16_t)rows) == GHOSTTY_SUCCESS);
     Settings set;
     settings_defaults(&set);
@@ -337,11 +377,15 @@ static void window_reads(int conn) {
       if (f.checked && digest(t) != f.shows) broke("SAME", "a snapshot differs from its terminal");
       break;
     }
-    case MSG_DATA: {
+    case MSG_DATA:
+    case MSG_RESIZED: {
       Copy *c = copy_of(w, (int)m.id);
       if (!c) break;
       mirror_frame(c->term, &m);
-      if (f.checked && digest(c->term) != f.shows) broke("SAME", "after output the copy differs");
+      WireMsg next;
+      if (m.type == MSG_RESIZED && mirror_answered(&c->size, m.id, &next)) say(w, &next, NULL, 0);
+      if (f.checked && digest(c->term) != f.shows)
+        broke("SAME", m.type == MSG_DATA ? "after output the copy differs" : "after a resize the copy differs");
       break;
     }
     case MSG_EXITED: {
@@ -382,14 +426,11 @@ static void window_acts(int conn) {
                   .cell_w = 8, .cell_h = 16 };
     say(w, &m, L"program", 7 * sizeof(wchar_t));
   } else if (what < 60) {
-    if (!some || no_resize) return;
-    some->cols = 8 + (int)pick(30);
-    some->rows = 2 + (int)pick(8);
-    WireMsg m = { .type = MSG_RESIZE, .id = (uint32_t)some->id, .cols = (uint16_t)some->cols,
-                  .rows = (uint16_t)some->rows, .cell_w = 8, .cell_h = 16 };
-    tell("window %d wants pane %d at %dx%d", conn, some->id, some->cols, some->rows);
-    mirror_resize_wanted(some->term, &m);
-    say(w, &m, NULL, 0);
+    if (!some) return;
+    int cols = 8 + (int)pick(30), rows = 2 + (int)pick(8);
+    tell("window %d wants pane %d at %dx%d", conn, some->id, cols, rows);
+    WireMsg m;
+    if (mirror_want(&some->size, (uint32_t)some->id, cols, rows, 8, 16, &m)) say(w, &m, NULL, 0);
   } else if (what < 66) {
     if (!some) return;
     tell("window %d closes pane %d", conn, some->id);
@@ -414,14 +455,6 @@ static void window_acts(int conn) {
 }
 
 /* ------------------------------------------------------------------ the pipe */
-/* --tidy: this window's greeting waits behind the news of one that is gone. */
-static bool held_back(int conn) {
-  if (!tidy || world.w[conn].welcomed || !world.w[conn].alive) return false;
-  for (int i = 1; i <= world.nwindows; i++)
-    if (!world.w[i].alive && !world.w[i].closed) return true;
-  return false;
-}
-
 static void host_reads(int conn) {
   Window *w = &world.w[conn];
   Frame f = pop(&w->up);
@@ -431,6 +464,16 @@ static void host_reads(int conn) {
     session_closed(world.s, conn);
   } else {
     tell("host reads '%c' from window %d", f.type, conn);
+    WireMsg m = { 0 };
+    if (conn == session_view(world.s) && f.type == MSG_RESIZE && wire_parse(f.type, f.data, f.len, &m) &&
+        session_terminal(world.s, (int)m.id)) {
+      for (int k = 1; k <= WINDOWS; k++) {
+        struct Twin *t = twin_of(k, (int)m.id);
+        if (!t->term) continue;
+        ghostty_terminal_resize(t->term, m.cols, m.rows, m.cell_w, m.cell_h);
+        t->resized = true;
+      }
+    }
     session_frame(world.s, conn, f.type, f.data, f.len);
   }
   free(f.data);
@@ -458,7 +501,7 @@ static void step(void) {
     Window *w = &world.w[i];
     if (w->closed) continue;
     if (w->hung_up) { CAN(HANGUP, i, 20); continue; }
-    if (w->up.n && !held_back(i)) CAN(H_READS, i, 18);
+    if (w->up.n) CAN(H_READS, i, 18);
     if (w->alive && w->down.n) CAN(W_READS, i, 18);
     if (w->wants_sent) CAN(SENT, i, 10);
     if (w->alive && w->ready) { CAN(ACT, i, 14); CAN(CLOSE, i, 2); }
@@ -513,16 +556,17 @@ static void settle(void) {
       Window *w = &world.w[i];
       if (w->closed) continue;
       if (w->hung_up) finish_hangup(i);
-      else if (w->up.n && !held_back(i)) host_reads(i);
+      else if (w->up.n) host_reads(i);
       else if (w->alive && w->down.n) window_reads(i);
       else if (w->wants_sent) { w->wants_sent = false; session_sent(world.s, i); }
       else continue;
       more = true;
     }
   }
-  for (int i = 1; i <= world.nwindows && !world.broken; i++) {
+  for (int i = 1; i <= world.nwindows && !world.broken && !session_quit(world.s); i++) {
     Window *w = &world.w[i];
     if (!w->alive || w->closed) continue;
+    if (!w->welcomed) broke("HOME", "a window was never answered");
     if (session_view(world.s) != i) continue;
     if (!w->ready) { broke("CAUGHTUP", "the window never got everything"); continue; }
     int ids[64], npanes = session_panes(world.s, ids, 64);
@@ -530,8 +574,17 @@ static void settle(void) {
     for (int p = 0; p < npanes && !world.broken; p++) {
       Copy *c = copy_of(w, ids[p]);
       if (!c) broke("CAUGHTUP", "the window lacks a pane");
-      else if (digest(c->term) != digest(session_terminal(world.s, ids[p])))
+      else if (digest(c->term) != digest(reference(i, ids[p])))
         broke("CAUGHTUP", "a copy differs from the host's terminal");
+      if (c && reference(i, ids[p]) != session_terminal(world.s, ids[p]) &&
+          digest(c->term) != digest(session_terminal(world.s, ids[p])))
+        nunlike++;
+      if (c && c->size.cols) {
+        uint16_t cols = 0, rows = 0;
+        ghostty_terminal_get(c->term, GHOSTTY_TERMINAL_DATA_COLS, &cols);
+        ghostty_terminal_get(c->term, GHOSTTY_TERMINAL_DATA_ROWS, &rows);
+        if (cols != c->size.cols || rows != c->size.rows) broke("SIZE", "a pane did not get the size last asked for");
+      }
     }
   }
 }
@@ -539,7 +592,7 @@ static void settle(void) {
 /* One history. Returns the property that broke, or NULL. */
 static const char *history(uint64_t seed) {
   static const SessionIo io = { NULL, io_send, io_when_sent, io_hangup, io_spawn,
-                                io_input, io_resize, io_end, io_busy };
+                                io_input, io_resize, io_end, io_busy, io_alive };
   memset(&world, 0, sizeof world);
   rng = seed * 2654435761u + 1;
   ntrace = 0;
@@ -552,6 +605,8 @@ static const char *history(uint64_t seed) {
   }
   if (!world.broken) settle();
   session_free(world.s);
+  for (int w = 0; w <= WINDOWS; w++)
+    for (int p = 0; p < 1024; p++) twin_drop(&twin[w][p]);
   for (int i = 0; i < 64; i++) ASSERT(!world.program[i].alive); /* none left behind */
   for (int i = 1; i <= world.nwindows; i++) {
     drop_all(&world.w[i].up);
@@ -566,22 +621,20 @@ int main(int argc, char **argv) {
   unsigned long long seeds = 2000, first = 1;
   int numbers = 0;
   for (int i = 1; i < argc; i++) {
-    if (!strcmp(argv[i], "--no-resize")) no_resize = true;
-    else if (!strcmp(argv[i], "--tidy")) tidy = true;
-    else if (!strcmp(argv[i], "-v")) verbose = true;
+    if (!strcmp(argv[i], "-v")) verbose = true;
     else if (numbers++ == 0) seeds = strtoull(argv[i], NULL, 10);
     else first = strtoull(argv[i], NULL, 10);
   }
   /* each property is reported once, with the first seed that breaks it */
-  static const char *const names[] = { "SAME", "CAUGHTUP", "HOME" };
-  unsigned long long failed[3] = { 0 }, example[3] = { 0 };
+  static const char *const names[] = { "SAME", "CAUGHTUP", "HOME", "SIZE" };
+  unsigned long long failed[4] = { 0 }, example[4] = { 0 };
   for (unsigned long long seed = first; seed < first + seeds; seed++) {
     const char *bad = history(seed);
-    for (int i = 0; bad && i < 3; i++)
+    for (int i = 0; bad && i < 4; i++)
       if (!strcmp(bad, names[i]) && !failed[i]++) example[i] = seed;
   }
   int broken = 0;
-  for (int i = 0; i < 3; i++) {
+  for (int i = 0; i < 4; i++) {
     if (!failed[i]) continue;
     broken++;
     printf("FAIL %s broke in %llu of %llu histories; first with seed %llu:\n", names[i], failed[i], seeds,
@@ -589,6 +642,9 @@ int main(int argc, char **argv) {
     history(example[i]);
     for (unsigned k = ntrace > TRACE ? ntrace - TRACE : 0; k < ntrace; k++) printf("    %s\n", trace[k % TRACE]);
   }
-  if (!broken) printf("sim: %llu histories of %d events, SAME, CAUGHTUP and HOME held\n", seeds, STEPS);
+  if (!broken)
+    printf("sim: %llu histories of %d events, SAME, CAUGHTUP, HOME and SIZE held (%llu times a restored pane "
+           "ended unlike the host's: see \"twins\")\n",
+           seeds, STEPS, nunlike);
   return broken ? 1 : 0;
 }

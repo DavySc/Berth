@@ -58,17 +58,29 @@
   integrity label.
 - A window that reads slowly slows its programs, as any terminal does; one that
   stops reading for 10 s is disconnected and the programs carry on.
+- **A window never resizes its copy by itself.** It asks the host, and does it
+  when the answer arrives, between the same two bytes of output as the host did.
+  It asks for one size at a time per pane, so a drag cannot pile up work
+  (`mirror.h`).
+- **Closing and reopening at once finds your session.** A window that knocks
+  while the host has not yet heard the previous one leave is answered when it
+  has, if that process is gone.
 - Bump `WIRE_PROTOCOL` when a message changes or libghostty-vt is updated (the
-  snapshot format has its own version).
+  snapshot format has its own version). It is 2. A host started by a build with
+  protocol 1 is left alone: a new window uses another session and says so.
+  `berth.exe --kill` ends it; the old exe can still attach to it.
 
 - **The host is a state machine** (`session.c`, no Windows) behind a thin shell
   (`host.c`): every thread only puts events into one inbox, and one thread hands
   them to the session. So any ordering can be replayed in a test.
 - **`tests/sim.c` is that test.** A seed picks what happens next among windows,
-  pipe and programs, with real terminals on both sides. Three things must hold:
+  pipe and programs, with real terminals on both sides. Four things must hold:
   a window shows only states the host has been in; with nothing in flight they
-  agree; a window opened after the last one is gone gets the session. A failure
-  prints its seed, and `sim.exe 1 SEED -v` replays it.
+  agree; a window opened after the last one is gone gets the session; a pane
+  ends at the size last asked for. A failure prints its seed, and
+  `sim.exe 1 SEED -v` replays it. It was checked by putting bugs back one at a
+  time: it caught seven of eight. The eighth, output sent for a pane the window
+  does not have yet, is ignored by the window and so changes nothing to see.
 
 ## Surprises (things to remember when you write it yourself)
 - libghostty-vt keeps only 10 kB of scrollback unless you raise the limit.
@@ -233,11 +245,19 @@ cursor setting wrote `ESC[0 q` into the terminal even in the middle of a
 program's sequence, cutting it in half so the rest printed as text. It is now
 only written between sequences.
 
+Fixed by protocol 2:
+- Resizing during output left the window's copy unlike the host's, so reopening
+  changed what you saw. Reproduced in 3 of 3 runs before, none after; now a test
+  (`tests/sessions.py resize`).
+- A new window could be told a session was taken while the host was still
+  reading the closed window's connection. Found with a model
+  (`design/attach_model.py`) and the simulator; never reproduced with the real
+  program, so the fix is tested only in the simulator.
+- The start folder travelled as a side channel of the settings message, and pane
+  state crossed the pipe as raw struct memory, with whatever the stack held
+  behind a status id.
+
 Found in review and **not fixed**:
-- The start folder travels as a side channel of the settings message.
-- A new window can be told a session is taken while the host is still reading the
-  closed window's connection, and goes to another session. Found with a model
-  (`design/attach_model.py`), not reproduced.
 - Suspected, not reproduced: a low-integrity program creating the pipe name first
   could deny a session.
 - Under synchronized output (mode 2026) highlights can be drawn over an older
@@ -254,11 +274,12 @@ Found in review and **not fixed**:
   restart (OSC 7577) is not built.
 - Selection and the open palette are not restored. Bells and clipboard writes that
   happen with no window are dropped.
-- **Bug, reproduced** (`design/resize_divergence.py`): resizing is applied to the
-  window's copy at once and to the host's a moment later, so output in flight is
-  handled at different widths. Text placed from the right edge then differs, and
-  reopening shows the host's version. The fix changes the protocol
-  (`design/restructure.md`).
+- **A reopened window can differ from the host after a resize**, in one corner:
+  libghostty-vt 1.0.3 does not carry all of a terminal in a snapshot. Seen with a
+  wrapped line reaching into the scrollback whose next row was erased, with the
+  cursor elsewhere: restored it looks the same, but widening joins the line
+  differently. Found by the simulator (77 such endings in 100,000 random
+  histories made to provoke it); not seen in use, not reported upstream.
 - An unfinished escape sequence longer than 1 MiB at attach time gives that pane a
   blank screen until it prints again.
 - Scrollback is held twice (host and window).
@@ -267,8 +288,6 @@ Found in review and **not fixed**:
 - The current folder is only known for cmd and PowerShell panes berth started with
   `new_dir = current-folder`, and for shells that report it themselves (OSC 7 or
   OSC 9;9). WSL, ssh and `cmd` started inside PowerShell report nothing new.
-- A session host started before folders existed opens every pane in the home
-  folder until `berth.exe --kill`.
 - Search is plain text, case-insensitive for ASCII only, no regular expressions.
   It searches the window's copy of the scrollback.
 - A search with very many hits is slow to update: every look at new output or a

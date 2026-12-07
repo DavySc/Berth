@@ -163,6 +163,7 @@ static DWORD WINAPI accept_main(LPVOID arg) {
     Link *l = link_new(pipe);
     pipe = link_listen(host.name, false);
     if (!l) continue;
+    link_watch_peer(l);
     InterlockedIncrement(&host.connections);
     post(EV_OPENED, 0, 0, &l, sizeof l, NULL);
   }
@@ -301,6 +302,12 @@ static bool io_busy(void *ctx, int pane) {
   return pty_busy(pty_of(pane));
 }
 
+static bool io_alive(void *ctx, int conn) {
+  (void)ctx;
+  const Conn *c = conn_of(conn);
+  return c && link_peer_alive(c->link);
+}
+
 /* ------------------------------------------------------------------ the main thread */
 static void handle(const Event *e, const uint8_t *data) {
   Session *s = host.session;
@@ -345,7 +352,7 @@ int host_run(const wchar_t *session) {
   InitializeSRWLock(&host.view_lock);
   queue_init(&host.inbox, INBOX_MAX);
   static const SessionIo io = { NULL, io_send, io_when_sent, io_hangup, io_spawn,
-                                io_input, io_resize, io_end, io_busy };
+                                io_input, io_resize, io_end, io_busy, io_alive };
   host.session = session_new(&io);
   host.quit = CreateEventW(NULL, TRUE, FALSE, NULL);
   HANDLE accept = host.session && host.quit ? CreateThread(NULL, 0, accept_main, pipe, 0, NULL) : NULL;

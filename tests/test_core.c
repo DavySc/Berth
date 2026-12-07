@@ -237,9 +237,20 @@ static void test_wire(void) {
   size_t n = wire_fixed(&in, buf);
   memcpy(buf + n, "c\0m\0d\0", 6);
   CHECK(wire_parse(MSG_NEW, buf, n + 6, &out));
-  CHECK(out.id == 7 && out.cols == 120 && out.cell_h == 18 && out.len == 6);
+  CHECK(out.id == 7 && out.cols == 120 && out.cell_h == 18 && out.len == 6 && out.folder_len == 0);
   CHECK(!wire_parse(MSG_NEW, buf, n + 5, &out)); /* half a character */
   CHECK(!wire_parse(MSG_NEW, buf, n, &out));     /* no command */
+  in.folder_len = 3;
+  n = wire_fixed(&in, buf);
+  memcpy(buf + n, "C:\\c\0", 5);
+  CHECK(wire_parse(MSG_NEW, buf, n + 5, &out));
+  CHECK(out.folder_len == 3 && out.len == 5 && !memcmp(out.data, "C:\\", 3));
+  CHECK(!wire_parse(MSG_NEW, buf, n + 3, &out)); /* a folder and no command */
+  CHECK(!wire_parse(MSG_NEW, buf, n + 2, &out)); /* the folder runs past the end */
+  buf[n + 1] = 0;
+  CHECK(!wire_parse(MSG_NEW, buf, n + 5, &out)); /* a NUL inside the folder */
+  in.folder_len = 0;
+  n = wire_fixed(&in, buf);
   CHECK(!wire_parse(MSG_NEW, buf, n - 1, &out));
   in.cols = 0;
   n = wire_fixed(&in, buf);
@@ -253,17 +264,54 @@ static void test_wire(void) {
   CHECK(!wire_parse('?', buf, 0, &out));
   CHECK(wire_parse(MSG_END, NULL, 0, &out));
 
+  WireMsg z = { .type = MSG_RESIZED, .id = 3, .cols = 80, .rows = 24, .cell_w = 9, .cell_h = 18 };
+  n = wire_fixed(&z, buf);
+  CHECK(wire_parse(MSG_RESIZED, buf, n, &out) && out.id == 3 && out.cols == 80 && out.rows == 24);
+}
+
+static void test_pane_state(void) {
   static PaneState s, back;
+  static uint8_t wire[WIRE_MAX_STATE];
   s.progress = -1;
+  s.title[0] = 'h';
+  s.title[1] = 0x4E2D;
   report(&s.status, "a", ST_BLOCKED);
-  CHECK(wire_state((const uint8_t *)&s, sizeof s, &back));
-  CHECK(back.status.count == 1 && back.status.rec[0].state == ST_BLOCKED);
-  CHECK(!wire_state((const uint8_t *)&s, sizeof s - 1, &back));
-  memset(s.status.rec[0].msg, 'x', sizeof s.status.rec[0].msg);
-  CHECK(!wire_state((const uint8_t *)&s, sizeof s, &back)); /* unterminated */
-  s.status.rec[0].msg[0] = 0;
-  s.status.count = 99;
-  CHECK(!wire_state((const uint8_t *)&s, sizeof s, &back));
+  s.status.unseen = true;
+  size_t n = wire_state_put(&s, wire);
+  CHECK(wire_state(wire, n, &back));
+  CHECK(!memcmp(&back, &s, sizeof s));
+  for (size_t i = 0; i < n; i++) CHECK(!wire_state(wire, i, &back)); /* cut short */
+  CHECK(!wire_state(wire, n + 1, &back));                            /* too long */
+
+  /* offsets: title length 2 + 4, then progress, unseen, records, state */
+  uint8_t was = wire[7];
+  wire[7] = 2;
+  CHECK(!wire_state(wire, n, &back)); /* unseen is not 0 or 1 */
+  wire[7] = was;
+  was = wire[8];
+  wire[8] = 99;
+  CHECK(!wire_state(wire, n, &back)); /* too many records */
+  wire[8] = was;
+  wire[9] = 0;
+  CHECK(!wire_state(wire, n, &back)); /* no such state */
+
+  /* the largest there is fits */
+  memset(&s, 0, sizeof s);
+  for (int i = 0; i < 255; i++) s.title[i] = 'x';
+  s.progress = 101;
+  s.status.count = STATUS_MAX_RECORDS;
+  for (int i = 0; i < STATUS_MAX_RECORDS; i++) {
+    StatusRecord *r = &s.status.rec[i];
+    r->state = ST_WORKING;
+    r->progress = 100;
+    memset(r->id, 'i', sizeof r->id - 1);
+    memset(r->app, 'a', sizeof r->app - 1);
+    memset(r->title, 't', sizeof r->title - 1);
+    memset(r->msg, 'm', sizeof r->msg - 1);
+  }
+  n = wire_state_put(&s, wire);
+  CHECK(n == WIRE_MAX_STATE);
+  CHECK(wire_state(wire, n, &back) && !memcmp(&back, &s, sizeof s));
 }
 
 static void test_workspace(void) {
@@ -412,6 +460,7 @@ int main(void) {
   test_layout();
   test_settings();
   test_wire();
+  test_pane_state();
   test_workspace();
   printf("%d checks, %d failures\n", checks, failures);
   return failures ? 1 : 0;

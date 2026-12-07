@@ -14,6 +14,7 @@ struct Link {
   HANDLE stop;             /* manual reset: set once, wakes everything */
   HANDLE read_event, write_event;
   HANDLE writer;
+  HANDLE peer;             /* the process at the other end, if watched */
   Queue out;               /* frames for the writer; stopped: the link is broken */
   SRWLOCK note;            /* guards the three below */
   void (*fn)(void *ctx);
@@ -41,6 +42,15 @@ void link_when_written(Link *l, void (*fn)(void *ctx), void *ctx) {
   l->mark = queue_pushed(&l->out);
   ReleaseSRWLockExclusive(&l->note);
   fire_if_written(l);
+}
+
+void link_watch_peer(Link *l) {
+  ULONG pid = 0;
+  if (!l->peer && GetNamedPipeClientProcessId(l->pipe, &pid)) l->peer = OpenProcess(SYNCHRONIZE, FALSE, pid);
+}
+
+bool link_peer_alive(const Link *l) {
+  return !l->peer || WaitForSingleObject(l->peer, 0) == WAIT_TIMEOUT;
 }
 
 /* One overlapped read or write that also gives up when the link is broken. */
@@ -147,6 +157,7 @@ void link_free(Link *l) {
     CloseHandle(l->writer);
   }
   if (l->pipe) CloseHandle(l->pipe);
+  if (l->peer) CloseHandle(l->peer);
   if (l->stop) CloseHandle(l->stop);
   if (l->read_event) CloseHandle(l->read_event);
   if (l->write_event) CloseHandle(l->write_event);

@@ -28,18 +28,6 @@ void client_config(const Settings *s) {
   if (n) client_send(&m, text, n);
 }
 
-/* Travels as one more line of the settings, so that a host from before this
- * existed ignores it (and starts the pane in the home folder). */
-void client_start_folder(const Settings *s, const char *folder) {
-  static char text[16384 + 2048];
-  size_t n = settings_format(s, text, 16384);
-  if (!n) return;
-  int more = _snprintf_s(text + n, sizeof text - n, _TRUNCATE, "\nstart_folder=%s\n", folder);
-  if (more <= 0) return;
-  WireMsg m = { .type = MSG_CONFIG };
-  client_send(&m, text, n + (size_t)more);
-}
-
 void client_layout(const char *text, size_t len) {
   if (!len || len > sizeof sent_layout ||
       (len == sent_layout_len && memcmp(text, sent_layout, len) == 0))
@@ -59,7 +47,8 @@ static DWORD WINAPI reader_main(LPVOID arg) {
   while (link_recv(link, &type, &buf, &cap, &len, WIRE_MAX_TO_VIEW, INFINITE)) {
     if (!wire_parse(type, buf, len, &m)) break;
     switch (m.type) {
-      case MSG_DATA: pane_apply(&m); break;
+      case MSG_DATA:
+      case MSG_RESIZED: pane_apply(&m); break;
       case MSG_EXITED: pane_report_exit((int)m.id, m.value); break;
       case MSG_FAILED: PostMessageW(window, WM_APP_FAILED, (WPARAM)m.id, 0); break;
       case MSG_BUSY_REPLY:
@@ -107,7 +96,7 @@ static int try_attach(HANDLE pipe, HWND hwnd, const Settings *s, Attached *out) 
     } else if (m.type == MSG_SNAPSHOT) {
       Pane *p = pane_by_id((int)m.id);
       if (p) pane_restore(p, m.data, m.len, s);
-    } else if (m.type == MSG_DATA) {
+    } else if (m.type == MSG_DATA || m.type == MSG_RESIZED) {
       /* a pane sent earlier keeps producing output while the rest arrives */
       pane_apply(&m);
     } else if (m.type == MSG_EXITED) {

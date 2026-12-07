@@ -319,19 +319,19 @@ static bool current_folder(char *out, size_t cap) {
 
 static Pane *new_pane(const wchar_t *cmdline) {
   wchar_t shell[1024];
+  char folder[1024] = ""; /* where to start it; empty: the home folder */
   if (!cmdline) {
     shell_command(shell, 1024);
     cmdline = shell;
     if (app.set.new_dir == NEWDIR_CURRENT) {
       report_folder(shell, 1024);
-      char folder[1024];
-      if (current_folder(folder, sizeof folder)) client_start_folder(&app.set, folder);
+      if (!current_folder(folder, sizeof folder)) folder[0] = 0;
     }
   }
   Box area = app_pane_area();
   int cols = area.w / app.cell_w, rows = area.h / app.cell_h;
   Pane *p = NULL;
-  if (!pane_create(&p, app.hwnd, cmdline, cols > 2 ? cols : 80, rows > 1 ? rows : 24,
+  if (!pane_create(&p, app.hwnd, cmdline, folder, cols > 2 ? cols : 80, rows > 1 ? rows : 24,
                    app.cell_w, app.cell_h, &app.set)) {
     wchar_t msg[600];
     _snwprintf_s(msg, 600, _TRUNCATE, L"Could not start: %ls", cmdline);
@@ -840,6 +840,7 @@ static LRESULT CALLBACK wndproc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
       if (pane_visible((int)wp)) app_redraw();
       return 0;
     case WM_APP_META: pane_meta((int)wp); return 0;
+    case WM_APP_SIZED: pane_size_answered((int)wp); return 0;
     case WM_APP_EXIT: pane_exited((int)wp, (DWORD)lp); return 0;
     case WM_APP_FAILED:
       fail(L"Could not start the program");
@@ -982,7 +983,8 @@ int WINAPI wWinMain(_In_ HINSTANCE inst, _In_opt_ HINSTANCE prev, _In_ PWSTR cmd
 
   static Attached attached;
   if (!client_attach(session, app.hwnd, &app.set, &attached)) {
-    fail(L"Could not start or reach the session host");
+    fail(attached.old_host ? L"This session belongs to an older build; berth.exe --kill ends it"
+                           : L"Could not start or reach the session host");
     return 2;
   }
   app_settings_changed();

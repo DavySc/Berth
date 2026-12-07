@@ -34,7 +34,7 @@ for example `.\build.bat check unit ui`.
 | `fuzz` | the settings, message and text parsers | `tests/fuzz_*.c`, `tests/corpus` |
 | `ui` | scripted hidden windows, release and AddressSanitizer | `tests/ui/*.txt`; commands at the top of `src/script.c` |
 | `lines` | screenshots read back: dividers and box characters join | `tests/check_lines.py` |
-| `sessions` | reattaching, ending, floods, who may open the pipe | `tests/sessions.py` |
+| `sessions` | reattaching, resizing under output, ending, floods, who may open the pipe | `tests/sessions.py` |
 
 The tests start their own sessions and leave yours alone. `build.bat test` runs
 only the unit tests.
