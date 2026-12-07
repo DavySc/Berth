@@ -108,7 +108,7 @@ The price is that one thread parses every pane. The window already does that (on
 reader thread feeds all panes), so the ceiling end to end does not move. By
 arithmetic from the measured 122 MiB/s for color-heavy text, a 64 KiB read holds
 the thread for about 0.5 ms; that is the most a flood in one pane should add to an
-echo in another. Not measured.
+echo in another. Measured since (MEASUREMENTS.md): the same latency as before.
 
 **What this buys: a simulator.** A test plays the pipe and the programs, picks
 events at random from a seed (attach, close, print, resize, exit, kill, failed

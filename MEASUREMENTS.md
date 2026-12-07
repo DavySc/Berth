@@ -189,6 +189,44 @@ cells, which does not show.
 cover the same ground each start a window and a shell and wait for it; they were
 not timed one by one.
 
+## `main` against `restructure`, before merging
+`main` at 2da26d7 and `restructure` at 9c67952, both release builds with the
+bundled ConPTY, runs alternated. Visible window of 118x23, a cmd pane.
+**The lock screen process was running, so the screen was most likely locked.**
+
+Output: a Python program writes a file in 32 KB writes. "Shown" ends when the
+window has the last line on screen (read from the time of a screenshot taken
+then; the script looks every 20 ms). Median of 5 runs, range in brackets.
+
+| Shown, MB/s | `main` | `restructure` |
+| --- | --- | --- |
+| Plain text, 150 MB | 132.7 (128.7 to 133.8) | 129.6 (127.5 to 130.5) |
+| Colored text, 60 MB | 34.4 (34.0 to 34.8) | 33.9 (33.7 to 34.3) |
+| Box, CJK and symbols, 90 MB | 84.4 (83.4 to 85.0) | 83.2 (81.4 to 84.7) |
+
+So `restructure` is 1 to 2% slower at taking output.
+
+Key to present, 200 keys a run, 3 runs each. In the flood rows a second pane,
+split beside the one being typed in, prints colored lines without stopping.
+
+| ms | `main` | `restructure` |
+| --- | --- | --- |
+| Quiet: median | 1.10 to 1.13 | 1.05 to 1.09 |
+| Quiet: 90th percentile | 16.2 to 17.5 | 15.9 to 17.3 |
+| Quiet: worst | 529 to 530 | 516 to 527 |
+| Flood beside it: median | 2.76 to 2.77 | 2.78 to 2.80 |
+| Flood beside it: 90th percentile | 2.93 to 2.97 | 2.91 to 2.93 |
+| Flood beside it: worst | 5.5 to 5.6 | 5.5 to 5.8 |
+| Flood's own rate meanwhile, MB/s | 71.9 to 72.3 | 70.5 to 71.0 |
+
+No difference in key latency. One thread parsing every pane in the host costs
+nothing measurable here. The half-second worst cases are the stalls described
+above; they are in both.
+
+The latency clock stops at the first frame after the next output of the focused
+pane. These numbers are not comparable with the output rates in the ConPTY
+section above, which used another program to produce the output.
+
 ## Not measured
 Ghostty itself (no native Windows build), true key-to-pixel
 latency, GPU load and power draw.
