@@ -15,6 +15,7 @@ your verdicts in [PREFERENCES.md](PREFERENCES.md).
 ```
 
 Needs Visual Studio with the C++ workload. `build.bat test` also runs the unit tests.
+`check-screen.bat` measures frame pacing and latency on your screen.
 
 ## How to explore
 
@@ -52,7 +53,9 @@ select inside programs that use the mouse.
 | File | What it teaches |
 | --- | --- |
 | `src/pane.c` | ConPTY, the two threads per terminal, libghostty callbacks, teardown |
-| `src/render.c` | walking the render state, drawing cells, cursor, box characters |
+| `src/render.c` | walking the render state into rectangles and glyphs; tabs, status bar |
+| `src/glyph.c` | fonts, rasterizing once, the atlas cache, box characters |
+| `src/gpu.c`, `src/cell.hlsl` | Direct3D 11: swap chain, one instanced draw, ClearType blending |
 | `src/input.c` | Windows keys to ghostty's encoder, dead keys, AltGr, paste |
 | `src/mouse.c` | selection, wheel, mouse reporting, divider dragging |
 | `src/main.c` | window, tabs, splits, commands, settings file |
@@ -61,7 +64,7 @@ select inside programs that use the mouse.
 
 ## Not here (on purpose)
 
-D3D11 rendering, a bundled ConPTY, sessions that survive closing the window,
+A bundled ConPTY, sessions that survive closing the window,
 OSC 7577 resume, a scripting pipe, ligatures, color emoji, inline IME
 composition, search in scrollback, screen reader support. See
 [NOTES.md](NOTES.md) for what has and has not been tested.

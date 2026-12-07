@@ -1,0 +1,10 @@
+set shell cmd
+key Ctrl+Shift+T
+expect >
+show
+wait 1500
+fps 300
+latency 100
+set opacity 70
+wait 5000
+quit

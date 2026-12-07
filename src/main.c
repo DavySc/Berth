@@ -699,7 +699,8 @@ static LRESULT CALLBACK wndproc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
  * can take a frame; otherwise sleeps up to `timeout`. False: time to quit. */
 bool app_step(DWORD timeout, int *exit_code) {
   MSG msg;
-  while (PeekMessageW(&msg, NULL, 0, 0, PM_REMOVE)) {
+  /* a program spamming titles or status must not keep us from drawing */
+  for (int handled = 0; handled < 100 && PeekMessageW(&msg, NULL, 0, 0, PM_REMOVE); handled++) {
     if (msg.message == WM_QUIT) {
       if (exit_code) *exit_code = (int)msg.wParam;
       return false;

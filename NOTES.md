@@ -1,9 +1,17 @@
 # Notes: decisions, surprises, and what is untested
 
 ## Decisions
-- **GDI renderer**, not D3D11. Readable, and enough to judge look and layout. It
-  limits fonts: no ligatures, no color emoji, and it will feel different from a
-  DirectWrite renderer. Do not settle fine text-rendering taste on this alone.
+- **D3D11 renderer, GDI rasterizer.** Each glyph is drawn once by GDI into an
+  atlas; a frame is one instanced draw. Text looks as it did in the first GDI
+  version (compared side by side, dark and light). DirectWrite's headers are C++
+  only and the project is C. The cost: no ligatures, no color emoji.
+- **Compared with Ghostty**, which was the bar set for performance: same idea
+  (GPU atlas, instancing, vsync), but berth draws on the UI thread instead of a
+  render thread, and rebuilds every row instead of only changed ones. At 1 ms of
+  CPU for 16,000 cells neither seemed worth the complexity. Ghostty has no
+  native Windows build, so there is no side-by-side number.
+- The main loop waits on the swap chain's frame latency object, so a frame is
+  built as late as possible and at most one is queued.
 - **Scope**: the handoff's FIRST-PROMPT asked to stop after M0. The request was a
   prototype for discovering preferences, so this goes further on the visible parts
   (M1 input, M3 taste, M4 status) and leaves the invisible ones (M2, M5) out.
@@ -30,7 +38,16 @@ nonzero exit code, closing panes during a flood. One real-window run with posted
 key messages. Unit tests, MSVC `/analyze`, AddressSanitizer (berth's code, not
 the DLL), 60 s of fuzzing on the settings parser.
 
+Renderer: atlas overflow, a title change on every line of a flood, device loss
+(simulated with the `devicelost` command), with `/analyze` and ASan.
+
 ## NOT tested: try these first
+- **Anything that needs a lit screen.** The session was locked while the D3D11
+  renderer was built; pictures were read back from the GPU. Run
+  `check-screen.bat` for frame pacing, latency and transparency. Transparency
+  with a flip-model swap chain is the part most likely to be wrong.
+- Resizing by dragging the border, other GPUs, remote desktop, the software
+  (WARP) fallback, a real driver reset
 - Copy and paste, copy on select, the paste warning (tests left your clipboard alone)
 - Real modifier chords from a physical keyboard, **dead keys and AltGr**
   (US-International), IME input
