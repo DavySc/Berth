@@ -185,9 +185,6 @@ Decisions worth knowing before writing your own:
   server it names. A program (or a file you print) can still choose which local
   folder your next tab opens in, as in Windows Terminal. cmd looks in the current
   folder first when you run something, so glance at the prompt.
-- The folder goes to the host as one extra line of the settings message, which an
-  older host ignores. The wire protocol did not change, so running sessions stay
-  reachable.
 - Copy mode writes to the window's terminal selection, so drawing and copying are
   the same code as for the mouse.
 
@@ -275,6 +272,25 @@ to change on the way (the view following the copy cursor, the settings panel's
 scroll position) is now an update that runs before the snapshot is taken.
 Checked by screenshots of 29 states, byte for byte the same as the build before,
 and by `tests/test_frame.c`, which draws without a window.
+
+## Decisions apart from doing
+Keys, copy mode, search, the mouse and links are pure modules: they take a
+terminal and an input, move the terminal's cursor, view or selection, and *return*
+anything that reaches outside it (copy, open, close, redraw). `modes.c`,
+`input.c` and `mouse.c` do those. Three things this made visible:
+
+- A key goes to at most one of: nobody, the palette, a shortcut, a mode, the
+  program. `keymap_route` is that sentence as code; before, it was spread over
+  early returns in `input_key`.
+- Only `search_tick`, the bulk of the matching, runs without the pane lock, and
+  `search.h` says which calls need it.
+- Which links are refused is now asked directly (`file:`, `javascript:`, a
+  network share and others in `tests/test_modes.c`); the scripts only ever
+  clicked good ones.
+
+`tests/test_modes.c` takes about half a second; the UI scripts it overlaps with
+are kept, as the only check of the window's side. Not covered by either: which
+messages `mouse.c` sends for a divider drag or a click on a tab.
 
 ## Known limits
 - Sessions end at sign-out or reboot; nothing is saved to disk. Resume after a

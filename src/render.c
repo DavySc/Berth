@@ -6,8 +6,7 @@
  * position, the view following the copy cursor) happens before it is read. */
 #include "render.h"
 #include "app.h"
-#include "copymode.h"
-#include "find.h"
+#include "modes.h"
 #include "frame.h"
 #include "glyph.h"
 #include "gpu.h"
@@ -214,7 +213,7 @@ static void collect(FrameInput *in, int width, int height) {
                       .cell_w = app.cell_w, .cell_h = app.cell_h, .hover_x = app.hover.x, .hover_y = app.hover.y,
                       .window_focused = app.focused, .cursor_on = app.cursor_on, .scripted = app.scripted,
                       .ntabs = app.ntabs, .cur = app.cur, .tabs = tabs, .panes = views,
-                      .leader = app.leader_pending };
+                      .leader = app.keys.leader_pending };
   if (app.toast[0] && GetTickCount64() < app.toast_until) in->toast = app.toast;
   if (app.palette.open) {
     palette_view(&palette_shown, width, height);

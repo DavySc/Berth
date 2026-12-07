@@ -37,7 +37,7 @@ fxc /nologo /T ps_4_0 /E ps_main /Vn cell_ps /Fh %OUT%\cell_ps.h src\cell.hlsl >
 
 set CFLAGS=/nologo /std:c11 /W4 /WX /sdl /utf-8 /MD %OPT% /D_CRT_SECURE_NO_WARNINGS /I vendor\ghostty-vt\include /I %OUT% /Fo%OUT%\ /Fd%OUT%\
 
-cl %CFLAGS% src\main.c src\pane.c src\client.c src\host.c src\link.c src\pty.c src\queue.c src\session.c src\mirror.c src\term.c src\wire.c src\workspace.c src\text.c src\frame.c src\find.c src\copymode.c src\input.c src\mouse.c src\render.c src\glyph.c src\gpu.c src\palette.c src\script.c ^
+cl %CFLAGS% src\main.c src\pane.c src\client.c src\host.c src\link.c src\pty.c src\queue.c src\session.c src\mirror.c src\term.c src\wire.c src\workspace.c src\text.c src\frame.c src\keymap.c src\search.c src\copymode.c src\pointer.c src\urls.c src\modes.c src\input.c src\mouse.c src\render.c src\glyph.c src\gpu.c src\palette.c src\script.c ^
    src\settings.c src\theme.c src\layout.c src\status.c ^
    /Fe%OUT%\berth.exe /link /DEBUG /OPT:REF /OPT:ICF /SUBSYSTEM:WINDOWS user32.lib gdi32.lib usp10.lib dwmapi.lib shell32.lib advapi32.lib d3d11.lib dxguid.lib ^
    vendor\ghostty-vt\lib\ghostty-vt.lib || exit /b 1
@@ -60,6 +60,9 @@ cl %CFLAGS% tests\test_core.c src\settings.c src\theme.c src\layout.c src\status
 rem What a window looks like, without one.
 cl %CFLAGS% tests\test_frame.c src\frame.c src\settings.c src\theme.c src\layout.c src\status.c src\text.c /Fe%OUT%\test_frame.exe /link /INCREMENTAL:NO || exit /b 1
 %OUT%\test_frame.exe || exit /b 1
+rem Keys, copy mode, search, mouse and links, on real terminals without a window.
+cl %CFLAGS% tests\test_modes.c src\keymap.c src\copymode.c src\search.c src\pointer.c src\urls.c src\term.c src\text.c src\settings.c src\theme.c src\status.c /Fe%OUT%\test_modes.exe /link /INCREMENTAL:NO vendor\ghostty-vt\lib\ghostty-vt.lib || exit /b 1
+%OUT%\test_modes.exe || exit /b 1
 rem The session host and the window's copy, through random histories.
 cl %CFLAGS% tests\sim.c src\session.c src\mirror.c src\term.c src\wire.c src\status.c src\settings.c src\theme.c src\text.c /Fe%OUT%\sim.exe /link /INCREMENTAL:NO vendor\ghostty-vt\lib\ghostty-vt.lib || exit /b 1
 %OUT%\sim.exe || exit /b 1

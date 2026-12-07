@@ -21,8 +21,7 @@
  * Wherever X Y is a position, @COL ROW names the middle of a cell. */
 #include "script.h"
 #include "app.h"
-#include "copymode.h"
-#include "find.h"
+#include "modes.h"
 #include "gpu.h"
 #include "input.h"
 #include "mouse.h"

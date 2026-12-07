@@ -30,7 +30,7 @@ for example `.\build.bat check unit ui`.
 | --- | --- | --- |
 | `vendor` | the checked-in binaries are the ones recorded | `vendor/SHA256SUMS` |
 | `layers` | pure modules include nothing of Windows; every header states its contract | `tests/layering.py` |
-| `unit` | pure logic, what a window looks like, and the session through random histories; release and AddressSanitizer | `tests/test_core.c`, `tests/test_frame.c`, `tests/sim.c` |
+| `unit` | pure logic, what a window looks like, what keys and the mouse do, and the session through random histories; release and AddressSanitizer | `tests/test_core.c`, `tests/test_frame.c`, `tests/test_modes.c`, `tests/sim.c` |
 | `analyze` | MSVC static analysis | |
 | `fuzz` | the settings, message and text parsers | `tests/fuzz_*.c`, `tests/corpus` |
 | `ui` | scripted hidden windows, release and AddressSanitizer | `tests/ui/*.txt`; commands at the top of `src/script.c` |
@@ -152,9 +152,12 @@ reverse; `tests/layering.py` holds the two lists and checks it.
 | `src/frame.c` | step two: the snapshot turned into rectangles; panes, tabs, status bar, settings panel. Pure |
 | `src/glyph.c` | fonts, rasterizing once, the atlas cache, box characters |
 | `src/gpu.c`, `src/cell.hlsl` | Direct3D 11: swap chain, one instanced draw, ClearType blending |
+| `src/keymap.c` | who gets a key: shortcuts, leader key, the palette, a mode, the program. Pure |
+| `src/search.c`, `src/copymode.c` | scrollback search; selecting with the keyboard. Both pure: a terminal and a key in, what should happen out |
+| `src/pointer.c`, `src/urls.c` | what the mouse does to a terminal; which addresses may be opened. Pure |
+| `src/modes.c` | doing what search and copy mode ask: locks, clipboard, toasts, redraws |
 | `src/input.c` | Windows keys to ghostty's encoder, dead keys, AltGr, paste |
-| `src/mouse.c` | selection, wheel, links, mouse reporting, divider dragging |
-| `src/find.c`, `src/copymode.c` | scrollback search; selecting with the keyboard |
+| `src/mouse.c` | clicks on tabs and dividers, dragging, reporting the mouse to programs |
 | `src/text.c` | finding addresses and words, checking a reported folder (pure, fuzzed) |
 | `src/main.c` | window, tabs, splits, commands, settings file |
 | `src/settings.c` | one table drives the palette and the config file |

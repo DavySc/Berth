@@ -10,7 +10,7 @@
 
 #include "actions.h"
 #include "frame.h"
-#include "input.h"
+#include "keys.h"
 
 typedef struct {
   bool open;

@@ -1,9 +1,8 @@
 /* main.c - the window, tabs and splits, commands, and the settings file. */
 #include "app.h"
 #include "client.h"
-#include "copymode.h"
 #include "events.h"
-#include "find.h"
+#include "modes.h"
 #include "frame.h"
 #include "glyph.h"
 #include "gpu.h"
@@ -787,7 +786,7 @@ static LRESULT CALLBACK wndproc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
       return 0;
     case WM_KILLFOCUS:
       app.focused = false;
-      app.leader_pending = false;
+      app.keys.leader_pending = false;
       app_redraw();
       return 0;
     case WM_APP_OUTPUT:

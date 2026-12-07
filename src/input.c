@@ -1,18 +1,15 @@
-/* input.c - keyboard: berth's own bindings first, then ghostty's key encoder.
- * Also copy and paste. */
+/* input.c - the keyboard: keymap.h says who gets a key, and keys for the
+ * program go through ghostty's encoder. Also copy and paste. */
 #include "input.h"
 #include "app.h"
-#include "copymode.h"
-#include "find.h"
+#include "modes.h"
+#include "pointer.h"
 #include <stdlib.h>
 #include <string.h>
 
 static GhosttyKeyEncoder encoder;
 static GhosttyKeyEvent event;
 static wchar_t pending_high; /* UTF-16 high surrogate waiting for its pair */
-/* Keys whose press berth kept to itself: their releases are not the program's
- * business either (only the Kitty protocol reports releases). */
-static bool swallowed[256];
 
 bool input_init(void) {
   return ghostty_key_encoder_new(NULL, &encoder) == GHOSTTY_SUCCESS &&
@@ -91,7 +88,7 @@ static void before_typing(Pane *p) {
 }
 
 static void encode_to_pane(Pane *p, const KeyPress *k) {
-  if (!k->release && k->vk < 256) swallowed[k->vk] = false;
+  keymap_sent(&app.keys, k);
   if (p->exited) {
     if (!k->release && k->vk == VK_RETURN) action_run(ACT_CLOSE_PANE);
     return;
@@ -135,166 +132,49 @@ static void encode_to_pane(Pane *p, const KeyPress *k) {
 }
 
 static bool has_selection(Pane *p) {
-  GhosttySelection sel;
   pane_lock(p);
-  bool has = ghostty_terminal_get(p->term, GHOSTTY_TERMINAL_DATA_SELECTION, &sel) == GHOSTTY_SUCCESS;
+  bool has = select_any(p->term);
   pane_unlock(p);
   return has;
-}
-
-/* The key's character ignoring Shift and Ctrl, for letter bindings. */
-static bool direct_binding(const KeyPress *k, Pane *p) {
-  bool ctrl = (k->mods & GHOSTTY_MODS_CTRL) != 0, shift = (k->mods & GHOSTTY_MODS_SHIFT) != 0;
-  bool alt = (k->mods & GHOSTTY_MODS_ALT) != 0;
-  bool leader_style = app.set.keys != KEYS_DIRECT;
-  UINT vk = k->vk;
-  Action a = ACT_NONE;
-
-  /* these work in every keybinding style */
-  if (ctrl && shift && !alt) {
-    if (vk == 'P') a = ACT_PALETTE;
-    else if (vk == 'C') a = ACT_COPY;
-    else if (vk == 'V') a = ACT_PASTE;
-    else if (vk == 'B') a = ACT_FLIP_LAST;
-    else if (vk == 'S') a = ACT_SAVE;
-    else if (vk == 'F') a = ACT_FIND;
-    else if (vk == 'X') a = ACT_COPY_MODE;
-    else if (vk == VK_HOME) a = ACT_SCROLL_TOP;
-    else if (vk == VK_END) a = ACT_SCROLL_BOTTOM;
-  }
-  if (ctrl && !shift && !alt) {
-    if (vk == VK_OEM_PLUS || vk == VK_ADD) a = ACT_FONT_BIGGER;
-    else if (vk == VK_OEM_MINUS || vk == VK_SUBTRACT) a = ACT_FONT_SMALLER;
-    else if (vk == '0') a = ACT_FONT_RESET;
-    else if (vk == 'C' && app.set.ctrl_c && p && has_selection(p)) a = ACT_COPY;
-    else if (vk == 'V' && app.set.ctrl_v) a = ACT_PASTE;
-  }
-  if (!alt && vk == VK_F11 && !ctrl && !shift) a = ACT_FULLSCREEN;
-  if (shift && !ctrl && !alt) {
-    if (vk == VK_PRIOR) a = ACT_SCROLL_PAGE_UP;
-    else if (vk == VK_NEXT) a = ACT_SCROLL_PAGE_DOWN;
-    else if (vk == VK_INSERT) a = ACT_PASTE;
-  }
-
-  if (a == ACT_NONE && !leader_style) {
-    if (ctrl && shift && !alt) {
-      if (vk == 'T') a = ACT_NEW_TAB;
-      else if (vk == 'W') a = ACT_CLOSE_PANE;
-      else if (vk == 'D') a = ACT_SPLIT_RIGHT;
-      else if (vk == 'E') a = ACT_SPLIT_DOWN;
-      else if (vk == 'Z') a = ACT_ZOOM;
-      else if (vk == 'J') a = ACT_ATTENTION;
-      else if (vk == VK_TAB) a = ACT_PREV_TAB;
-    }
-    if (ctrl && !shift && !alt && vk == VK_TAB) a = ACT_NEXT_TAB;
-    if (alt && !ctrl) {
-      bool split = layout_count(&cur_tab()->layout) > 1; /* otherwise the shell gets Alt+arrows */
-      if (split && vk >= VK_LEFT && vk <= VK_DOWN) {
-        static const Action focus[] = { ACT_FOCUS_LEFT, ACT_FOCUS_UP, ACT_FOCUS_RIGHT, ACT_FOCUS_DOWN };
-        static const Action size[] = { ACT_RESIZE_LEFT, ACT_RESIZE_UP, ACT_RESIZE_RIGHT, ACT_RESIZE_DOWN };
-        a = shift ? size[vk - VK_LEFT] : focus[vk - VK_LEFT];
-      }
-      if (!shift && vk >= '1' && vk <= '9') a = (Action)(ACT_TAB_1 + (vk - '1'));
-    }
-  }
-  if (a == ACT_NONE) return false;
-  action_run(a);
-  return true;
-}
-
-static bool is_leader(const KeyPress *k) {
-  if (!(k->mods & GHOSTTY_MODS_CTRL) || (k->mods & (GHOSTTY_MODS_ALT | GHOSTTY_MODS_SHIFT))) return false;
-  return (app.set.keys == KEYS_LEADER_B && k->vk == 'B') ||
-         (app.set.keys == KEYS_LEADER_A && k->vk == 'A') ||
-         (app.set.keys == KEYS_LEADER_SPACE && k->vk == VK_SPACE);
-}
-
-/* The key after the leader, tmux style. Characters come from the layout. */
-static Action leader_action(const KeyPress *k) {
-  switch (k->vk) {
-    case VK_LEFT: return ACT_FOCUS_LEFT;
-    case VK_RIGHT: return ACT_FOCUS_RIGHT;
-    case VK_UP: return ACT_FOCUS_UP;
-    case VK_DOWN: return ACT_FOCUS_DOWN;
-    default: break;
-  }
-  wchar_t c = k->ntext ? k->text[0] : 0;
-  /* a dead key (US-International quotes) produces no text: fall back to the key */
-  if (!c && k->vk == VK_OEM_7) c = (k->mods & GHOSTTY_MODS_SHIFT) ? L'"' : L'\'';
-  if (!c && k->vk >= 'A' && k->vk <= 'Z') c = (wchar_t)(L'a' + (k->vk - 'A'));
-  if (c >= 1 && c <= 26) c = (wchar_t)(L'a' + c - 1);
-  if (c >= L'1' && c <= L'9') return (Action)(ACT_TAB_1 + (c - L'1'));
-  switch (c) {
-    case L'c': return ACT_NEW_TAB;
-    case L'x': return ACT_CLOSE_PANE;
-    case L'%': case L'v': return ACT_SPLIT_RIGHT;
-    case L'"': case L's': return ACT_SPLIT_DOWN;
-    case L'h': return ACT_FOCUS_LEFT;
-    case L'j': return ACT_FOCUS_DOWN;
-    case L'k': return ACT_FOCUS_UP;
-    case L'l': return ACT_FOCUS_RIGHT;
-    case L'H': return ACT_RESIZE_LEFT;
-    case L'J': return ACT_RESIZE_DOWN;
-    case L'K': return ACT_RESIZE_UP;
-    case L'L': return ACT_RESIZE_RIGHT;
-    case L'n': return ACT_NEXT_TAB;
-    case L'p': return ACT_PREV_TAB;
-    case L'z': return ACT_ZOOM;
-    case L'a': return ACT_ATTENTION;
-    case L':': return ACT_PALETTE;
-    case L']': return ACT_PASTE;
-    case L'[': return ACT_COPY_MODE;
-    case L'/': return ACT_FIND;
-    default: return ACT_NONE;
-  }
-}
-
-static bool is_modifier(UINT vk) {
-  return vk == VK_SHIFT || vk == VK_CONTROL || vk == VK_MENU || vk == VK_LWIN || vk == VK_RWIN;
 }
 
 /* Search or copy mode has the keyboard: nothing goes to the program. */
 static bool in_mode(void) { return find_shown() || copy_pane(); }
 
-void modes_check(void) {
-  Pane *p = focused_pane();
-  int id = p ? p->id : 0;
-  if (copy_pane() && (copy_pane() != id || !copy_valid())) copy_end(false);
-  if (find_pane() && find_pane() != id) find_close();
+static void to_program(Pane *p, const KeyPress *k) {
+  if (p && !in_mode()) encode_to_pane(p, k);
 }
 
-void input_key(const KeyPress *k) {
+/* A shortcut's action, unless it wanted a selection and there is none. */
+static bool act(const KeyRoute *r, Pane *p) {
+  if (r->needs_selection && !(p && has_selection(p))) return false;
+  action_run(r->action);
+  return true;
+}
+
+void input_key(const KeyPress *given) {
+  KeyPress k = *given;
+  k.key = key_of(k.vk);
   modes_check();
   Pane *p = focused_pane();
-  if (!k->release && k->vk < 256) swallowed[k->vk] = true; /* until sent on */
-  if (k->release) {
-    if (k->vk < 256 && swallowed[k->vk]) { swallowed[k->vk] = false; return; }
-    /* only the Kitty protocol reports these */
-    if (p && !app.palette.open && !in_mode()) encode_to_pane(p, k);
-    return;
+  KeyContext at = { app.palette.open, in_mode(), app.ntabs && layout_count(&cur_tab()->layout) > 1 };
+  bool led = app.keys.leader_pending;
+  KeyRoute r = keymap_route(&app.keys, &app.set, &k, at);
+  switch (r.to) {
+    case KEY_DROP: break;
+    case KEY_PALETTE: palette_key(&k); break;
+    case KEY_PROGRAM: to_program(p, &k); break;
+    case KEY_ACTION:
+      if (!act(&r, p)) to_program(p, &k);
+      break;
+    case KEY_MODE: {
+      if (find_shown() ? find_key(&k) : copy_key(&k)) break;
+      KeyRoute shortcut = keymap_shortcut(&app.set, &k, at.split);
+      if (shortcut.to == KEY_ACTION) act(&shortcut, p);
+      break;
+    }
   }
-  if (app.palette.open) {
-    palette_key(k);
-    return;
-  }
-  if (app.leader_pending) {
-    if (is_modifier(k->vk)) return;
-    app.leader_pending = false;
-    if (is_leader(k)) { if (p && !in_mode()) encode_to_pane(p, k); } /* leader twice sends it through */
-    else action_run(leader_action(k));
-    app_redraw();
-    return;
-  }
-  if (app.set.keys != KEYS_DIRECT && is_leader(k)) {
-    app.leader_pending = true;
-    app_redraw();
-    return;
-  }
-  if (find_shown()) {
-    if (find_key(k)) return;
-  } else if (copy_pane() && copy_key(k)) return;
-  if (direct_binding(k, p)) return;
-  if (p && !in_mode()) encode_to_pane(p, k);
+  if (led || app.keys.leader_pending) app_redraw(); /* the status bar shows it */
 }
 
 void input_text(const wchar_t *s, int n) {
@@ -307,7 +187,7 @@ void input_text(const wchar_t *s, int n) {
       k.text[0] = s[i];
       k.ntext = 1;
       if (find_shown() && i + 1 < n) k.text[k.ntext++] = s[i + 1];
-      if (s[i] == L'\r') { k.vk = VK_RETURN; k.ntext = 0; }
+      if (s[i] == L'\r') { k.vk = VK_RETURN; k.key = GHOSTTY_KEY_ENTER; k.ntext = 0; }
       if (find_shown()) find_key(&k);
       else copy_key(&k);
     }
@@ -378,7 +258,7 @@ bool input_message(HWND h, UINT m, WPARAM wp, LPARAM lp) {
       if (m == WM_SYSKEYDOWN) take_chars(h, WM_SYSCHAR, WM_SYSDEADCHAR, &k, &dead);
       else take_chars(h, WM_CHAR, WM_DEADCHAR, &k, &dead);
       if (k.vk == VK_PROCESSKEY) return true; /* the IME is composing */
-      if (dead && !k.ntext && !app.leader_pending) return true;
+      if (dead && !k.ntext && !app.keys.leader_pending) return true;
       /* SendInput types a character beyond U+FFFF as two key presses */
       if (k.ntext == 1 && IS_HIGH_SURROGATE(k.text[0])) { pending_high = k.text[0]; return true; }
       if (k.ntext == 1 && IS_LOW_SURROGATE(k.text[0])) {
@@ -388,7 +268,7 @@ bool input_message(HWND h, UINT m, WPARAM wp, LPARAM lp) {
         k.ntext = 2;
       }
       pending_high = 0;
-      if (app.set.hide_mouse && !is_modifier(k.vk)) SetCursor(NULL);
+      if (app.set.hide_mouse && !keymap_is_modifier(key_of(k.vk))) SetCursor(NULL);
       if (k.vk == VK_CONTROL) app_redraw(); /* the address under the mouse lights up */
       input_key(&k);
       return true;

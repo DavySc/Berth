@@ -10,6 +10,7 @@
 #include "win.h"
 #include <stdbool.h>
 
+#include "keymap.h"
 #include "layout.h"
 #include "palette.h"
 #include "pane.h"
@@ -27,7 +28,7 @@ typedef struct {
   int cell_w, cell_h;
 
   Palette palette;
-  bool leader_pending;
+  Keymap keys;
   bool cursor_on;     /* blink phase */
   ULONGLONG blink_since; /* when that phase began: typing restarts it */
   bool focused;

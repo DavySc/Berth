@@ -183,6 +183,12 @@ hidden window. CPU p50 per frame, before / after:
 No difference beyond run-to-run noise: the snapshot costs one more pass over the
 cells, which does not show.
 
+## Tests of keys, search, copy mode, mouse and links
+`build	est_modes.exe`, release build, 10 runs including process start: median
+451 ms (442 to 477). Most of it is the random part. The seven UI scripts that
+cover the same ground each start a window and a shell and wait for it; they were
+not timed one by one.
+
 ## Not measured
 Ghostty itself (no native Windows build), true key-to-pixel
 latency, GPU load and power draw.

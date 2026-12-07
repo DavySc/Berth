@@ -5,9 +5,8 @@
 #include "app.h"
 #include "check.h"
 #include "client.h"
-#include "copymode.h"
 #include "events.h"
-#include "find.h"
+#include "modes.h"
 #include "script.h"
 #include <stdlib.h>
 #include <string.h>
