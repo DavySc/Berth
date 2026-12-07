@@ -171,6 +171,18 @@ A drag with four tabs of 100,000 lines each (the window moved with
 | 60 steps a second, 2 s | 61 ms | 2.7 s |
 | 144 steps a second, 1.5 s | 95 ms | over 6 s |
 
+## Drawing split into collect, build and present
+`bench 500` on both builds in turn: the same fed text (dense, colored, styled),
+hidden window. CPU p50 per frame, before / after:
+
+| Grid | One pane | Settings panel open | Split in two |
+| --- | --- | --- | --- |
+| 107x21, about 3,100 quads | 0.17 / 0.17 ms | 0.20 / 0.21 ms | 0.17 / 0.18 ms |
+| 207x44, about 12,900 quads | 0.66 / 0.65 ms | 0.71 / 0.72 ms | 0.67 / 0.68 ms |
+
+No difference beyond run-to-run noise: the snapshot costs one more pass over the
+cells, which does not show.
+
 ## Not measured
 Ghostty itself (no native Windows build), true key-to-pixel
 latency, GPU load and power draw.

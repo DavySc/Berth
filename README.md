@@ -30,7 +30,7 @@ for example `.\build.bat check unit ui`.
 | --- | --- | --- |
 | `vendor` | the checked-in binaries are the ones recorded | `vendor/SHA256SUMS` |
 | `layers` | pure modules include nothing of Windows; every header states its contract | `tests/layering.py` |
-| `unit` | pure logic, and the session through random histories; release and AddressSanitizer | `tests/test_core.c`, `tests/sim.c` |
+| `unit` | pure logic, what a window looks like, and the session through random histories; release and AddressSanitizer | `tests/test_core.c`, `tests/test_frame.c`, `tests/sim.c` |
 | `analyze` | MSVC static analysis | |
 | `fuzz` | the settings, message and text parsers | `tests/fuzz_*.c`, `tests/corpus` |
 | `ui` | scripted hidden windows, release and AddressSanitizer | `tests/ui/*.txt`; commands at the top of `src/script.c` |
@@ -148,7 +148,8 @@ reverse; `tests/layering.py` holds the two lists and checks it.
 | `src/wire.c`, `src/link.c` | message format; the named pipe, who may open it |
 | `src/queue.c` | the byte queue between threads |
 | `src/term.c` | what host and window both do with a libghostty terminal, including the callbacks that keep a pane's `PaneMeta` |
-| `src/render.c` | walking the render state into rectangles and glyphs; tabs, status bar |
+| `src/render.c` | drawing, step one and three: reading the panes into a snapshot, handing the result to the GPU |
+| `src/frame.c` | step two: the snapshot turned into rectangles; panes, tabs, status bar, settings panel. Pure |
 | `src/glyph.c` | fonts, rasterizing once, the atlas cache, box characters |
 | `src/gpu.c`, `src/cell.hlsl` | Direct3D 11: swap chain, one instanced draw, ClearType blending |
 | `src/input.c` | Windows keys to ghostty's encoder, dead keys, AltGr, paste |

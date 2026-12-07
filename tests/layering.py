@@ -8,7 +8,7 @@ import pathlib, re, sys
 
 SRC = pathlib.Path(__file__).resolve().parent.parent / "src"
 
-PURE = {"actions", "check", "layout", "limits", "mirror", "session", "settings", "spans", "status",
+PURE = {"actions", "check", "frame", "layout", "limits", "mirror", "session", "settings", "spans", "status",
         "term", "text", "theme", "wire", "workspace"}
 THIN = {"app", "client", "copymode", "demo_agent", "events", "find", "glyph", "gpu", "host", "input",
         "link", "main", "mouse", "palette", "pane", "pty", "queue", "render", "script", "win"}

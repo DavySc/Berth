@@ -264,10 +264,17 @@ Found in review and **not fixed**:
   picture, and a program that never ends it is released by a 100 ms timer.
 - A snapshot that fails to encode or decode, and input dropped on a full pty
   queue, are not reported.
-- Drawing still changes state in copy mode and the palette.
 - Performance: per-chunk allocations, a 100 ms wakeup while idle, per-cell lookups
   when reading a row.
 - Missing: the IME window follows nothing; parts of the Kitty keyboard protocol.
+
+## Drawing in three steps
+`render.c` reads the panes into a `FrameInput`, locking each once; `frame.c` turns
+that into rectangles and changes nothing; `gpu.c` presents them. What drawing used
+to change on the way (the view following the copy cursor, the settings panel's
+scroll position) is now an update that runs before the snapshot is taken.
+Checked by screenshots of 29 states, byte for byte the same as the build before,
+and by `tests/test_frame.c`, which draws without a window.
 
 ## Known limits
 - Sessions end at sign-out or reboot; nothing is saved to disk. Resume after a

@@ -1,7 +1,6 @@
 # Restructuring berth: a proposal
 
-Steps 1 to 4 of the order of work are built (branch `restructure`); 5 and 6 are
-not. The text below is the proposal as it was written, before any of it. Where
+Steps 1 to 5 of the order of work are built (branch `restructure`); 6 is not. The text below is the proposal as it was written, before any of it. Where
 the code differs: the host asks the link whether a window's process still runs
 rather than being handed a process handle; resizes are sent one at a time per
 pane (`mirror.h`), which the proposal missed; and the resize experiment is now

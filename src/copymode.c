@@ -193,17 +193,23 @@ void copy_to_match(void) {
   app_redraw();
 }
 
-/* The cursor's cell, and the selection kept up to date. Pane lock held. */
-int copy_spans(Pane *p, Span *out, int cap) {
-  if (copy.pane != p->id) return 0;
+void copy_follow(Pane *p) {
+  if (copy.pane != p->id) return;
   Where w;
-  if (!locate(p, &w)) return 0;
+  if (!locate(p, &w)) return;
   LONG seq = p->output_seq;
   if (seq != copy.seen_seq) { /* output must not carry the cursor out of view */
     copy.seen_seq = seq;
     keep_visible(p);
   }
   apply_selection(p);
+}
+
+/* The cursor's cell. Pane lock held. */
+int copy_spans(Pane *p, Span *out, int cap) {
+  if (copy.pane != p->id) return 0;
+  Where w;
+  if (!locate(p, &w)) return 0;
   GhosttyPointCoordinate c;
   if (cap < 1 || ghostty_tracked_grid_ref_point(copy.at, GHOSTTY_POINT_TAG_VIEWPORT, &c) != GHOSTTY_SUCCESS ||
       (int)c.y >= p->rows)

@@ -4,6 +4,7 @@
 #include "copymode.h"
 #include "events.h"
 #include "find.h"
+#include "frame.h"
 #include "glyph.h"
 #include "gpu.h"
 #include "host.h"
@@ -69,74 +70,16 @@ static void fail(const wchar_t *message) {
 }
 
 /* ------------------------------------------------------------------ geometry */
-static int status_height(void) { return app.set.status_bar ? app_scale(24) : 0; }
-
-Box app_tabbar_box(void) {
-  Box none = { 0, 0, 0, 0 };
+static FrameBoxes boxes(void) {
   RECT r;
   GetClientRect(app.hwnd, &r);
-  if (app.set.tab_single == SINGLE_HIDE && app.ntabs <= 1) return none;
-  bool soft = app.set.ui_style == STYLE_SOFT;
-  /* a sidebar runs the full height; the status bar starts next to it */
-  if (app.set.tab_bar == TABS_LEFT) return (Box){ 0, 0, app_scale(soft ? 200 : 190), r.bottom };
-  int h = app_scale(soft ? 38 : 30);
-  return (Box){ 0, app.set.tab_bar == TABS_TOP ? 0 : r.bottom - status_height() - h, r.right, h };
+  return frame_boxes(&app.set, r.right, r.bottom, (int)app.dpi, app.ntabs);
 }
 
-Box app_statusbar_box(void) {
-  RECT r;
-  GetClientRect(app.hwnd, &r);
-  int h = status_height();
-  int x = app.set.tab_bar == TABS_LEFT ? app_tabbar_box().w : 0;
-  return (Box){ x, r.bottom - h, r.right - x, h };
-}
-
-/* The space the tab and status bars leave over. */
-static Box body_box(void) {
-  RECT r;
-  GetClientRect(app.hwnd, &r);
-  Box tabs = app_tabbar_box();
-  Box a = { 0, 0, r.right, r.bottom - status_height() };
-  if (tabs.w) {
-    if (app.set.tab_bar == TABS_LEFT) { a.x += tabs.w; a.w -= tabs.w; }
-    else if (app.set.tab_bar == TABS_TOP) { a.y += tabs.h; a.h -= tabs.h; }
-    else a.h -= tabs.h;
-  }
-  if (a.w < 0) a.w = 0;
-  if (a.h < 0) a.h = 0;
-  return a;
-}
-
-static Box shrink(Box b, int left, int top, int right, int bottom) {
-  b.x += left;
-  b.y += top;
-  b.w -= left + right;
-  b.h -= top + bottom;
-  if (b.w < 0) b.w = 0;
-  if (b.h < 0) b.h = 0;
-  return b;
-}
-
-Box app_card_box(void) {
-  if (app.set.tab_line != LINE_CARD) return (Box){ 0 };
-  Box tabs = app_tabbar_box();
-  int m = app_scale(6);
-  /* no margin where a bar already leaves room of its own */
-  int left = tabs.w && app.set.tab_bar == TABS_LEFT ? 0 : m;
-  int top = tabs.w && app.set.tab_bar == TABS_TOP ? 0 : m;
-  int bottom = app.set.status_bar || (tabs.w && app.set.tab_bar == TABS_BOTTOM) ? 0 : m;
-  return shrink(body_box(), left, top, m, bottom);
-}
-
-Box app_pane_area(void) {
-  if (app.set.tab_line != LINE_CARD) return body_box();
-  int in = app_scale(5); /* keeps the panes' square corners off the round ones */
-  return shrink(app_card_box(), in, in, in, in);
-}
-
-static int divider_gap(void) {
-  return app_scale(app.set.divider == DIVIDER_THICK ? 4 : app.set.divider == DIVIDER_GAP ? 10 : 1);
-}
+Box app_tabbar_box(void) { return boxes().tabbar; }
+Box app_statusbar_box(void) { return boxes().statusbar; }
+Box app_card_box(void) { return boxes().card; }
+Box app_pane_area(void) { return boxes().area; }
 
 static void place_pane(Pane *p, Box box) {
   int pad = app_scale(app.set.padding);
@@ -154,7 +97,7 @@ void app_relayout(void) {
   if (area.w <= 0 || area.h <= 0) return;
   for (int t = 0; t < app.ntabs; t++) {
     Tab *tab = &app.tab[t];
-    layout_arrange(&tab->layout, area, divider_gap());
+    layout_arrange(&tab->layout, area, frame_divider_gap(&app.set, (int)app.dpi));
     int ids[LAYOUT_MAX_PANES];
     int n = layout_panes(&tab->layout, ids, LAYOUT_MAX_PANES);
     for (int i = 0; i < n; i++) {

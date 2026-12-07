@@ -8,11 +8,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-typedef struct {
-  uint16_t u, v, w, h; /* place in the atlas; w == 0 means nothing to draw */
-  int16_t ox, oy;      /* from the cell's (or pen's) top left corner */
-  int16_t advance;     /* UI text only */
-} Glyph;
+#include "frame.h" /* Glyph */
 
 /* A terminal cell's content. style: bit 0 bold, bit 1 italic. cells: 1 or 2. */
 const Glyph *glyph_cell(const uint32_t *cps, int n, int style, int cells);

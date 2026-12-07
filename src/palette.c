@@ -2,8 +2,6 @@
  * Settings change live with Left/Right so you can look before deciding. */
 #include "palette.h"
 #include "app.h"
-#include "render.h"
-#include "theme.h"
 #include <stdio.h>
 #include <string.h>
 
@@ -60,8 +58,7 @@ typedef struct {
 #define MAX_ITEMS 128
 static Item items[MAX_ITEMS];
 static int nitems;
-static Box list_box;
-static int row_height = 24, visible_rows = 1;
+static PaletteLayout at; /* where the panel was last drawn */
 
 static bool matches(const Item *it) {
   if (!app.palette.qlen) return true;
@@ -146,8 +143,8 @@ bool palette_key(const KeyPress *k) {
   else if (k->vk == VK_ESCAPE || (ctrl && shift && k->vk == 'P')) palette_close();
   else if (k->vk == VK_UP) move(-1);
   else if (k->vk == VK_DOWN) move(1);
-  else if (k->vk == VK_PRIOR) move(-visible_rows < -app.palette.sel ? -visible_rows : -app.palette.sel);
-  else if (k->vk == VK_NEXT) move(visible_rows < nitems - 1 - app.palette.sel ? visible_rows : nitems - 1 - app.palette.sel);
+  else if (k->vk == VK_PRIOR) move(-at.visible < -app.palette.sel ? -at.visible : -app.palette.sel);
+  else if (k->vk == VK_NEXT) move(at.visible < nitems - 1 - app.palette.sel ? at.visible : nitems - 1 - app.palette.sel);
   else if (k->vk == VK_LEFT) { if (app.palette.sel < nitems && items[app.palette.sel].setting >= 0) activate(-1); }
   else if (k->vk == VK_RIGHT) { if (app.palette.sel < nitems && items[app.palette.sel].setting >= 0) activate(1); }
   else if (k->vk == VK_RETURN) activate(1);
@@ -169,11 +166,11 @@ bool palette_key(const KeyPress *k) {
 }
 
 bool palette_click(int x, int y, bool right) {
-  if (x < list_box.x || x >= list_box.x + list_box.w || y < list_box.y || y >= list_box.y + list_box.h) {
+  if (x < at.list.x || x >= at.list.x + at.list.w || y < at.list.y || y >= at.list.y + at.list.h) {
     palette_close();
     return true;
   }
-  int row = app.palette.top + (y - list_box.y) / row_height;
+  int row = app.palette.top + (y - at.list.y) / at.row_h;
   if (row < nitems) {
     app.palette.sel = row;
     activate(right ? -1 : 1);
@@ -187,89 +184,33 @@ void palette_wheel(int dir) {
   app_redraw();
 }
 
-static COLORREF cref(uint32_t c) { return RGB((c >> 16) & 255, (c >> 8) & 255, c & 255); }
-static COLORREF mix(COLORREF a, COLORREF b, int t) {
-  return RGB((GetRValue(a) * (100 - t) + GetRValue(b) * t) / 100,
-             (GetGValue(a) * (100 - t) + GetGValue(b) * t) / 100,
-             (GetBValue(a) * (100 - t) + GetBValue(b) * t) / 100);
-}
-static void text(int x, int y, int w, int h, const wchar_t *s, COLORREF c, Align align) {
-  draw_label((Box){ x, y, w, h }, s, false, c, align);
-}
-
-void palette_paint(int w, int h, int row_h) {
+/* What the panel shows this frame. The list is rebuilt (settings may have
+ * changed), and the scroll position follows the selection. */
+void palette_view(PaletteView *v, int width, int height) {
+  static PaletteRow rows[MAX_ITEMS];
   build();
-  const Theme *th = theme_get(app.set.theme);
-  COLORREF bg = cref(th->bg), fg = cref(th->fg);
-  COLORREF panel = mix(bg, fg, 9), muted = mix(fg, bg, 40), accent = cref(th->accent);
-  int pad = app_scale(10);
-  row_height = row_h > 0 ? row_h : 24;
-
-  /* docked to the right, so the terminal stays visible while you try things */
-  bool soft = app.set.ui_style == STYLE_SOFT;
-  if (soft) panel = mix(bg, fg, 6);
-  int width = app_scale(460);
-  if (width > w - 2 * pad) width = w - 2 * pad;
-  int x = w - width - pad, y = app_scale(soft ? 46 : 40);
-  int header = row_height + pad, footer = row_height + (soft ? app_scale(4) : 0);
-  visible_rows = (h - y - pad - header - footer) / row_height;
-  if (visible_rows < 1) visible_rows = 1;
-  if (visible_rows > nitems && nitems) visible_rows = nitems;
-  int height = header + visible_rows * row_height + footer;
-
+  at = frame_palette_layout(&app.set, width, height, (int)app.dpi, nitems);
   if (app.palette.sel < app.palette.top) app.palette.top = app.palette.sel;
-  if (app.palette.sel >= app.palette.top + visible_rows) app.palette.top = app.palette.sel - visible_rows + 1;
-  if (app.palette.top > nitems - visible_rows) app.palette.top = nitems - visible_rows;
+  if (app.palette.sel >= app.palette.top + at.visible) app.palette.top = app.palette.sel - at.visible + 1;
+  if (app.palette.top > nitems - at.visible) app.palette.top = nitems - at.visible;
   if (app.palette.top < 0) app.palette.top = 0;
 
-  Box frame = { x - 1, y - 1, width + 2, height + 2 };
-  if (soft) {
-    draw_shadow(frame, app_scale(12), app_scale(24), bg);
-    draw_panel(frame, app_scale(12), panel, mix(bg, fg, 20));
-  } else {
-    draw_fill(frame.x, frame.y, frame.w, frame.h, mix(bg, accent, 55));
-    draw_fill(x, y, width, height, panel);
-  }
-  wchar_t query[96];
-  _snwprintf_s(query, 96, _TRUNCATE, L"%ls\x2502", app.palette.qlen ? app.palette.query : L"");
-  text(x + pad, y + pad / 2, width - 2 * pad, row_height, query, fg, ALIGN_LEFT);
-  if (!app.palette.qlen) text(x + pad * 2, y + pad / 2, width - 3 * pad, row_height, L"type to filter", muted, ALIGN_LEFT);
-  draw_fill(x, y + header - 1, width, 1, mix(bg, fg, soft ? 14 : 20));
-
-  list_box = (Box){ x, y + header, width, visible_rows * row_height };
-  for (int i = 0; i < visible_rows && app.palette.top + i < nitems; i++) {
-    const Item *it = &items[app.palette.top + i];
-    int ry = list_box.y + i * row_height;
-    bool selected = app.palette.top + i == app.palette.sel;
-    COLORREF under = panel;
-    if (selected && soft) {
-      under = mix(panel, fg, 10);
-      draw_round((Box){ x + app_scale(5), ry + app_scale(1), width - app_scale(10), row_height - app_scale(2) },
-                 app_scale(7), under);
-    } else if (selected) {
-      draw_fill(x, ry, width, row_height, mix(panel, accent, 22));
-      draw_fill(x, ry, app_scale(3), row_height, accent);
-    }
-    wchar_t value[128] = L"";
+  int n = 0;
+  for (; n < at.visible && app.palette.top + n < nitems; n++) {
+    const Item *it = &items[app.palette.top + n];
+    PaletteRow *row = &rows[n];
+    row->setting = it->setting >= 0;
+    wcscpy_s(row->group, 16, it->group);
+    wcscpy_s(row->name, 96, it->name);
+    row->value[0] = 0;
     if (it->setting >= 0) {
-      char v[96];
-      wchar_t wv[96];
-      settings_value_text(&app.set, it->setting, v, sizeof v);
-      MultiByteToWideChar(CP_UTF8, 0, v, -1, wv, 96);
-      if (selected) _snwprintf_s(value, 128, _TRUNCATE, L"\x25C2  %ls  \x25B8", wv);
-      else wcsncpy_s(value, 128, wv, _TRUNCATE);
+      char value[96];
+      settings_value_text(&app.set, it->setting, value, sizeof value);
+      MultiByteToWideChar(CP_UTF8, 0, value, -1, row->value, 96);
     } else {
-      wcsncpy_s(value, 128, palette_hint(it->act), _TRUNCATE);
+      wcsncpy_s(row->value, 128, palette_hint(it->act), _TRUNCATE);
     }
-    text(x + pad, ry, app_scale(66), row_height, it->group, muted, ALIGN_LEFT);
-    int name_x = x + pad + app_scale(72);
-    text(name_x, ry, width - (name_x - x) - (value[0] ? app_scale(140) : pad), row_height, it->name, fg, ALIGN_LEFT);
-    if (soft && it->setting < 0 && value[0])
-      draw_keycap(x + width - pad, ry + row_height / 2, value, under, fg);
-    else
-      text(x + width - app_scale(140), ry, app_scale(140) - pad, row_height, value,
-           it->setting >= 0 ? accent : muted, ALIGN_RIGHT);
   }
-  text(x + pad, y + height - footer, width - 2 * pad, footer,
-       L"\x2191\x2193 pick    \x2190\x2192 change    Ctrl+Shift+B flip    Ctrl+Shift+S save    Esc close", muted, ALIGN_LEFT);
+  *v = (PaletteView){ .at = at, .query = app.palette.qlen ? app.palette.query : L"", .rows = rows, .nrows = n,
+                      .selected = app.palette.sel - app.palette.top };
 }
