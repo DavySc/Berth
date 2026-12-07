@@ -51,6 +51,7 @@ splits, window size, screen contents and scrollback come back.
 | Close a pane (Ctrl+Shift+W) or exit the shell | That program ends |
 | Click × on a tab, or middle-click the tab | Every program in that tab ends |
 | Open a second window | It gets its own session; reopening picks them up again |
+| Palette: **Quit and end every program in this window** | This window and its programs end; other sessions run on |
 | `.\build\berth.exe --kill` | Ends every session |
 
 Setting **When the window closes** (`on_close`) switches back to ending

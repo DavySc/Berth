@@ -33,6 +33,8 @@ static const Command commands[] = {
   { ACT_FONT_BIGGER, L"Bigger font", L"Ctrl+=", NULL },
   { ACT_FONT_SMALLER, L"Smaller font", L"Ctrl+-", NULL },
   { ACT_FONT_RESET, L"Default font size", L"Ctrl+0", NULL },
+  /* no shortcut: it cannot be undone */
+  { ACT_QUIT_AND_END, L"Quit and end every program in this window", NULL, NULL },
 };
 #define NCOMMANDS ((int)(sizeof commands / sizeof commands[0]))
 

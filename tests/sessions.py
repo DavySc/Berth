@@ -106,6 +106,9 @@ def t_end():
     print("ending")
     window("t-end", ["wait 1000", "info"], config="end.conf")
     check("on_close = end-programs leaves no host", not host_of("t-end"))
+    window("t-quit", ["wait 1000", "key Ctrl+Shift+D", "wait 600", "key Ctrl+Shift+P", "type quit and end",
+                      "key Enter", "wait 3000"])
+    check("the palette's quit and end leaves no host", not host_of("t-quit"))
     window("t-kp", ["wait 1000", "key Ctrl+Shift+D", "wait 600", "type ping -n 60 127.0.0.1\\r", "wait 600",
                     "key Ctrl+Shift+W", "wait 800", "info"])
     host = host_of("t-kp")

@@ -28,6 +28,7 @@ static wchar_t exe_dir[MAX_PATH];
 static FILETIME config_time;
 static bool private_session; /* an unnamed script run: leave nothing behind */
 static bool end_on_exit;
+static bool end_asked; /* ACT_QUIT_AND_END, for the WM_CLOSE it posts */
 
 #define TIMER_UI 1     /* 100 ms: blink, toasts, config reload */
 #define TIMER_SCRIPT 2
@@ -615,6 +616,10 @@ void action_run(Action a) {
         else find_open(p, copy_pane() == p->id);
       }
       break;
+    case ACT_QUIT_AND_END:
+      end_asked = true;
+      PostMessageW(app.hwnd, WM_CLOSE, 0, 0);
+      break;
     case ACT_COPY_MODE:
       if (p) {
         if (copy_pane() == p->id) copy_end(true);
@@ -860,7 +865,8 @@ static LRESULT CALLBACK wndproc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
       return 0;
     case WM_CLOSE: {
       /* keeping the programs loses nothing, so there is nothing to confirm */
-      bool end = private_session || app.set.on_close == CLOSE_END;
+      bool end = private_session || end_asked || app.set.on_close == CLOSE_END;
+      end_asked = false; /* "no" below leaves the next close an ordinary one */
       int busy = end && app.set.confirm_close && !app.scripted ? client_busy() : 0;
       if (busy) {
         wchar_t msg[160];
