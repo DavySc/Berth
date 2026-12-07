@@ -55,6 +55,7 @@ typedef struct Pane {
   bool qstop;
 
   volatile LONG output_posted, meta_posted;
+  volatile LONG output_seq; /* counts reads from the pty */
 
   /* written by callbacks, read by the UI thread: [lock] */
   wchar_t title[256];
@@ -120,6 +121,8 @@ typedef struct {
   int last_setting;   /* for "flip last change" */
   int last_value;
   bool scripted;      /* automation: no dialogs, no real window */
+  bool dirty;         /* the picture is out of date */
+  bool modal;         /* Windows runs its own loop (resizing, a menu) */
 } App;
 
 extern App app;
@@ -128,6 +131,7 @@ static inline Tab *cur_tab(void) { return &app.tab[app.cur]; }
 Pane *focused_pane(void);
 void app_toast(const wchar_t *fmt, ...);
 void app_redraw(void);
+bool app_step(DWORD timeout, int *exit_code); /* one turn of the main loop */
 void app_relayout(void);          /* recompute pane boxes and resize ptys */
 void app_settings_changed(void);  /* re-apply everything */
 void app_change_setting(int i, int dir);
@@ -177,12 +181,20 @@ bool mouse_init(void);
 bool mouse_message(HWND h, UINT m, WPARAM wp, LPARAM lp);
 void mouse_tick(void);                        /* focus-follows-mouse, autoscroll */
 
-/* ------------------------------------------------------------------ render.c */
+/* ------------------------------------------------------------------ glyph.c */
 void render_init_fonts(void);                 /* enumerate installed fonts */
 void render_update_fonts(void);               /* after font settings change */
-void render_paint(HDC target, int w, int h);
-bool render_save_bmp(const wchar_t *path);    /* last painted frame */
+
+/* ------------------------------------------------------------------ render.c */
+typedef enum { ALIGN_LEFT, ALIGN_CENTER, ALIGN_RIGHT } Align;
+typedef struct { unsigned frames; float p50, p99, max; } RenderStats; /* ms */
+
+/* Builds and draws the whole window. capture: also save it as a BMP. */
+bool render_frame(bool present, const wchar_t *capture);
+RenderStats render_stats(bool reset);
 int render_tab_at(int x, int y);              /* tab index, ntabs for "+", or -1 */
+void draw_fill(int x, int y, int w, int h, COLORREF c);
+void draw_label(Box r, const wchar_t *s, bool bold, COLORREF c, Align align);
 
 /* ------------------------------------------------------------------ palette.c */
 void palette_open(void);
@@ -190,7 +202,7 @@ void palette_close(void);
 bool palette_key(const KeyPress *k);
 bool palette_click(int x, int y, bool right);
 void palette_wheel(int dir);
-void palette_paint(HDC dc, int w, int h, HFONT font, int row_h);
+void palette_paint(int w, int h, int row_h);
 const wchar_t *palette_hint(Action a);        /* current shortcut text */
 
 #endif

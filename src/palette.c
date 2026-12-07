@@ -182,18 +182,11 @@ static COLORREF mix(COLORREF a, COLORREF b, int t) {
              (GetGValue(a) * (100 - t) + GetGValue(b) * t) / 100,
              (GetBValue(a) * (100 - t) + GetBValue(b) * t) / 100);
 }
-static void fill(HDC dc, int x, int y, int w, int h, COLORREF c) {
-  RECT r = { x, y, x + w, y + h };
-  SetBkColor(dc, c);
-  ExtTextOutW(dc, 0, 0, ETO_OPAQUE, &r, L"", 0, NULL);
-}
-static void text(HDC dc, int x, int y, int w, int h, const wchar_t *s, COLORREF c, UINT flags) {
-  RECT r = { x, y, x + w, y + h };
-  SetTextColor(dc, c);
-  DrawTextW(dc, s, -1, &r, flags | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+static void text(int x, int y, int w, int h, const wchar_t *s, COLORREF c, Align align) {
+  draw_label((Box){ x, y, w, h }, s, false, c, align);
 }
 
-void palette_paint(HDC dc, int w, int h, HFONT font, int row_h) {
+void palette_paint(int w, int h, int row_h) {
   build();
   const Theme *th = theme_get(app.set.theme);
   COLORREF bg = cref(th->bg), fg = cref(th->fg);
@@ -216,14 +209,13 @@ void palette_paint(HDC dc, int w, int h, HFONT font, int row_h) {
   if (app.palette.top > nitems - visible_rows) app.palette.top = nitems - visible_rows;
   if (app.palette.top < 0) app.palette.top = 0;
 
-  fill(dc, x - 1, y - 1, width + 2, height + 2, mix(bg, accent, 55));
-  fill(dc, x, y, width, height, panel);
-  SelectObject(dc, font);
+  draw_fill(x - 1, y - 1, width + 2, height + 2, mix(bg, accent, 55));
+  draw_fill(x, y, width, height, panel);
   wchar_t query[96];
   _snwprintf_s(query, 96, _TRUNCATE, L"%ls\x2502", app.palette.qlen ? app.palette.query : L"");
-  text(dc, x + pad, y + pad / 2, width - 2 * pad, row_height, query, fg, DT_LEFT);
-  if (!app.palette.qlen) text(dc, x + pad * 2, y + pad / 2, width - 3 * pad, row_height, L"type to filter", muted, DT_LEFT);
-  fill(dc, x, y + header - 1, width, 1, mix(bg, fg, 20));
+  text(x + pad, y + pad / 2, width - 2 * pad, row_height, query, fg, ALIGN_LEFT);
+  if (!app.palette.qlen) text(x + pad * 2, y + pad / 2, width - 3 * pad, row_height, L"type to filter", muted, ALIGN_LEFT);
+  draw_fill(x, y + header - 1, width, 1, mix(bg, fg, 20));
 
   list_box = (Box){ x, y + header, width, visible_rows * row_height };
   for (int i = 0; i < visible_rows && app.palette.top + i < nitems; i++) {
@@ -231,8 +223,8 @@ void palette_paint(HDC dc, int w, int h, HFONT font, int row_h) {
     int ry = list_box.y + i * row_height;
     bool selected = app.palette.top + i == app.palette.sel;
     if (selected) {
-      fill(dc, x, ry, width, row_height, mix(panel, accent, 22));
-      fill(dc, x, ry, app_scale(3), row_height, accent);
+      draw_fill(x, ry, width, row_height, mix(panel, accent, 22));
+      draw_fill(x, ry, app_scale(3), row_height, accent);
     }
     wchar_t value[128] = L"";
     if (it->setting >= 0) {
@@ -245,12 +237,12 @@ void palette_paint(HDC dc, int w, int h, HFONT font, int row_h) {
     } else {
       wcsncpy_s(value, 128, palette_hint(it->act), _TRUNCATE);
     }
-    text(dc, x + pad, ry, app_scale(58), row_height, it->group, muted, DT_LEFT);
+    text(x + pad, ry, app_scale(58), row_height, it->group, muted, ALIGN_LEFT);
     int name_x = x + pad + app_scale(62);
-    text(dc, name_x, ry, width - (name_x - x) - (value[0] ? app_scale(140) : pad), row_height, it->name, fg, DT_LEFT);
-    text(dc, x + width - app_scale(140), ry, app_scale(140) - pad, row_height, value,
-         it->setting >= 0 ? accent : muted, DT_RIGHT);
+    text(name_x, ry, width - (name_x - x) - (value[0] ? app_scale(140) : pad), row_height, it->name, fg, ALIGN_LEFT);
+    text(x + width - app_scale(140), ry, app_scale(140) - pad, row_height, value,
+         it->setting >= 0 ? accent : muted, ALIGN_RIGHT);
   }
-  text(dc, x + pad, y + height - footer, width - 2 * pad, footer,
-       L"\x2191\x2193 pick    \x2190\x2192 change    Ctrl+Shift+B flip    Ctrl+Shift+S save    Esc close", muted, DT_LEFT);
+  text(x + pad, y + height - footer, width - 2 * pad, footer,
+       L"\x2191\x2193 pick    \x2190\x2192 change    Ctrl+Shift+B flip    Ctrl+Shift+S save    Esc close", muted, ALIGN_LEFT);
 }

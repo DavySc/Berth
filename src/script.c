@@ -5,8 +5,11 @@
  *   key Ctrl+Shift+P        expect TEXT (in the focused pane, 20 s timeout)
  *   set NAME VALUE          shot FILE.bmp        dump FILE.txt
  *   size W H                click X Y            drag X1 Y1 X2 Y2
- *   wheel NOTCHES           info                 bench FRAMES    quit */
+ *   wheel NOTCHES           info                 quit
+ *   show (a real window)    stats (since last)   bench FRAMES
+ *   latency KEYS            devicelost */
 #include "berth.h"
+#include "gpu.h"
 #include "script.h"
 #include <stdarg.h>
 #include <stdio.h>
@@ -112,10 +115,45 @@ static void unescape(char *s) {
   *out = 0;
 }
 
-static void paint_now(void) {
-  RECT r;
-  GetClientRect(app.hwnd, &r);
-  render_paint(NULL, r.right, r.bottom);
+static void paint_now(void) { render_frame(false, NULL); }
+
+static double now_ms(void) {
+  LARGE_INTEGER f, t;
+  QueryPerformanceFrequency(&f);
+  QueryPerformanceCounter(&t);
+  return (double)t.QuadPart * 1000.0 / (double)f.QuadPart;
+}
+
+static int by_value(const void *a, const void *b) {
+  double x = *(const double *)a, y = *(const double *)b;
+  return x < y ? -1 : x > y;
+}
+
+/* Type a character, then run the main loop until a frame made after the echo
+ * has been handed to Windows. Excludes the compositor and the screen. */
+static void latency(int keys) {
+  static double took[1000];
+  int n = 0;
+  Pane *p = focused_pane();
+  if (!p || !IsWindowVisible(app.hwnd)) { note("FAIL latency needs show"); failures++; return; }
+  if (keys > 1000) keys = 1000;
+  for (int i = 0; i < keys; i++) {
+    double settle = now_ms() + 40; /* let the previous echo finish */
+    while (now_ms() < settle) app_step(5, NULL);
+    LONG seq = p->output_seq;
+    double t0 = now_ms();
+    input_text(L"x", 1);
+    while (p->output_seq == seq && now_ms() - t0 < 1000) app_step(1, NULL);
+    render_stats(true);
+    app_redraw();
+    while (!render_stats(false).frames && now_ms() - t0 < 1000) app_step(1, NULL);
+    took[n++] = now_ms() - t0;
+    input_text(L"\b", 1);
+  }
+  if (!n) return;
+  qsort(took, (size_t)n, sizeof *took, by_value);
+  note("latency %d keys: median %.2f ms, 90%% %.2f ms, max %.2f ms (key to present)",
+       n, took[n / 2], took[n * 9 / 10], took[n - 1]);
 }
 
 static void mouse(UINT msg, int x, int y) {
@@ -148,8 +186,7 @@ static void run_line(char *line) {
     if (i >= 0 && value && settings_parse_value(&app.set, i, value, strlen(value))) app_settings_changed();
     else { note("FAIL set %s", arg); failures++; }
   } else if (!strcmp(line, "shot")) {
-    paint_now();
-    if (!render_save_bmp(wide)) { note("FAIL shot %s", arg); failures++; }
+    if (!render_frame(false, wide)) { note("FAIL shot %s", arg); failures++; }
   } else if (!strcmp(line, "dump")) {
     size_t len = 0;
     uint8_t *text = screen_text(&len);
@@ -189,16 +226,31 @@ static void run_line(char *line) {
       pane_unlock(p);
     } else note("info tabs=%d", app.ntabs);
   } else if (!strcmp(line, "bench")) {
-    int frames = atoi(arg) > 0 ? atoi(arg) : 100;
-    LARGE_INTEGER f, t0, t1;
-    QueryPerformanceFrequency(&f);
+    int count = atoi(arg) > 0 ? atoi(arg) : 100;
     paint_now();
-    QueryPerformanceCounter(&t0);
-    for (int i = 0; i < frames; i++) paint_now();
-    QueryPerformanceCounter(&t1);
+    gpu_wait_idle();
+    render_stats(true);
+    double t0 = now_ms();
+    for (int i = 0; i < count; i++) {
+      paint_now();
+      gpu_wait_idle();
+    }
+    double each = (now_ms() - t0) / count;
+    RenderStats s = render_stats(true);
     Pane *p = focused_pane();
-    note("bench %d full frames at %dx%d cells: %.2f ms each", frames, p ? p->cols : 0, p ? p->rows : 0,
-         (double)(t1.QuadPart - t0.QuadPart) * 1000.0 / (double)f.QuadPart / frames);
+    note("bench %d frames at %dx%d cells, %u quads: %.3f ms each including the GPU; cpu p50 %.3f p99 %.3f max %.3f",
+         count, p ? p->cols : 0, p ? p->rows : 0, gpu_last_quads(), each, s.p50, s.p99, s.max);
+  } else if (!strcmp(line, "stats")) {
+    RenderStats s = render_stats(true);
+    note("stats %u frames: cpu p50 %.3f p99 %.3f max %.3f ms (%s)", s.frames, s.p50, s.p99, s.max, gpu_name());
+  } else if (!strcmp(line, "show")) {
+    ShowWindow(app.hwnd, SW_SHOWNOACTIVATE);
+    app_redraw();
+  } else if (!strcmp(line, "latency")) {
+    latency(atoi(arg) > 0 ? atoi(arg) : 50);
+  } else if (!strcmp(line, "devicelost")) {
+    gpu_lose_device();
+    app_redraw();
   } else if (!strcmp(line, "quit")) PostMessageW(app.hwnd, WM_CLOSE, 0, 0);
   else { note("FAIL unknown command %s", line); failures++; }
 }

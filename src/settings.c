@@ -9,6 +9,7 @@
 LIST(c_aa, "cleartype", "grayscale", "none");
 LIST(c_bold, "bold-font", "bright-color", "both");
 LIST(c_box, "builtin", "font");
+LIST(c_chrome, "uniform", "shaded");
 LIST(c_titlebar, "match-theme", "dark", "system");
 LIST(c_cursor, "block", "bar", "underline", "hollow");
 LIST(c_onoff, "off", "on");
@@ -50,6 +51,7 @@ static SettingDef defs[] = {
   NUM(padding, "Look", "Padding (px)", 0, 48, 2, 8),
   NUM(opacity, "Look", "Window opacity (%)", 50, 100, 5, 100),
   CH(titlebar, "Look", "Title bar", c_titlebar, TITLE_THEME),
+  CH(chrome, "Look", "Tab and status bar color", c_chrome, CHROME_UNIFORM),
 
   CH(cursor_style, "Cursor", "Cursor shape", c_cursor, CUR_BLOCK),
   CH(cursor_blink, "Cursor", "Cursor blink", c_onoff, 0),

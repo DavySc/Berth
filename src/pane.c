@@ -228,6 +228,7 @@ static DWORD WINAPI reader_main(LPVOID arg) {
     while (InterlockedCompareExchange(&p->ui_waiting, 0, 0)) SwitchToThread();
     AcquireSRWLockExclusive(&p->lock);
     ghostty_terminal_vt_write(p->term, buf, n);
+    InterlockedIncrement(&p->output_seq);
     ReleaseSRWLockExclusive(&p->lock);
     if (InterlockedExchange(&p->output_posted, 1) == 0)
       PostMessageW(main_window, WM_APP_OUTPUT, (WPARAM)p->id, 0);

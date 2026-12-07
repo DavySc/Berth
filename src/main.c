@@ -1,5 +1,6 @@
 /* main.c - the window, tabs and splits, commands, and the settings file. */
 #include "berth.h"
+#include "gpu.h"
 #include "script.h"
 #include <dwmapi.h>
 #include <shellapi.h>
@@ -21,7 +22,11 @@ static bool paint_blink_reset;
 /* ------------------------------------------------------------------ small helpers */
 int app_scale(int px) { return MulDiv(px, (int)app.dpi, 96); }
 
-void app_redraw(void) { InvalidateRect(app.hwnd, NULL, FALSE); }
+void app_redraw(void) {
+  app.dirty = true;
+  /* our loop is not running then, so ask Windows for a WM_PAINT instead */
+  if (app.modal) InvalidateRect(app.hwnd, NULL, FALSE);
+}
 
 void app_toast(const wchar_t *fmt, ...) {
   va_list ap;
@@ -623,13 +628,21 @@ static LRESULT CALLBACK wndproc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
       return 1;
     case WM_PAINT: {
       PAINTSTRUCT ps;
-      HDC dc = BeginPaint(h, &ps);
-      RECT r;
-      GetClientRect(h, &r);
-      render_paint(dc, r.right, r.bottom);
+      BeginPaint(h, &ps);
       EndPaint(h, &ps);
+      if (app.modal) render_frame(true, NULL);
+      else app.dirty = true;
       return 0;
     }
+    case WM_ENTERSIZEMOVE:
+    case WM_ENTERMENULOOP:
+      app.modal = true;
+      return 0;
+    case WM_EXITSIZEMOVE:
+    case WM_EXITMENULOOP:
+      app.modal = false;
+      app.dirty = true;
+      return 0;
     case WM_SETCURSOR:
       if (LOWORD(lp) == HTCLIENT) {
         POINT pt;
@@ -654,13 +667,10 @@ static LRESULT CALLBACK wndproc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
       app.leader_pending = false;
       app_redraw();
       return 0;
-    case WM_APP_OUTPUT: {
-      Pane *p = pane_by_id((int)wp);
-      if (!p) return 0;
-      InterlockedExchange(&p->output_posted, 0);
-      if (pane_visible(p->id)) app_redraw();
+    case WM_APP_OUTPUT:
+      /* no new message from this pane until a frame has shown it */
+      if (pane_visible((int)wp)) app_redraw();
       return 0;
-    }
     case WM_APP_META: pane_meta((int)wp); return 0;
     case WM_APP_EXIT: pane_exited((int)wp); return 0;
     case WM_TIMER:
@@ -683,6 +693,33 @@ static LRESULT CALLBACK wndproc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
       return 0;
   }
   return DefWindowProcW(h, m, wp, lp);
+}
+
+/* Handles pending messages, then draws if something changed and the swap chain
+ * can take a frame; otherwise sleeps up to `timeout`. False: time to quit. */
+bool app_step(DWORD timeout, int *exit_code) {
+  MSG msg;
+  while (PeekMessageW(&msg, NULL, 0, 0, PM_REMOVE)) {
+    if (msg.message == WM_QUIT) {
+      if (exit_code) *exit_code = (int)msg.wParam;
+      return false;
+    }
+    TranslateMessage(&msg);
+    DispatchMessageW(&msg);
+  }
+  if (app.dirty && IsWindowVisible(app.hwnd) && !IsIconic(app.hwnd)) {
+    HANDLE ready = gpu_waitable();
+    DWORD r = ready ? MsgWaitForMultipleObjectsEx(1, &ready, 100, QS_ALLINPUT, MWMO_INPUTAVAILABLE)
+                    : WAIT_TIMEOUT;
+    /* woken by a message instead: handle it first, it may change the picture */
+    if (r != WAIT_OBJECT_0 + 1 && !render_frame(true, NULL)) {
+      app.dirty = true;
+      Sleep(15); /* no device right now; try again shortly */
+    }
+  } else {
+    MsgWaitForMultipleObjectsEx(0, NULL, timeout, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+  }
+  return true;
 }
 
 static void locate_files(const wchar_t *config_override) {
@@ -740,6 +777,7 @@ int WINAPI wWinMain(_In_ HINSTANCE inst, _In_opt_ HINSTANCE prev, _In_ PWSTR cmd
   if (!app.hwnd) return 2;
   app.dpi = GetDpiForWindow(app.hwnd);
   SetWindowPos(app.hwnd, NULL, 0, 0, app_scale(1000), app_scale(640), SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+  if (!gpu_init(app.hwnd)) { fail(L"Could not initialise Direct3D 11"); return 2; }
   render_update_fonts();
   apply_window_style();
 
@@ -755,10 +793,8 @@ int WINAPI wWinMain(_In_ HINSTANCE inst, _In_opt_ HINSTANCE prev, _In_ PWSTR cmd
   }
   SetTimer(app.hwnd, TIMER_UI, 100, NULL);
 
-  MSG msg;
-  while (GetMessageW(&msg, NULL, 0, 0) > 0) {
-    TranslateMessage(&msg);
-    DispatchMessageW(&msg);
+  int exit_code = 0;
+  while (app_step(INFINITE, &exit_code)) {
   }
   while (app.ntabs) {
     int ids[LAYOUT_MAX_PANES];
@@ -766,5 +802,6 @@ int WINAPI wWinMain(_In_ HINSTANCE inst, _In_opt_ HINSTANCE prev, _In_ PWSTR cmd
     for (int i = 0; i < n; i++) pane_destroy(pane_by_id(ids[i]));
   }
   LocalFree(argv);
-  return (int)msg.wParam;
+  gpu_shutdown();
+  return exit_code;
 }
