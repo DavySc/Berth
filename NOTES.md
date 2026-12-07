@@ -79,7 +79,10 @@
   cap comes first.
 - Not tried with the bundled ConPTY: WSL, full-screen programs such as vim being
   resized, Windows versions other than 26100.
-- Open: occasional 0.5 to 1 s stalls when presenting (MEASUREMENTS.md).
+- Open: 0.5 s stalls of the whole Windows compositor, seen with nobody at the
+  machine. Run `check-screen.bat` with the screen on (MEASUREMENTS.md).
+- `OpenInputDesktop` succeeding does not mean somebody can see the screen; check
+  the time since the last input as well.
 - A snapshot taken inside an escape sequence needs
   `CONTINUATION_MAX_BYTES` set before the bytes are written.
 - Output keeps arriving while an attach is still sending other panes. The first

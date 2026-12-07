@@ -20,7 +20,7 @@ How:
 - **Output**: a Python program inside each terminal writes 40, 30 and 15 MB and
   times its own writes; median of 3 runs. Grids: berth 120x29, WezTerm 120x30,
   Windows Terminal 133x33 (it ignored the requested size). WezTerm is from an
-  earlier batch the same day, with the screen locked.
+  earlier batch the same day. The screen was locked or off for all of it.
 - **Memory**: all processes of the terminal, including berth's session host and
   the console host; not the shell. Windows' CPU time has 16 ms steps. Windows
   Terminal and WezTerm are from the earlier batch.
@@ -62,8 +62,7 @@ those programs: **not checked here**, so verify before relying on one.
 
 ## Reading it
 - **To work in today**: Windows Terminal. It has search, which you will miss in
-  berth first, and years of use behind it. berth has an open question about
-  occasional half-second stalls when drawing (MEASUREMENTS.md).
+  berth first, and years of use behind it.
 - **Where berth is ahead**: output speed, sessions without any setup, agent status, uniform
   chrome by default, and every preference switchable while you look. Its working
   set is the smallest, but its private memory is not: WezTerm's is lower.

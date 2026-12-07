@@ -76,7 +76,8 @@ changed.
 
 ## Bundled ConPTY 1.25.261109001 against the one in Windows
 The same berth build with `conpty = bundled` and `conpty = system`, runs
-alternated, visible window. The machine was in use at the time.
+alternated, visible window. **Nobody was at the machine; the screen was most
+likely locked or off.**
 
 | What (median of 3 runs) | In Windows | Bundled |
 | --- | --- | --- |
@@ -97,12 +98,22 @@ Windows, 0.27 to 0.56 s bundled; PowerShell 1.12 and 1.05 s. All of these jump
 between about 0.25 and 1.1 s from run to run (cmd) with either host, so the
 medians do not show a difference.
 
-## Stalls when presenting: open
-In the latency script, a few keys in every hundred take 0.5 or 1.0 s, with either
-ConPTY. The echo is there within 1 ms; the time goes into one draw-and-present
-call, or into waiting for the swap chain to be ready. Seen with an automated
-window that does not have the focus; **whether it happens while you type is not
-known**. Cause not found.
+## Half-second stalls: open, needs a check with the screen on
+In the latency script a few keys in every hundred take 0.5 or 1.0 s. Traced, in a
+scratch build with timers:
+
+- The echo is back within 1 ms. The time goes into `OMSetRenderTargets`, the first
+  call of a frame that touches the back buffer (about 515 ms), or into waiting for
+  the swap chain to be ready.
+- It does not change with the ConPTY, 2 or 3 buffers, flip-sequential, sync
+  interval 0, no waitable object, the Intel or NVIDIA chip, or software rendering.
+- It happens **without berth**: timing `DwmFlush` from a separate program, the
+  compositor stalled 46 times in 120 s, 0.50 to 0.52 s each.
+- The NVIDIA chip stayed powered (D0) throughout. No program's CPU use stood out.
+
+**All of this was taken with nobody at the machine (no input for hours, no window
+in front), so it may only happen while the screen is locked or off.** To find out,
+run `check-screen.bat` with the screen on.
 
 ## Sessions: before and after moving the programs into a host process
 Screen locked, same caveat as above. "Before" is the build right before the host.
