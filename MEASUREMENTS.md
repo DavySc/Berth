@@ -227,6 +227,27 @@ The latency clock stops at the first frame after the next output of the focused
 pane. These numbers are not comparable with the output rates in the ConPTY
 section above, which used another program to produce the output.
 
+## Folders and commands on the command line, file drop, tab names
+89e4d30 against 960dffe, release builds in sibling folders, runs alternated,
+screen most likely locked. Method as in the section above.
+
+| | Before | After |
+| --- | --- | --- |
+| berth.exe, bytes | 349,696 | 354,816 |
+| Idle window, working set / private, MB | 65.6 / 68.9 | 65.6 / 69.0 |
+| Idle host, MB | 10.4 / 5.7 | 10.4 / 5.8 |
+| After 100,000 lines: window, MB | 76.3 / 78.1 | 76.4 / 78.1 |
+| After 100,000 lines: host, MB | 20.0 / 13.7 | 20.0 / 13.8 |
+| To the first prompt, hidden window, ms: median of the fast runs | 395 | 398 |
+| Runs of 40 that were fast (the rest take about 0.8 s or more, in both) | 24 | 21 |
+| Output shown, plain / colored / box and CJK, MB/s | 127.6 / 33.7 / 82.5 | 127.7 / 34.3 / 82.0 |
+| Key to present, median, quiet, ms | 1.04 to 1.12 | 1.05 to 1.11 |
+| Same beside a flooding pane | 2.77 to 2.78 | 2.77 to 2.80 |
+
+Memory is the median of 3 runs, output of 5. A build run from the temporary
+folder and one run from the project folder differed twofold in startup medians
+only because of the bimodal times, so compare startup with many runs.
+
 ## Not measured
 Ghostty itself (no native Windows build), true key-to-pixel
 latency, GPU load and power draw.

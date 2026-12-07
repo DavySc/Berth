@@ -171,6 +171,18 @@ character (looked at once, magnified), display scaling above 100%.
 - Middle-click links, taskbar flashing, bell, close confirmation
 - Whether Claude Code or Codex actually send OSC 7501
 
+## Starting in a folder, dropped files, tab names
+- `-d` and `--` add a tab beside whatever is still running instead of starting a
+  second session, so a shortcut never strands your programs. The command gets the
+  session host's environment, like every other pane.
+- A dropped path is typed for a shell berth cannot see, so the quoting has to be
+  safe in cmd and PowerShell at once. A name with both something PowerShell
+  expands and something cmd obeys is refused. WSL panes get the Windows path.
+- Tab names live in the saved layout, so they last as long as the session.
+
+Run in scripted windows. **Not tested:** a real drag from Explorer or FilePilot
+(the script sends the same message a drop does), a double click with a real mouse.
+
 ## Search, copy mode, current folder, plain links
 
 Decisions worth knowing before writing your own:
