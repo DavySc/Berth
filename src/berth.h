@@ -125,6 +125,7 @@ void app_toast(const wchar_t *fmt, ...);
 void app_redraw(void);
 bool app_step(DWORD timeout, int *exit_code); /* one turn of the main loop */
 void app_relayout(void);          /* recompute pane boxes and resize ptys */
+void app_close_tab(int tab);      /* ends every program in it */
 void app_settings_changed(void);  /* re-apply everything */
 void app_change_setting(int i, int dir);
 Box app_pane_area(void);
@@ -185,6 +186,8 @@ typedef struct { unsigned frames; float p50, p99, max; } RenderStats; /* ms */
 bool render_frame(bool present, const wchar_t *capture);
 RenderStats render_stats(bool reset);
 int render_tab_at(int x, int y);              /* tab index, ntabs for "+", or -1 */
+int render_tab_close_at(int x, int y);        /* tab whose close button this is, or -1 */
+bool render_settings_hint_at(int x, int y);   /* the status bar's "settings" */
 void draw_fill(int x, int y, int w, int h, COLORREF c);
 void draw_label(Box r, const wchar_t *s, bool bold, COLORREF c, Align align);
 

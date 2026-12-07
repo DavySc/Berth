@@ -304,6 +304,13 @@ static void close_pane(int id) {
   }
 }
 
+void app_close_tab(int tab) {
+  if (tab < 0 || tab >= app.ntabs) return;
+  int ids[LAYOUT_MAX_PANES];
+  int n = layout_panes(&app.tab[tab].layout, ids, LAYOUT_MAX_PANES);
+  for (int i = 0; i < n; i++) close_pane(ids[i]);
+}
+
 /* ------------------------------------------------------------------ sessions */
 /* Tells the host how the window looks, for the next window. */
 static void save_workspace(void) {

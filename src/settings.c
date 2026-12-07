@@ -61,6 +61,7 @@ static SettingDef defs[] = {
   CH(tab_single, "Layout", "Tab bar with one tab", c_single, SINGLE_SHOW),
   CH(tab_label, "Layout", "Tab label", c_label, LABEL_NUMBER_TITLE),
   CH(tab_line, "Layout", "Line between tabs and terminal", c_onoff, 1),
+  CH(tab_close, "Layout", "Close button on tabs", c_onoff, 1),
   CH(divider, "Layout", "Split divider", c_divider, DIVIDER_LINE),
   CH(inactive_dim, "Layout", "Dim unfocused panes", c_dim, DIM_SUBTLE),
   CH(focus_border, "Layout", "Border on focused pane", c_onoff, 0),

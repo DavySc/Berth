@@ -191,13 +191,19 @@ static void button_down(HWND h, GhosttyMouseButton button, int x, int y) {
     palette_click(x, y, button == GHOSTTY_MOUSE_BUTTON_RIGHT);
     return;
   }
+  if (button == GHOSTTY_MOUSE_BUTTON_LEFT && render_settings_hint_at(x, y)) {
+    action_run(ACT_PALETTE);
+    return;
+  }
   int tab = render_tab_at(x, y);
   if (tab >= 0) {
     if (tab == app.ntabs) action_run(ACT_NEW_TAB);
+    else if (button == GHOSTTY_MOUSE_BUTTON_MIDDLE ||
+             (button == GHOSTTY_MOUSE_BUTTON_LEFT && render_tab_close_at(x, y) == tab))
+      app_close_tab(tab);
     else {
       app.cur = tab;
       app_relayout();
-      if (button == GHOSTTY_MOUSE_BUTTON_MIDDLE) action_run(ACT_CLOSE_PANE);
     }
     app_redraw();
     return;

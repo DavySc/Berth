@@ -26,6 +26,7 @@ splits, window size, screen contents and scrollback come back.
 | --- | --- |
 | Close the window | Everything keeps running |
 | Close a pane (Ctrl+Shift+W) or exit the shell | That program ends |
+| Click × on a tab, or middle-click the tab | Every program in that tab ends |
 | Open a second window | It gets its own session; reopening picks them up again |
 | `.\build\berth.exe --kill` | Ends every session |
 
@@ -39,8 +40,8 @@ window that started it.
 
 ## How to explore
 
-1. **Ctrl+Shift+P** opens every setting and command. Type to filter, Left/Right
-   changes a value while you watch.
+1. **Ctrl+Shift+P**, or a click on "settings" in the bottom right, opens every
+   setting and command. Type to filter, Left/Right changes a value while you watch.
 2. **Try the four presets** first (Quiet, Familiar, Multiplexer, Agent
    dashboard). They are whole styles, so you learn your direction quickly.
 3. **Ctrl+Shift+B** flips the last change back and forth. This is the quickest

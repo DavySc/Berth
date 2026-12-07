@@ -309,6 +309,8 @@ static int draw_indicator(const Theme *th, const Summary *s, int right, int mid_
 /* ------------------------------------------------------------------ chrome */
 static Box tab_rects[MAX_TABS + 1];
 static int ntab_rects;
+static Box close_rects[MAX_TABS]; /* w == 0: that tab has no button */
+static Box settings_hint;
 
 static void tab_title(int i, wchar_t *out, int cap) {
   wchar_t title[256] = L"";
@@ -354,6 +356,7 @@ static void draw_tabbar(const Theme *th) {
     if (vertical) r = (Box){ bar.x, bar.y + i * row, bar.w, row };
     else r = (Box){ bar.x + i * width, bar.y, i == app.ntabs ? plus : width, bar.h };
     tab_rects[ntab_rects++] = r;
+    if (i < MAX_TABS) close_rects[i] = (Box){ 0 };
     if (i == app.ntabs) {
       draw_label((Box){ r.x, r.y, vertical ? plus : r.w, r.h }, L"+", false, muted, ALIGN_CENTER);
       break;
@@ -369,6 +372,8 @@ static void draw_tabbar(const Theme *th) {
     Summary s = tab_summary(&app.tab[i]);
     int used = 0;
     Box top = r; /* the title's share of the tab */
+    /* a very narrow tab keeps its whole width for clicking on */
+    int close = app.set.tab_close && r.w >= app_scale(64) ? app_scale(20) : 0;
     if (two_lines && s.state != ST_NONE) {
       wchar_t word[48];
       state_word(&s, word, 48);
@@ -376,7 +381,13 @@ static void draw_tabbar(const Theme *th) {
       draw_text(r.x + app_scale(12), r.y + top.h - app_scale(2), r.w - app_scale(16), word, false,
                 state_color(th, s.state));
     } else {
-      used = draw_indicator(th, &s, r.x + r.w - app_scale(10), r.y + r.h / 2);
+      used = draw_indicator(th, &s, r.x + r.w - app_scale(10) - close, r.y + r.h / 2);
+    }
+    if (close) {
+      Box x = { r.x + r.w - close - app_scale(4), top.y, close, top.h };
+      close_rects[i] = x;
+      draw_label(x, L"\x00D7", false, muted, ALIGN_CENTER);
+      used += close;
     }
     wchar_t title[256];
     tab_title(i, title, 256);
@@ -401,8 +412,22 @@ int render_tab_at(int x, int y) {
   return -1;
 }
 
+int render_tab_close_at(int x, int y) {
+  for (int i = 0; i + 1 < ntab_rects && i < MAX_TABS; i++) {
+    Box r = close_rects[i];
+    if (x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h) return i;
+  }
+  return -1;
+}
+
+bool render_settings_hint_at(int x, int y) {
+  Box r = settings_hint;
+  return x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h;
+}
+
 static void draw_statusbar(const Theme *th) {
   Box b = app_statusbar_box();
+  settings_hint = (Box){ 0 };
   if (b.h <= 0) return;
   COLORREF bg = cref(th->bg), fg = cref(th->fg);
   draw_fill(b.x, b.y, b.w, b.h, chrome_color(th));
@@ -422,6 +447,10 @@ static void draw_statusbar(const Theme *th) {
   }
   Box r = { b.x + app_scale(10), b.y, b.w - app_scale(20), b.h };
   draw_label(r, right, false, mix(fg, bg, 30), ALIGN_RIGHT);
+  if (p) {
+    int hint = text_width(L"Ctrl+Shift+P  settings", false);
+    settings_hint = (Box){ r.x + r.w - hint, b.y, hint, b.h };
+  }
   r.w -= text_width(right, false) + app_scale(20);
 
   wchar_t left[512] = L"";
