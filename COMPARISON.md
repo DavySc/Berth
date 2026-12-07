@@ -1,4 +1,4 @@
-# berth against Windows Terminal and WezTerm
+# berth against Ghostty, WezTerm and Windows Terminal
 
 7 December 2026. Windows Terminal 1.24.12741.0 (installed, your settings), WezTerm
 20240203-110809-5046fc22 (latest stable, portable, default settings, deleted
@@ -39,32 +39,67 @@ is the whole change. `conpty = system` brings the old behavior back.
 
 ## Features
 
-berth's column is from its code. The other two are from general knowledge of
-those programs: **not checked here**, so verify before relying on one.
+Checked on 7 December 2026 against Ghostty 1.4.0, WezTerm 20240203 (latest
+stable; "nightly" where it differs) and Windows Terminal 1.25 (stable; you have
+1.24, which is also what was measured above). berth's column is from its code;
+several of its entries have not been tried by hand (NOTES.md). The others are from
+their documentation, not from running them. † is from general knowledge, with no
+page found that says it. Ghostty has no official Windows build: it is macOS and
+Linux only.
 
-| | berth | Windows Terminal | WezTerm |
-| --- | --- | --- | --- |
-| Tabs and splits | yes | yes | yes |
-| Programs survive closing the window | yes, by default | no (restores layout) | yes, if its multiplexer is configured |
-| Agent status (OSC 7501) | yes | no | no |
-| Scrollback search | **no** | yes | yes |
-| Keyboard selection (copy mode) | **no** | yes | yes |
-| Ligatures, color emoji | **no** | yes | yes |
-| Images in the terminal | **no** | Sixel | Sixel, iTerm2, Kitty |
-| Shell profiles | four fixed shells | yes | launch menu |
-| New tab in the current folder | **no** | with shell setup | with shell setup |
-| Rename or reorder tabs | **no** | yes | partly, by keys or script |
-| Built-in SSH | no | no | yes |
-| Screen reader support | **no** | yes | limited |
-| Configuration | palette and text file | settings window and JSON | Lua |
-| Platforms | Windows x64 | Windows | Windows, macOS, Linux |
-| Maturity | days old, partly untested | years of daily use | years of daily use |
+| | berth | Ghostty | WezTerm | Windows Terminal |
+| --- | --- | --- | --- | --- |
+| Runs on Windows | yes | **no** | yes | yes |
+| Tabs and splits | yes | yes | yes | yes |
+| Rename / reorder tabs | **no** | yes (keys) | yes (keys, CLI) | yes |
+| Programs survive closing the window | yes, by default | no | with a multiplexer set up; not documented for native Windows | no, layout only |
+| Scrollback search | **no** | yes | yes | yes |
+| Keyboard copy mode | **no** | not built in | yes | yes |
+| Ligatures, color emoji | **no** | yes | yes | yes † |
+| IME | result only, no inline preview | yes | yes | yes |
+| Images | **no** | Kitty | Kitty, Sixel, iTerm2 | Sixel |
+| Kitty keyboard protocol | yes | yes | yes | yes |
+| Clickable links | OSC 8 only | OSC 8 and plain URLs | OSC 8 and plain URLs † | yes |
+| New tab in the same folder | **no** | yes | yes, with shell setup | by duplicating the tab, with shell setup |
+| Jump between prompts | **no** | yes | yes | yes, with shell setup |
+| Progress bar (OSC 9;4) | yes | yes | nightly | yes |
+| Agent status (OSC 7501) | **yes** | parsed, not shown | not found | not found |
+| Desktop notifications | taskbar flash only | yes | partial | preview 1.26 |
+| Drop-down terminal on a global key | **no** | yes | not found | yes |
+| Command palette | yes | yes | yes | yes |
+| Settings | live palette, text file | text file | Lua | window and JSON |
+| Color themes | 9 | hundreds | hundreds † | a handful, plus your own |
+| Transparency | whole window, untested | background, blur on some systems | background, acrylic | background, acrylic |
+| Custom shaders | **no** | yes | not found | experimental |
+| SSH help | no | yes | built-in client | profiles from your SSH config |
+| Scripting from outside | **no** | limited | CLI and Lua | `wt` command line |
+| Shell profiles | four fixed shells | one command | launch menu | yes |
+| Screen reader | **no** | macOS, limited | not found | yes † |
 
 ## Reading it
-- **To work in today**: Windows Terminal. It has search, which you will miss in
-  berth first, and years of use behind it.
-- **Where berth is ahead**: output speed, sessions without any setup, agent status, uniform
-  chrome by default, and every preference switchable while you look. Its working
-  set is the smallest, but its private memory is not: WezTerm's is lower.
+- **What you would miss first in berth**: scrollback search, a keyboard copy mode,
+  new tabs in the current folder, plain-URL clicking, ligatures and color emoji.
+- **Where berth is ahead**: programs survive closing the window with no setup, it
+  shows agent status, and every preference can be switched while you look. Output
+  speed is the highest measured here.
+- **Ghostty** is the closest model for features and shares berth's terminal core,
+  but you cannot run it on Windows.
+- **To work in today**: Windows Terminal.
 - **For your own implementation**: decide early about the ConPTY you ship. It
   matters more for speed than the renderer does.
+
+## Sources
+- Ghostty: [features](https://ghostty.org/docs/features),
+  [1.4.0 notes](https://ghostty.org/docs/install/release-notes/1-4-0),
+  [configuration](https://ghostty.org/docs/config/reference),
+  [download](https://ghostty.org/download)
+- WezTerm: [features](https://wezterm.org/features.html),
+  [changelog](https://wezterm.org/changelog.html),
+  [multiplexing](https://wezterm.org/multiplexing.html),
+  [shell integration](https://wezterm.org/shell-integration.html)
+- Windows Terminal: [releases](https://github.com/microsoft/terminal/releases),
+  [actions](https://learn.microsoft.com/en-us/windows/terminal/customize-settings/actions),
+  [appearance](https://learn.microsoft.com/en-us/windows/terminal/customize-settings/profile-appearance),
+  [shell integration](https://learn.microsoft.com/en-us/windows/terminal/tutorials/shell-integration),
+  [progress](https://learn.microsoft.com/en-us/windows/terminal/tutorials/progress-bar-sequences),
+  [Sixel](https://devblogs.microsoft.com/commandline/windows-terminal-preview-1-22-release/)
