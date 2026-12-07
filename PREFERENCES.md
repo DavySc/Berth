@@ -19,7 +19,7 @@ For each: **choice**, **how much it matters** (must / nice / skip), **why**.
 | ClearType or grayscale smoothing | | | |
 | Bold: heavier font, brighter color, or both | | | |
 | Title bar matching the theme | | | |
-| Tab and status bar color | same as the terminal | must | a contrasting bar is ugly (WezTerm); made uniform in homeros |
+| Tab and status bar color | same as the terminal | must | a contrasting bar is ugly (WezTerm); made uniform in homeros. When a program changes the background, the bars keep the theme color |
 | Transparency | | | |
 | Cursor shape and blink | | | |
 
