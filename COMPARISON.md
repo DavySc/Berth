@@ -65,6 +65,7 @@ those programs: **not checked here**, so verify before relying on one.
 - **To work in today**: Windows Terminal. It is far faster at heavy output and
   has search, which you will miss in berth first.
 - **Where berth is ahead**: sessions without any setup, agent status, uniform
-  chrome by default, low memory, and every preference switchable while you look.
+  chrome by default, and every preference switchable while you look. Its working
+  set is the smallest, but its private memory is not: WezTerm's is lower.
 - **For your own implementation**: decide early about the ConPTY you ship. It
   matters more for speed than the renderer does.
