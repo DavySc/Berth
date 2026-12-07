@@ -29,6 +29,7 @@ LIST(c_exit, "close-pane", "keep-open");
 LIST(c_close, "keep-running", "end-programs");
 LIST(c_scrollback, "1000", "10000", "100000", "off");
 LIST(c_conpty, "bundled", "system");
+LIST(c_newdir, "current-folder", "home");
 LIST(c_sstyle, "dot", "glyph", "word");
 LIST(c_swhere, "tab", "tab+border", "tab+statusbar", "everywhere");
 LIST(c_flash, "on-blocked", "on-blocked+done", "off");
@@ -75,6 +76,7 @@ static SettingDef defs[] = {
   CH(copy_on_select, "Input", "Copy on select", c_onoff, 0),
   CH(right_click, "Input", "Right click", c_rclick, RCLICK_COPY_PASTE),
   CH(ctrl_c, "Input", "Ctrl+C copies a selection", c_onoff, 1),
+  CH(plain_links, "Input", "Ctrl+click opens addresses in text", c_onoff, 1),
   CH(ctrl_v, "Input", "Ctrl+V pastes", c_onoff, 1),
   CH(paste_warn, "Input", "Confirm risky paste", c_pwarn, PASTE_WARN_UNSAFE),
   NUM(scroll_lines, "Input", "Lines per wheel notch", 1, 15, 1, 3),
@@ -88,6 +90,7 @@ static SettingDef defs[] = {
   CH(on_close, "Shell", "When the window closes", c_close, CLOSE_KEEP),
   CH(scrollback, "Shell", "Scrollback lines (new panes)", c_scrollback, 1),
   CH(conpty, "Shell", "Console host (new panes)", c_conpty, CONPTY_BUNDLED),
+  CH(new_dir, "Shell", "New tabs and splits open in", c_newdir, NEWDIR_CURRENT),
 
   CH(status_style, "Agents", "Agent status looks like", c_sstyle, SSTYLE_DOT),
   CH(status_where, "Agents", "Agent status shows in", c_swhere, SWHERE_ALL),

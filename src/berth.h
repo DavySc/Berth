@@ -147,7 +147,7 @@ typedef enum {
   ACT_FONT_BIGGER, ACT_FONT_SMALLER, ACT_FONT_RESET,
   ACT_ATTENTION, ACT_FLIP_LAST, ACT_SAVE, ACT_RELOAD, ACT_RESET_SETTINGS,
   ACT_SCROLL_PAGE_UP, ACT_SCROLL_PAGE_DOWN, ACT_SCROLL_TOP, ACT_SCROLL_BOTTOM,
-  ACT_DEMO_AGENT, ACT_DEMO_TEXT, ACT_OPEN_CONFIG,
+  ACT_DEMO_AGENT, ACT_DEMO_TEXT, ACT_OPEN_CONFIG, ACT_FIND, ACT_COPY_MODE,
   ACT_PRESET_1, ACT_PRESET_LAST = ACT_PRESET_1 + 7,
   ACT_COUNT
 } Action;
@@ -168,13 +168,50 @@ void input_key(const KeyPress *k);            /* bindings, then the pty */
 void input_text(const wchar_t *s, int n);     /* IME and injected characters */
 bool input_message(HWND h, UINT m, WPARAM wp, LPARAM lp); /* keyboard messages */
 void input_paste(Pane *p);
-void input_copy(Pane *p);
+bool input_copy(Pane *p);                     /* false: nothing reached the clipboard */
+const wchar_t *input_last_copy(void);         /* scripted runs leave the clipboard alone */
+int input_clipboard(wchar_t *out, int cap);   /* characters copied */
 GhosttyMods input_mods(void);
 
 /* ------------------------------------------------------------------ mouse.c */
 bool mouse_init(void);
 bool mouse_message(HWND h, UINT m, WPARAM wp, LPARAM lp);
 void mouse_tick(void);                        /* focus-follows-mouse, autoscroll */
+bool mouse_over_link(int x, int y);           /* a web address Ctrl+click would open */
+const wchar_t *mouse_last_url(void);          /* scripted runs open nothing */
+
+/* ------------------------------------------------------------------ highlights */
+typedef enum { SPAN_MATCH, SPAN_CURRENT, SPAN_LINK, SPAN_CURSOR } SpanKind;
+typedef struct { int row, x0, x1; SpanKind kind; } Span; /* viewport cells, inclusive */
+/* each of these: caller holds the pane lock */
+int find_spans(Pane *p, Span *out, int cap);
+int copy_spans(Pane *p, Span *out, int cap);
+int mouse_link_spans(Pane *p, Span *out, int cap);
+
+/* ------------------------------------------------------------------ find.c */
+void find_open(Pane *p, bool from_copy);
+void find_close(void);
+void find_forget(Pane *p);   /* the pane is going away */
+bool find_shown(void);       /* the bar has the keyboard */
+int find_pane(void);         /* 0: no search */
+bool find_key(const KeyPress *k);
+bool find_step(bool older);
+bool find_current(GhosttyGridRef *out); /* caller holds the pane lock */
+bool find_pump(void);        /* a few ms of searching; true while there is more */
+void find_describe(wchar_t *needle, int needle_cap, wchar_t *count, int count_cap);
+
+/* ------------------------------------------------------------------ copymode.c */
+void copy_start(Pane *p);
+void copy_end(bool to_bottom);
+void copy_forget(Pane *p);
+int copy_pane(void);         /* 0: off */
+bool copy_selecting(void);
+bool copy_valid(void);
+bool copy_key(const KeyPress *k);
+void copy_to_match(void);
+
+/* Ends search and copy mode when their pane no longer has the keyboard. */
+void modes_check(void);
 
 /* ------------------------------------------------------------------ glyph.c */
 void render_init_fonts(void);                 /* enumerate installed fonts */

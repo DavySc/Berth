@@ -76,6 +76,35 @@ scroll Shift+PgUp/PgDn and Ctrl+Shift+Home/End, full screen F11. Drag to select
 (Alt+drag for a block, double click word, triple click line); hold Shift to
 select inside programs that use the mouse.
 
+### Search, copy mode, links, folders
+
+| You want | Do this |
+| --- | --- |
+| Search the scrollback | **Ctrl+Shift+F** (leader /), type. Enter or Up goes older, Shift+Enter or Down newer, Esc closes. Upper and lower case ASCII match each other |
+| Select with the keyboard | **Ctrl+Shift+X** (leader [) |
+| Open a web address | **Ctrl+click** it (hold Shift too inside programs that use the mouse). http and https only |
+| A new tab or split where you are | Just open one: cmd and PowerShell panes start in the focused pane's folder |
+
+Copy mode:
+
+| Keys | Do |
+| --- | --- |
+| h j k l, arrows | move |
+| w b e | next word, previous word, end of word |
+| 0 ^ $ | start of line, first character, end |
+| g G, H M L | oldest line, newest; top, middle, bottom of the view |
+| PgUp PgDn, Ctrl+U Ctrl+D | page and half page |
+| v, V, Ctrl+V | select characters, lines, a block |
+| y or Enter | copy and leave |
+| / then Enter, n N | search and jump to the match; older, newer |
+| Esc, q | drop the selection, leave |
+
+To learn its folder, berth wraps the prompt of the cmd and PowerShell panes it
+starts, so they report it (the sequence Windows Terminal reads, OSC 9;9). The
+prompt looks the same. **New tabs and splits open in** (`new_dir = home`) turns
+this off. WSL panes start in the home folder. **Ctrl+click opens addresses in
+text** (`plain_links`) turns plain addresses off.
+
 ## Code map, in a sensible reading order
 
 | File | What it teaches |
@@ -90,7 +119,9 @@ select inside programs that use the mouse.
 | `src/glyph.c` | fonts, rasterizing once, the atlas cache, box characters |
 | `src/gpu.c`, `src/cell.hlsl` | Direct3D 11: swap chain, one instanced draw, ClearType blending |
 | `src/input.c` | Windows keys to ghostty's encoder, dead keys, AltGr, paste |
-| `src/mouse.c` | selection, wheel, mouse reporting, divider dragging |
+| `src/mouse.c` | selection, wheel, links, mouse reporting, divider dragging |
+| `src/find.c`, `src/copymode.c` | scrollback search; selecting with the keyboard |
+| `src/text.c` | finding addresses and words, checking a reported folder (pure, fuzzed) |
 | `src/main.c` | window, tabs, splits, commands, settings file |
 | `src/settings.c` | one table drives the palette and the config file |
 | `src/layout.c`, `src/status.c`, `src/workspace.c` | pure logic: split tree, OSC 7501 records, saved layout |
@@ -99,5 +130,5 @@ select inside programs that use the mouse.
 
 Restoring sessions after a reboot,
 OSC 7577 resume, a scripting pipe, ligatures, color emoji, inline IME
-composition, search in scrollback, screen reader support. See
+composition, regular expressions in search, screen reader support. See
 [NOTES.md](NOTES.md) for what has and has not been tested.

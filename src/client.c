@@ -28,6 +28,18 @@ void client_config(const Settings *s) {
   if (n) client_send(&m, text, n);
 }
 
+/* Travels as one more line of the settings, so that a host from before this
+ * existed ignores it (and starts the pane in the home folder). */
+void client_start_folder(const Settings *s, const char *folder) {
+  static char text[16384 + 2048];
+  size_t n = settings_format(s, text, 16384);
+  if (!n) return;
+  int more = _snprintf_s(text + n, sizeof text - n, _TRUNCATE, "\nstart_folder=%s\n", folder);
+  if (more <= 0) return;
+  WireMsg m = { .type = MSG_CONFIG };
+  client_send(&m, text, n + (size_t)more);
+}
+
 void client_layout(const char *text, size_t len) {
   if (!len || len > sizeof sent_layout ||
       (len == sent_layout_len && memcmp(text, sent_layout, len) == 0))

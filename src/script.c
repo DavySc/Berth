@@ -8,7 +8,9 @@
  *   wheel NOTCHES           info                 quit
  *   hover X Y (-1 -1: the mouse left)
  *   show (a real window)    stats (since last)   bench FRAMES
- *   latency KEYS            devicelost           fps FRAMES */
+ *   latency KEYS            devicelost           fps FRAMES
+ *   ctrl 1|0 (held)         opened (last link)   clip (last copy)
+ *   searched TEXT (into the open search bar, timed) */
 #include "berth.h"
 #include "gpu.h"
 #include "script.h"
@@ -94,7 +96,8 @@ static void send_key(char *spec) {
     else if (strlen(part) == 1) {
       char c = part[0];
       if (c >= 'a' && c <= 'z') k.vk = (UINT)(c - 'a' + 'A');
-      else k.vk = (UINT)(unsigned char)c;
+      else if ((c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')) k.vk = (UINT)c;
+      else k.vk = (UINT)(VkKeyScanW((wchar_t)(unsigned char)c) & 0xFF); /* '$' is not VK_HOME */
       if (!(k.mods & (GHOSTTY_MODS_CTRL | GHOSTTY_MODS_ALT))) { k.text[0] = (wchar_t)c; k.ntext = 1; }
     } else {
       for (size_t i = 0; i < sizeof names / sizeof names[0]; i++)
@@ -216,6 +219,40 @@ static void run_line(char *line) {
       ClientToScreen(app.hwnd, &pt);
       mouse_message(app.hwnd, WM_MOUSEWHEEL, MAKEWPARAM(0, (WORD)(short)(atoi(arg) * WHEEL_DELTA)), MAKELPARAM(pt.x, pt.y));
     }
+  } else if (!strcmp(line, "ctrl")) {
+    BYTE keys[256];
+    if (GetKeyboardState(keys)) {
+      keys[VK_CONTROL] = atoi(arg) ? 0x80 : 0;
+      SetKeyboardState(keys);
+    }
+    app_redraw();
+  } else if (!strcmp(line, "opened")) {
+    char url[4096] = "";
+    WideCharToMultiByte(CP_UTF8, 0, mouse_last_url(), -1, url, sizeof url - 1, NULL, NULL);
+    note("opened %s", url);
+  } else if (!strcmp(line, "clip")) {
+    char utf8[8192] = "";
+    WideCharToMultiByte(CP_UTF8, 0, input_last_copy(), -1, utf8, sizeof utf8 - 1, NULL, NULL);
+    note("clip [%s]", utf8);
+  } else if (!strcmp(line, "searched")) {
+    /* type into the search bar and run the search to the end */
+    wchar_t needle[64], count[48];
+    double t0 = now_ms();
+    input_text(wide, (int)wcslen(wide));
+    int turns = 0;
+    double longest = 0;
+    for (bool more = true; more; turns++) {
+      double t = now_ms();
+      more = find_pump();
+      if (now_ms() - t > longest) longest = now_ms() - t;
+    }
+    double done = now_ms();
+    find_step(true);
+    find_describe(needle, 64, count, 48);
+    char shown[48] = "";
+    WideCharToMultiByte(CP_UTF8, 0, count, -1, shown, sizeof shown - 1, NULL, NULL);
+    note("searched %s: %.1f ms in %d turns (longest %.1f), next match %.2f ms, at %s", arg, done - t0, turns,
+         longest, now_ms() - done, shown);
   } else if (!strcmp(line, "info")) {
     Pane *p = focused_pane();
     int panes = app.ntabs ? layout_count(&cur_tab()->layout) : 0;

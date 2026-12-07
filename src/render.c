@@ -175,7 +175,7 @@ static void read_cell(Pane *p, CellInfo *out, const GhosttyRenderStateColors *co
   out->glyph = glyph_cell(&cp, 1, variant, out->width);
 }
 
-static void draw_grid(Pane *p, bool focused, int dim) {
+static void draw_grid(Pane *p, bool focused, int dim, const Span *spans, int nspans) {
   GhosttyRenderStateColors colors = GHOSTTY_INIT_SIZED(GhosttyRenderStateColors);
   const Theme *th = theme_get(app.set.theme);
   if (ghostty_render_state_get(p->rs, GHOSTTY_RENDER_STATE_DATA_COLORS, &colors) != GHOSTTY_SUCCESS) return;
@@ -186,6 +186,7 @@ static void draw_grid(Pane *p, bool focused, int dim) {
   bool have_cur = ghostty_render_state_get(p->rs, GHOSTTY_RENDER_STATE_DATA_CURSOR, &cur) == GHOSTTY_SUCCESS &&
                   cur.visible && cur.viewport_has_value && !p->exited;
   if (have_cur && focused && cur.blinking && !app.cursor_on) have_cur = false;
+  if (copy_pane() == p->id) have_cur = false; /* copy mode shows its own */
   int cur_style = focused && app.focused ? (int)cur.visual_style : (int)GHOSTTY_CURSOR_STYLE_BLOCK_HOLLOW;
   if (app.scripted && focused) cur_style = (int)cur.visual_style;
   int cur_x = cur.viewport_x - (cur.wide_tail && cur.viewport_x ? 1 : 0);
@@ -211,6 +212,15 @@ static void draw_grid(Pane *p, bool focused, int dim) {
       CellInfo *c = &cells[n];
       read_cell(p, c, &colors);
       if (has_sel && n >= sel.start_x && n <= sel.end_x) c->bg = cref(th->selection);
+      for (int s = 0; s < nspans; s++) {
+        if (spans[s].row != row || n < spans[s].x0 || n > spans[s].x1) continue;
+        switch (spans[s].kind) {
+          case SPAN_MATCH: c->bg = mix(cref(th->ansi[3]), def_bg, 62); break;
+          case SPAN_CURRENT: c->bg = cref(th->ansi[3]); c->fg = def_bg; break;
+          case SPAN_LINK: c->underline = 1; break;
+          case SPAN_CURSOR: c->bg = cref(th->accent); c->fg = def_bg; break;
+        }
+      }
       if (have_cur && cur_style == (int)GHOSTTY_CURSOR_STYLE_BLOCK && row == cur.viewport_y && n == cur_x) {
         c->fg = c->bg;
         c->bg = cursor_color;
@@ -736,6 +746,42 @@ static void draw_statusbar(const Theme *th) {
   draw_label(r, left, bold, color, ALIGN_LEFT);
 }
 
+/* A small panel in the pane's top right corner: the search bar, or a reminder
+ * that copy mode has the keyboard. */
+static void draw_corner(const Theme *th, Pane *p) {
+  bool search = find_shown() && find_pane() == p->id;
+  if (!search && copy_pane() != p->id) return;
+  COLORREF bg = cref(th->bg), fg = cref(th->fg);
+  wchar_t text[160], count[48] = L"";
+  if (search) {
+    wchar_t needle[128];
+    find_describe(needle, 128, count, 48);
+    _snwprintf_s(text, 160, _TRUNCATE, L"Find: %ls\x258f", needle);
+  } else {
+    wcscpy_s(text, 160, copy_selecting() ? L"Selecting   y copies   Esc drops it"
+                                         : L"Copy mode   v select   / find   Esc leaves");
+  }
+  int pad = app_scale(10), h = glyph_ui_height() + app_scale(12);
+  int w = search ? app_scale(300) : text_width(text, false) + 2 * pad;
+  if (w > p->box.w - app_scale(16)) w = p->box.w - app_scale(16);
+  if (w <= 2 * pad) return;
+  Box b = { p->box.x + p->box.w - w - app_scale(10), p->box.y + app_scale(6), w, h };
+  if (app.set.ui_style == STYLE_SOFT) {
+    draw_shadow(b, app_scale(8), app_scale(10), bg);
+    draw_panel(b, app_scale(8), mix(bg, fg, 10), mix(bg, fg, 22));
+  } else {
+    draw_fill(b.x, b.y, b.w, b.h, mix(bg, fg, 18));
+  }
+  int right = count[0] ? text_width(count, false) + pad : 0;
+  Box line = { b.x + pad, b.y, b.w - 2 * pad - right, b.h };
+  /* a long search shows its end, where the typing happens */
+  const wchar_t *shown = text;
+  if (search)
+    while (shown[0] && shown[1] && text_width(shown, false) > line.w) shown++;
+  draw_label(line, shown, false, fg, ALIGN_LEFT);
+  if (right) draw_label((Box){ b.x + b.w - pad - right, b.y, right, b.h }, count, false, mix(fg, bg, 35), ALIGN_RIGHT);
+}
+
 static void draw_pane(const Theme *th, Pane *p, bool focused, bool several) {
   /* Keep the previous picture while a program is mid-update (mode 2026),
    * but never for long: a crashed program must not freeze the screen. */
@@ -743,6 +789,17 @@ static void draw_pane(const Theme *th, Pane *p, bool focused, bool several) {
   InterlockedExchange(&p->output_posted, 0);
   pane_lock(p);
   bool held = p->render_held && GetTickCount64() - p->held_since < 200;
+  /* highlights first: copy mode may move the view and the selection */
+  static Span spans[600];
+  int nspans = copy_spans(p, spans, 1);
+  nspans += find_spans(p, spans + nspans, 500);
+  nspans += mouse_link_spans(p, spans + nspans, 600 - nspans);
+  /* the cursor is applied last, over a match */
+  if (nspans > 1 && spans[0].kind == SPAN_CURSOR) {
+    Span cursor = spans[0];
+    spans[0] = spans[nspans - 1];
+    spans[nspans - 1] = cursor;
+  }
   GhosttyResult r = GHOSTTY_SUCCESS;
   if (!held) r = ghostty_render_state_update(p->rs, p->term);
   GhosttyTerminalScrollbar sb = { 0 };
@@ -755,7 +812,7 @@ static void draw_pane(const Theme *th, Pane *p, bool focused, bool several) {
   GhosttyRenderStateColors colors = GHOSTTY_INIT_SIZED(GhosttyRenderStateColors);
   bool have = ghostty_render_state_get(p->rs, GHOSTTY_RENDER_STATE_DATA_COLORS, &colors) == GHOSTTY_SUCCESS;
   draw_fill(p->box.x, p->box.y, p->box.w, p->box.h, have ? from_rgb(colors.background) : bg);
-  draw_grid(p, focused, dim);
+  draw_grid(p, focused, dim, spans, nspans);
 
   if (p->exited) {
     wchar_t msg[96];
@@ -802,6 +859,7 @@ static void draw_pane(const Theme *th, Pane *p, bool focused, bool several) {
   }
   if (focused && several && app.set.focus_border) draw_frame(p->box, t, cref(th->accent));
   if (GetTickCount64() < p->bell_until) draw_frame(p->box, t * 3, cref(th->ansi[11]));
+  draw_corner(th, p);
 }
 
 /* ------------------------------------------------------------------ frame */

@@ -41,6 +41,7 @@ static struct {
   HostPane *pane[MAX_PANES];
   int next_id;
   Settings set;          /* written under world, read by callbacks (plain ints) */
+  char start_folder[1024]; /* for the next new pane, UTF-8; empty: home */
   char layout[WORKSPACE_MAX_TEXT];
   size_t layout_len;
   bool had_view;
@@ -202,6 +203,32 @@ static void remove_pane(int slot) {
   free(p);
 }
 
+static void read_start_folder(const uint8_t *text, size_t len) {
+  static const char key[] = "\nstart_folder=";
+  const size_t klen = sizeof key - 1;
+  host.start_folder[0] = 0;
+  for (size_t i = 0; i + klen <= len; i++) {
+    if (memcmp(text + i, key, klen)) continue;
+    size_t from = i + klen, to = from;
+    while (to < len && text[to] != '\n') to++;
+    if (to - from < sizeof host.start_folder) {
+      memcpy(host.start_folder, text + from, to - from);
+      host.start_folder[to - from] = 0;
+    }
+    return;
+  }
+}
+
+/* The folder asked for, if it still exists. Used once. */
+static const wchar_t *take_start_folder(wchar_t *out, int cap) {
+  int n = host.start_folder[0]
+              ? MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, host.start_folder, -1, out, cap) : 0;
+  host.start_folder[0] = 0;
+  if (n <= 0) return NULL;
+  DWORD a = GetFileAttributesW(out);
+  return a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_DIRECTORY) ? out : NULL;
+}
+
 static bool new_pane(const WireMsg *m) {
   int slot = -1;
   for (int i = 0; i < MAX_PANES; i++)
@@ -215,6 +242,7 @@ static bool new_pane(const WireMsg *m) {
   if (!p) return false;
   p->id = (int)m->id;
   p->progress = -1;
+  term_program_title(cmd, p->title, 256);
   p->cols = m->cols < 2 ? 2 : m->cols;
   p->rows = m->rows;
   InitializeSRWLock(&p->lock);
@@ -245,8 +273,9 @@ static bool new_pane(const WireMsg *m) {
     term_apply_settings(p->term, &host.set, true);
     p->streaming = view_attached();
     host.pane[slot] = p;
-    ok = pty_start(&p->pty, cmd, p->cols, p->rows, host.set.conpty == CONPTY_BUNDLED,
-                   (PtyEvents){ on_output, on_exited, p });
+    wchar_t folder[MAX_PATH];
+    ok = pty_start(&p->pty, cmd, take_start_folder(folder, MAX_PATH), p->cols, p->rows,
+                   host.set.conpty == CONPTY_BUNDLED, (PtyEvents){ on_output, on_exited, p });
   }
   if (!ok) { remove_pane(slot); return false; }
   if (p->id >= host.next_id) host.next_id = p->id + 1;
@@ -254,6 +283,7 @@ static bool new_pane(const WireMsg *m) {
 }
 
 static void apply_config(const uint8_t *text, size_t len) {
+  read_start_folder(text, len);
   Settings old = host.set, s;
   settings_defaults(&s);
   if (len) settings_parse(&s, (const char *)text, len);

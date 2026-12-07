@@ -17,7 +17,9 @@ typedef struct {
 
 /* *out is set before either callback can run. On failure *out is NULL.
  * bundled: use conpty.dll beside the exe, if it is there. */
-bool pty_start(Pty **out, const wchar_t *cmdline, int cols, int rows, bool bundled, PtyEvents events);
+/* folder: where the program starts; NULL for the home folder. */
+bool pty_start(Pty **out, const wchar_t *cmdline, const wchar_t *folder, int cols, int rows, bool bundled,
+               PtyEvents events);
 void pty_write(Pty *p, const void *data, size_t len); /* never blocks */
 void pty_resize(Pty *p, int cols, int rows);
 bool pty_busy(Pty *p);  /* the program has children of its own */

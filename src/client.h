@@ -18,6 +18,8 @@ bool client_attach(const wchar_t *session, HWND hwnd, const Settings *s, Attache
 int client_new_id(void);
 void client_send(const WireMsg *m, const void *data, size_t len); /* never blocks */
 void client_config(const Settings *s);
+/* The folder (UTF-8) the next new pane starts in. */
+void client_start_folder(const Settings *s, const char *folder);
 void client_layout(const char *text, size_t len); /* sent only when it changed */
 int client_busy(void);                  /* panes running something; waits up to 1 s */
 void client_detach(bool end_sessions);  /* end: kill every program first */

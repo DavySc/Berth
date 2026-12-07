@@ -53,14 +53,14 @@ Linux only.
 | Tabs and splits | yes | yes | yes | yes |
 | Rename / reorder tabs | **no** | yes (keys) | yes (keys, CLI) | yes |
 | Programs survive closing the window | yes, by default | no | with a multiplexer set up; not documented for native Windows | no, layout only |
-| Scrollback search | **no** | yes | yes | yes |
-| Keyboard copy mode | **no** | not built in | yes | yes |
+| Scrollback search | yes, plain text | yes | yes | yes |
+| Keyboard copy mode | yes | not built in | yes | yes |
 | Ligatures, color emoji | **no** | yes | yes | yes † |
 | IME | result only, no inline preview | yes | yes | yes |
 | Images | **no** | Kitty | Kitty, Sixel, iTerm2 | Sixel |
 | Kitty keyboard protocol | yes | yes | yes | yes |
-| Clickable links | OSC 8 only | OSC 8 and plain URLs | OSC 8 and plain URLs † | yes |
-| New tab in the same folder | **no** | yes | yes, with shell setup | by duplicating the tab, with shell setup |
+| Clickable links | OSC 8 and plain URLs | OSC 8 and plain URLs | OSC 8 and plain URLs † | yes |
+| New tab in the same folder | yes: cmd and PowerShell, not WSL | yes | yes, with shell setup | by duplicating the tab, with shell setup |
 | Jump between prompts | **no** | yes | yes | yes, with shell setup |
 | Progress bar (OSC 9;4) | yes | yes | nightly | yes |
 | Agent status (OSC 7501) | **yes** | parsed, not shown | not found | not found |
@@ -77,8 +77,9 @@ Linux only.
 | Screen reader | **no** | macOS, limited | not found | yes † |
 
 ## Reading it
-- **What you would miss first in berth**: scrollback search, a keyboard copy mode,
-  new tabs in the current folder, plain-URL clicking, ligatures and color emoji.
+- **What you would miss first in berth**: ligatures and color emoji. Search, a
+  keyboard copy mode, new tabs in the current folder and clicking plain addresses
+  were added after this comparison was first written.
 - **Where berth is ahead**: programs survive closing the window with no setup, it
   shows agent status, and every preference can be switched while you look. Output
   speed is the highest measured here.

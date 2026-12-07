@@ -60,6 +60,46 @@ bool term_status_report(const GhosttyTerminalProgramStatus *r, StatusReport *rep
   return true;
 }
 
+int term_row(GhosttyTerminal t, uint32_t y, uint32_t *cells, int cap, bool *wraps, bool *continues) {
+  uint16_t cols = 0;
+  if (wraps) *wraps = false;
+  if (continues) *continues = false;
+  if (ghostty_terminal_get(t, GHOSTTY_TERMINAL_DATA_COLS, &cols) != GHOSTTY_SUCCESS) return 0;
+  int n = cols < cap ? cols : cap;
+  for (int x = 0; x < n; x++) {
+    GhosttyPoint pt = { .tag = GHOSTTY_POINT_TAG_SCREEN };
+    pt.value.coordinate.x = (uint16_t)x;
+    pt.value.coordinate.y = y;
+    GhosttyGridRef ref;
+    GhosttyCell cell = 0;
+    uint32_t cp = 0;
+    GhosttyCellWide wide = GHOSTTY_CELL_WIDE_NARROW;
+    if (ghostty_terminal_grid_ref(t, pt, &ref) != GHOSTTY_SUCCESS) return x;
+    if (ghostty_grid_ref_cell(&ref, &cell) == GHOSTTY_SUCCESS) {
+      if (ghostty_cell_get(cell, GHOSTTY_CELL_DATA_CODEPOINT, &cp) != GHOSTTY_SUCCESS) cp = 0;
+      if (ghostty_cell_get(cell, GHOSTTY_CELL_DATA_WIDE, &wide) != GHOSTTY_SUCCESS) wide = GHOSTTY_CELL_WIDE_NARROW;
+    }
+    cells[x] = wide == GHOSTTY_CELL_WIDE_SPACER_TAIL || wide == GHOSTTY_CELL_WIDE_SPACER_HEAD ? TERM_TAIL : cp;
+    if (!x && (wraps || continues)) {
+      GhosttyRow row = 0;
+      if (ghostty_grid_ref_row(&ref, &row) == GHOSTTY_SUCCESS) {
+        if (wraps && ghostty_row_get(row, GHOSTTY_ROW_DATA_WRAP, wraps) != GHOSTTY_SUCCESS) *wraps = false;
+        if (continues && ghostty_row_get(row, GHOSTTY_ROW_DATA_WRAP_CONTINUATION, continues) != GHOSTTY_SUCCESS)
+          *continues = false;
+      }
+    }
+  }
+  return n;
+}
+
+void term_program_title(const wchar_t *cmdline, wchar_t *out, int cap) {
+  wchar_t end = L' ';
+  if (*cmdline == L'"') { end = L'"'; cmdline++; }
+  int n = 0;
+  while (n < cap - 1 && cmdline[n] && cmdline[n] != end) { out[n] = cmdline[n]; n++; }
+  out[n] = 0;
+}
+
 void term_title(GhosttyTerminal t, wchar_t *out, int cap) {
   GhosttyString s = { 0 };
   if (ghostty_terminal_get(t, GHOSTTY_TERMINAL_DATA_TITLE, &s) != GHOSTTY_SUCCESS) return;

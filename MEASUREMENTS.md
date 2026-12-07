@@ -133,6 +133,21 @@ the window used 31 ms of CPU and the host 16 ms; the host alone used none.
 
 The worse maximum latency is one key in 200 and was not investigated.
 
+## Searching a full scrollback
+72,056 lines (the 64 MB cap), 107 columns, release build, screen locked. "Search"
+is from the needle to the end, in slices on the UI thread; "step" is one jump to
+the next match afterwards.
+
+| Needle | Hits | Search | Longest slice | Step |
+| --- | --- | --- | --- | --- |
+| a line that occurs once | 1 | 81 to 113 ms | 4 ms | 0.2 ms |
+| text that is absent | 0 | 79 to 85 ms | 4 ms | 0.3 ms |
+| a word on every line | 72,052 | 139 to 163 ms | 14 to 31 ms | 14 ms |
+| the letter e | 216,161 | 212 to 242 ms | 42 to 44 ms | 0.6 ms |
+
+The longest slices and the 14 ms step are inside the library's `feed`. Key-to-present
+latency was not re-measured after these features.
+
 ## Not measured
 Ghostty itself (no native Windows build), true key-to-pixel
 latency, GPU load and power draw.

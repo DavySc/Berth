@@ -21,7 +21,7 @@ typedef struct {
   int keys, copy_on_select, right_click, ctrl_c, ctrl_v, paste_warn, scroll_lines;
   int scrollbar, focus_mouse, hide_mouse, confirm_close;
   /* shell */
-  int shell, on_exit, on_close, scrollback, conpty;
+  int shell, on_exit, on_close, scrollback, conpty, new_dir, plain_links;
   /* agents and notifications */
   int status_style, status_where, flash, bell, clipboard_write;
 } Settings;
@@ -29,6 +29,7 @@ typedef struct {
 /* Indexes into the choice lists; keep in step with settings.c. */
 enum { AA_CLEARTYPE, AA_GRAYSCALE, AA_NONE };
 enum { CONPTY_BUNDLED, CONPTY_SYSTEM };
+enum { NEWDIR_CURRENT, NEWDIR_HOME };
 enum { BOLD_FONT, BOLD_BRIGHT, BOLD_BOTH };
 enum { BOX_BUILTIN, BOX_FONT };
 enum { TITLE_THEME, TITLE_DARK, TITLE_SYSTEM };

@@ -5,6 +5,7 @@
 #include "host.h"
 #include "link.h"
 #include "script.h"
+#include "text.h"
 #include <dwmapi.h>
 #include <shellapi.h>
 #include <stdarg.h>
@@ -270,9 +271,53 @@ static void shell_command(wchar_t *out, size_t cap) {
   }
 }
 
+/* cmd and PowerShell do not say which folder they are in unless asked to, so
+ * their prompt is wrapped to report it (OSC 9;9, as Windows Terminal reads). The
+ * prompt you see is unchanged. WSL shells are left alone. */
+static void report_folder(wchar_t *cmd, size_t cap) {
+  if (app.set.shell == SHELL_WSL) return;
+  if (app.set.shell == SHELL_CMD) {
+    wchar_t own[400];
+    DWORD n = GetEnvironmentVariableW(L"PROMPT", own, 400);
+    if (n >= 400 || (n && wcspbrk(own, L"&|<>^%\"\r\n"))) return; /* too unusual to rewrite */
+    _snwprintf_s(cmd, cap, _TRUNCATE, L"cmd.exe /k prompt $e]9;9;$P$e\\%ls", n ? own : L"$P$G");
+    return;
+  }
+  wcscat_s(cmd, cap,
+           L" -NoExit -Command \"$global:__berthPrompt = $function:prompt; "
+           L"function global:prompt { $p = & $global:__berthPrompt; "
+           L"$l = $executionContext.SessionState.Path.CurrentLocation; "
+           L"$e = [string][char]27; "
+           L"if ($l.Provider.Name -eq 'FileSystem') { $e + ']9;9;' + $l.ProviderPath + $e + '\\' + ($p -join '') } "
+           L"else { $p } }\"");
+}
+
+/* Where the focused pane's shell last said it was. */
+static bool current_folder(char *out, size_t cap) {
+  Pane *p = focused_pane();
+  if (!p) return false;
+  char host[256] = "";
+  DWORD hn = sizeof host;
+  if (!GetComputerNameExA(ComputerNameDnsHostname, host, &hn)) host[0] = 0;
+  GhosttyString pwd = { 0 };
+  pane_lock(p);
+  bool ok = ghostty_terminal_get(p->term, GHOSTTY_TERMINAL_DATA_PWD, &pwd) == GHOSTTY_SUCCESS && pwd.len &&
+            text_folder((const char *)pwd.ptr, pwd.len, host, out, cap);
+  pane_unlock(p);
+  return ok;
+}
+
 static Pane *new_pane(const wchar_t *cmdline) {
-  wchar_t shell[MAX_PATH];
-  if (!cmdline) { shell_command(shell, MAX_PATH); cmdline = shell; }
+  wchar_t shell[1024];
+  if (!cmdline) {
+    shell_command(shell, 1024);
+    cmdline = shell;
+    if (app.set.new_dir == NEWDIR_CURRENT) {
+      report_folder(shell, 1024);
+      char folder[1024];
+      if (current_folder(folder, sizeof folder)) client_start_folder(&app.set, folder);
+    }
+  }
   Box area = app_pane_area();
   int cols = area.w / app.cell_w, rows = area.h / app.cell_h;
   Pane *p = NULL;
@@ -546,6 +591,18 @@ void action_run(Action a) {
       ShellExecuteW(app.hwnd, L"open", L"notepad.exe", quoted, NULL, SW_SHOWNORMAL);
       break;
     }
+    case ACT_FIND:
+      if (p && !app.palette.open) {
+        if (find_shown() && find_pane() == p->id) find_step(true);
+        else find_open(p, copy_pane() == p->id);
+      }
+      break;
+    case ACT_COPY_MODE:
+      if (p) {
+        if (copy_pane() == p->id) copy_end(true);
+        else copy_start(p);
+      }
+      break;
     case ACT_SCROLL_PAGE_UP: scroll_focused(-1, 0); break;
     case ACT_SCROLL_PAGE_DOWN: scroll_focused(1, 0); break;
     case ACT_SCROLL_TOP: scroll_focused(0, -1); break;
@@ -743,6 +800,7 @@ static LRESULT CALLBACK wndproc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
           int node = layout_divider_at(&cur_tab()->layout, pt.x, pt.y, app_scale(3));
           if (node >= 0) shape = cur_tab()->layout.node[node].side_by_side ? IDC_SIZEWE : IDC_SIZENS;
         }
+        if (mouse_over_link(pt.x, pt.y)) shape = IDC_HAND;
         SetCursor(LoadCursorW(NULL, shape));
         return TRUE;
       }
@@ -809,6 +867,8 @@ bool app_step(DWORD timeout, int *exit_code) {
     TranslateMessage(&msg);
     DispatchMessageW(&msg);
   }
+  if (app.ntabs) modes_check();
+  if (find_pump()) timeout = 0; /* keep searching between messages */
   if (app.dirty && IsWindowVisible(app.hwnd) && !IsIconic(app.hwnd)) {
     HANDLE ready = gpu_waitable();
     DWORD r = ready ? MsgWaitForMultipleObjectsEx(1, &ready, 100, QS_ALLINPUT, MWMO_INPUTAVAILABLE)

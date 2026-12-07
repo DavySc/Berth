@@ -34,7 +34,7 @@ fxc /nologo /T ps_4_0 /E ps_main /Vn cell_ps /Fh %OUT%\cell_ps.h src\cell.hlsl >
 
 set CFLAGS=/nologo /std:c11 /W4 /WX /sdl /utf-8 /MD %OPT% /D_CRT_SECURE_NO_WARNINGS /I vendor\ghostty-vt\include /I %OUT% /Fo%OUT%\ /Fd%OUT%\
 
-cl %CFLAGS% src\main.c src\pane.c src\client.c src\host.c src\link.c src\pty.c src\term.c src\wire.c src\workspace.c src\input.c src\mouse.c src\render.c src\glyph.c src\gpu.c src\palette.c src\script.c ^
+cl %CFLAGS% src\main.c src\pane.c src\client.c src\host.c src\link.c src\pty.c src\term.c src\wire.c src\workspace.c src\text.c src\find.c src\copymode.c src\input.c src\mouse.c src\render.c src\glyph.c src\gpu.c src\palette.c src\script.c ^
    src\settings.c src\theme.c src\layout.c src\status.c ^
    /Fe%OUT%\berth.exe /link /SUBSYSTEM:WINDOWS user32.lib gdi32.lib dwmapi.lib shell32.lib advapi32.lib d3d11.lib dxguid.lib ^
    vendor\ghostty-vt\lib\ghostty-vt.lib || exit /b 1
@@ -45,7 +45,7 @@ for %%f in (vendor\ghostty-vt\bin\ghostty-vt.dll vendor\conpty\conpty.dll vendor
 )
 
 if "%1"=="test" (
-  cl %CFLAGS% tests\test_core.c src\settings.c src\theme.c src\layout.c src\status.c src\wire.c src\workspace.c /Fe%OUT%\test_core.exe || exit /b 1
+  cl %CFLAGS% tests\test_core.c src\settings.c src\theme.c src\layout.c src\status.c src\wire.c src\workspace.c src\text.c /Fe%OUT%\test_core.exe || exit /b 1
   %OUT%\test_core.exe || exit /b 1
 )
 echo built %OUT%\berth.exe

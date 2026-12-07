@@ -1,0 +1,28 @@
+/* text.h - reading what is on the screen: web addresses, words, and the folder a
+ * shell says it is in. Pure C, no Windows; unit tested and fuzzed. All of it
+ * takes bytes a program chose, so none of it is trusted. */
+#ifndef BERTH_TEXT_H
+#define BERTH_TEXT_H
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+/* The http or https address covering cell `at` of a line (one codepoint per
+ * cell, 0 for an empty cell or the second half of a wide character). The line
+ * may be several wrapped rows joined together. */
+bool text_url_at(const uint32_t *cells, int n, int at, int *start, int *end);
+
+typedef enum { WORD_NEXT, WORD_PREV, WORD_END } WordMove;
+
+/* The column a vi-style w, b or e lands on within one line, or -1 when the
+ * motion leaves the line. */
+int text_word(const uint32_t *cells, int n, int x, WordMove move);
+
+/* The folder in a shell's report: a bare path (OSC 9;9) or a file:// address
+ * (OSC 7). Only a folder on a local drive letter is accepted: opening a network
+ * path would sign in to whatever server a program named. `host` is this
+ * computer's name. Writes UTF-8 with backslashes. */
+bool text_folder(const char *report, size_t len, const char *host, char *out, size_t cap);
+
+#endif

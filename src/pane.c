@@ -230,6 +230,7 @@ bool pane_create(Pane **out, HWND hwnd, const wchar_t *cmdline, int cols, int ro
   if (!p) return false;
   p->cell_w = cell_w;
   p->cell_h = cell_h;
+  term_program_title(cmdline, p->title, 256);
   ghostty_terminal_resize(p->term, (uint16_t)cols, (uint16_t)rows, (uint32_t)cell_w, (uint32_t)cell_h);
   WireMsg m = { .type = MSG_NEW, .id = (uint32_t)p->id, .cols = (uint16_t)cols, .rows = (uint16_t)rows,
                 .cell_w = (uint16_t)cell_w, .cell_h = (uint16_t)cell_h };
@@ -276,6 +277,8 @@ void pane_destroy(Pane *p) {
   for (int i = 0; i < MAX_PANES; i++)
     if (panes[i] == p) panes[i] = NULL;
   ReleaseSRWLockExclusive(&table);
+  find_forget(p);
+  copy_forget(p);
   pane_free(p);
 }
 

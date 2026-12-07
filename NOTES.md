@@ -148,6 +148,41 @@ character (looked at once, magnified), display scaling above 100%.
 - Ctrl+click links, taskbar flashing, bell, close confirmation
 - Whether Claude Code or Codex actually send OSC 7501
 
+## Search, copy mode, current folder, plain links
+
+Decisions worth knowing before writing your own:
+
+- libghostty-vt does the searching. Which match is current is tracked by berth:
+  the library's own selection (1.0.3) jumps to the newest match when the selected
+  one scrolls off the screen into history. Seen while output was arriving.
+- `ghostty_search_feed` costs time in proportion to the number of hits, so it is
+  only called after output, scrolling or resizing.
+- A folder reported by a program is untrusted. Only an existing folder on a drive
+  letter is used; network paths are refused, since opening one signs in to the
+  server it names. A program (or a file you print) can still choose which local
+  folder your next tab opens in, as in Windows Terminal. cmd looks in the current
+  folder first when you run something, so glance at the prompt.
+- The folder goes to the host as one extra line of the settings message, which an
+  older host ignores. The wire protocol did not change, so running sessions stay
+  reachable.
+- Copy mode writes to the window's terminal selection, so drawing and copying are
+  the same code as for the mouse.
+
+Run on this machine, hidden scripted windows, release and AddressSanitizer builds:
+search counts and positions (also during output), copy mode (words, lines, block,
+wide characters, jumping to a hit), folders in cmd and PowerShell, after reopening
+the window and against the previous build's host, `$?` in a wrapped prompt, plain,
+bracketed, wrapped and OSC 8 links, `/analyze`, 90 s of fuzzing on `src/text.c`.
+
+**Not tested:** anything with a real keyboard or mouse, the hand cursor over a
+link, whether Ctrl+click actually opens your browser (scripted runs only record
+the address), writing to the real clipboard from copy mode (the screen was locked,
+which blocks it), PowerShell 7, a custom prompt such as oh-my-posh or Starship,
+WSL.
+
+Also fixed: since the switch to the newer ConPTY, PowerShell tabs were labelled
+"shell". A pane is now named after its program until the program names itself.
+
 ## Known limits
 - Sessions end at sign-out or reboot; nothing is saved to disk. Resume after a
   restart (OSC 7577) is not built.
@@ -160,5 +195,15 @@ character (looked at once, magnified), display scaling above 100%.
 - Scrollback is held twice (host and window).
 - Status from OSC 9;4 is shown, but there is no screen-scraping fallback for
   agents that report nothing.
-- New tabs and splits start in your home folder, not the current pane's folder.
+- The current folder is only known for cmd and PowerShell panes berth started with
+  `new_dir = current-folder`, and for shells that report it themselves (OSC 7 or
+  OSC 9;9). WSL, ssh and `cmd` started inside PowerShell report nothing new.
+- A session host started before folders existed opens every pane in the home
+  folder until `berth.exe --kill`.
+- Search is plain text, case-insensitive for ASCII only, no regular expressions.
+  It searches the window's copy of the scrollback.
+- A search with very many hits is slow to update: every look at new output or a
+  new scroll position costs 14 ms at 72,000 hits and 40 ms at 216,000.
+- Ctrl+click on an address stops at spaces and at box-drawing characters, so an
+  address that a full-screen program broke over two lines itself opens only in part.
 - A preset overwrites unsaved settings (font and shell are kept).

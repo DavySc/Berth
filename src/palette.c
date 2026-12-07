@@ -14,6 +14,8 @@ static const Command commands[] = {
   { ACT_RELOAD, L"Reload settings from file", NULL, NULL },
   { ACT_OPEN_CONFIG, L"Open settings file in Notepad", NULL, NULL },
   { ACT_RESET_SETTINGS, L"Reset all settings to defaults", NULL, NULL },
+  { ACT_FIND, L"Search scrollback", L"Ctrl+Shift+F", L"leader /" },
+  { ACT_COPY_MODE, L"Copy mode (select with the keyboard)", L"Ctrl+Shift+X", L"leader [" },
   { ACT_NEW_TAB, L"New tab", L"Ctrl+Shift+T", L"leader c" },
   { ACT_SPLIT_RIGHT, L"Split right", L"Ctrl+Shift+D", L"leader v" },
   { ACT_SPLIT_DOWN, L"Split down", L"Ctrl+Shift+E", L"leader s" },

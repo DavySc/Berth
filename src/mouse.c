@@ -1,6 +1,8 @@
 /* mouse.c - clicks on chrome, divider dragging, selection, wheel, and mouse
  * reporting to programs that ask for it (hold Shift to select anyway). */
 #include "berth.h"
+#include "term.h"
+#include "text.h"
 #include <windowsx.h>
 #include <shellapi.h>
 #include <stdlib.h>
@@ -133,8 +135,114 @@ static void scroll(Pane *p, intptr_t rows) {
   pane_unlock(p);
 }
 
-/* Ctrl+click on an OSC 8 hyperlink. Only web links: a program chooses the
- * target, so anything that could launch something local is refused. */
+#define LINE_CELLS 8192 /* an address longer than this is not one */
+#define URL_UNITS 2048
+
+/* The address written out in the text at a viewport cell, following a line that
+ * wraps. Fills url and, if asked, the visible cells it covers. Pane lock held. */
+static bool written_link(Pane *p, int col, int row, wchar_t *url, Span *spans, int cap, int *nspans) {
+  static uint32_t cells[LINE_CELLS], line[1024];
+  static struct { uint32_t y; uint16_t x; } from[LINE_CELLS];
+  GhosttyTerminalScrollbar view;
+  if (!app.set.plain_links || col < 0 || col >= p->cols || row < 0 || row >= p->rows ||
+      ghostty_terminal_get(p->term, GHOSTTY_TERMINAL_DATA_SCROLLBAR, &view) != GHOSTTY_SUCCESS)
+    return false;
+  uint32_t y = (uint32_t)view.offset + (uint32_t)row, first = y;
+  bool wraps = false, continues = false;
+  for (int back = 0; back < 20 && first > 0; back++, first--) {
+    if (!term_row(p->term, first, line, 1024, NULL, &continues) || !continues) break;
+  }
+  int n = 0, at = -1;
+  for (uint32_t r = first; r < first + 40; r++) {
+    int cols = term_row(p->term, r, line, 1024, &wraps, NULL);
+    for (int x = 0; x < cols && n < LINE_CELLS; x++) {
+      bool tail = line[x] == TERM_TAIL;
+      if (r == y && x == col) at = tail && n ? n - 1 : n;
+      if (tail) continue;
+      cells[n] = line[x];
+      from[n].y = r;
+      from[n].x = (uint16_t)x;
+      n++;
+    }
+    if (!cols || !wraps) break;
+  }
+  int a, b;
+  if (!text_url_at(cells, n, at, &a, &b)) return false;
+  int w = 0;
+  for (int i = a; i < b; i++) {
+    uint32_t c = cells[i];
+    if (w + 3 > URL_UNITS) return false; /* never open a shortened address */
+    if (c > 0xFFFF) {
+      c -= 0x10000;
+      url[w++] = (wchar_t)(0xD800 + (c >> 10));
+      url[w++] = (wchar_t)(0xDC00 + (c & 0x3FF));
+    } else url[w++] = (wchar_t)c;
+  }
+  url[w] = 0;
+  for (int i = a; spans && i < b; i++) {
+    int v = (int)((int64_t)from[i].y - (int64_t)view.offset);
+    if (v < 0 || v >= p->rows) continue;
+    Span *last = *nspans ? &spans[*nspans - 1] : NULL;
+    if (last && last->row == v) last->x1 = from[i].x;
+    else if (*nspans < cap) spans[(*nspans)++] = (Span){ v, from[i].x, from[i].x, SPAN_LINK };
+  }
+  return true;
+}
+
+/* A program that follows the mouse gets Ctrl+click itself, unless Shift is
+ * held. Pane lock held. */
+static bool clicks_are_ours(Pane *p) {
+  bool on = false;
+  ghostty_terminal_get(p->term, GHOSTTY_TERMINAL_DATA_MOUSE_TRACKING, &on);
+  return !on || GetKeyState(VK_SHIFT) < 0 || p->exited;
+}
+
+static bool over_grid(const Pane *p, int x, int y) {
+  return x >= p->grid.x && y >= p->grid.y && x < p->grid.x + p->cols * app.cell_w &&
+         y < p->grid.y + p->rows * app.cell_h;
+}
+
+/* Underlines the address under the mouse while Ctrl is held. */
+int mouse_link_spans(Pane *p, Span *out, int cap) {
+  static wchar_t url[URL_UNITS];
+  int n = 0;
+  if (GetKeyState(VK_CONTROL) >= 0 || app.palette.open || !over_grid(p, app.hover.x, app.hover.y) ||
+      !clicks_are_ours(p))
+    return 0;
+  GhosttyPoint pt = cell_at(p, app.hover.x, app.hover.y);
+  written_link(p, pt.value.coordinate.x, (int)pt.value.coordinate.y, url, out, cap, &n);
+  return n;
+}
+
+bool mouse_over_link(int x, int y) {
+  static wchar_t url[URL_UNITS];
+  Pane *p = app.ntabs && !app.palette.open ? pane_at(x, y) : NULL;
+  if (!p || GetKeyState(VK_CONTROL) >= 0 || !over_grid(p, x, y)) return false;
+  GhosttyPoint pt = cell_at(p, x, y);
+  GhosttyGridRef ref;
+  uint8_t uri[8];
+  size_t n = 0;
+  pane_lock(p);
+  bool yes = clicks_are_ours(p) &&
+             ((ghostty_terminal_grid_ref(p->term, pt, &ref) == GHOSTTY_SUCCESS &&
+               ghostty_grid_ref_hyperlink_uri(&ref, uri, sizeof uri, &n) == GHOSTTY_OUT_OF_SPACE) ||
+              written_link(p, pt.value.coordinate.x, (int)pt.value.coordinate.y, url, NULL, 0, NULL));
+  pane_unlock(p);
+  return yes;
+}
+
+static wchar_t last_url[URL_UNITS];
+
+const wchar_t *mouse_last_url(void) { return last_url; }
+
+static void open_url(const wchar_t *url) {
+  wcscpy_s(last_url, URL_UNITS, url);
+  if (!app.scripted) ShellExecuteW(app.hwnd, L"open", url, NULL, NULL, SW_SHOWNORMAL);
+}
+
+/* Ctrl+click on an OSC 8 hyperlink or an address in the text. Only web links: a
+ * program chooses the target, so anything that could launch something local is
+ * refused. */
 static bool open_link(Pane *p, int x, int y) {
   GhosttyPoint pt = cell_at(p, x, y);
   GhosttyGridRef ref;
@@ -143,7 +251,11 @@ static bool open_link(Pane *p, int x, int y) {
   pane_lock(p);
   bool ok = ghostty_terminal_grid_ref(p->term, pt, &ref) == GHOSTTY_SUCCESS &&
             ghostty_grid_ref_hyperlink_uri(&ref, uri, sizeof uri, &n) == GHOSTTY_SUCCESS;
+  static wchar_t written[URL_UNITS];
+  /* a cell without a hyperlink answers "success, 0 bytes" */
+  bool plain = (!ok || !n) && written_link(p, pt.value.coordinate.x, (int)pt.value.coordinate.y, written, NULL, 0, NULL);
   pane_unlock(p);
+  if (plain) { open_url(written); return true; }
   if (!ok || !n || n >= sizeof uri) return false;
   if (!((n > 7 && memcmp(uri, "http://", 7) == 0) || (n > 8 && memcmp(uri, "https://", 8) == 0))) {
     app_toast(L"Only http and https links are opened");
@@ -153,7 +265,7 @@ static bool open_link(Pane *p, int x, int y) {
   int wn = MultiByteToWideChar(CP_UTF8, 0, (const char *)uri, (int)n, w, 2047);
   if (wn <= 0) return false;
   w[wn] = 0;
-  ShellExecuteW(app.hwnd, L"open", w, NULL, NULL, SW_SHOWNORMAL);
+  open_url(w);
   return true;
 }
 
@@ -221,6 +333,11 @@ static void button_down(HWND h, GhosttyMouseButton button, int x, int y) {
   if (!p) return;
   bool was_focused = cur_tab()->focus == p->id;
   focus_pane(p);
+  /* the mouse takes over from the keyboard modes (Ctrl+click only opens) */
+  if (!(GetKeyState(VK_CONTROL) < 0)) {
+    copy_end(false);
+    find_close();
+  }
 
   if (tracking(p)) {
     drag = DRAG_REPORT;
@@ -295,6 +412,10 @@ static void moved(int x, int y) {
   last_pos.y = y;
   if (app.palette.open) return;
   hover(x, y);
+  static bool lit;
+  bool ctrl = GetKeyState(VK_CONTROL) < 0;
+  if (ctrl || lit) app_redraw(); /* the underline follows the mouse */
+  lit = ctrl;
   if (drag == DRAG_DIVIDER) {
     layout_drag_divider(&cur_tab()->layout, drag_node, x, y);
     app_relayout();

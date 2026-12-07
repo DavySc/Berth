@@ -118,7 +118,7 @@ static BOOL CALLBACK load_apis(PINIT_ONCE once, PVOID arg, PVOID *ctx) {
   return TRUE;
 }
 
-static bool spawn(Pty *p, const wchar_t *cmdline, int cols, int rows) {
+static bool spawn(Pty *p, const wchar_t *cmdline, const wchar_t *folder, int cols, int rows) {
   HANDLE in_r = NULL, out_w = NULL;
   LPPROC_THREAD_ATTRIBUTE_LIST attrs = NULL;
   bool ok = false;
@@ -147,9 +147,10 @@ static bool spawn(Pty *p, const wchar_t *cmdline, int cols, int rows) {
   wcscpy_s(cmd, 1024, cmdline); /* CreateProcess may write to it */
   wchar_t home[MAX_PATH];
   DWORD hn = GetEnvironmentVariableW(L"USERPROFILE", home, MAX_PATH);
+  const wchar_t *start = folder ? folder : hn && hn < MAX_PATH ? home : NULL;
 
   if (!CreateProcessW(NULL, cmd, NULL, NULL, FALSE, EXTENDED_STARTUPINFO_PRESENT | CREATE_SUSPENDED,
-                      NULL, hn && hn < MAX_PATH ? home : NULL, &si.StartupInfo, &pi))
+                      NULL, start, &si.StartupInfo, &pi))
     goto cleanup;
   p->proc = pi.hProcess;
 
@@ -172,7 +173,8 @@ cleanup:
   return ok;
 }
 
-bool pty_start(Pty **out, const wchar_t *cmdline, int cols, int rows, bool bundled, PtyEvents events) {
+bool pty_start(Pty **out, const wchar_t *cmdline, const wchar_t *folder, int cols, int rows, bool bundled,
+               PtyEvents events) {
   Pty *p = calloc(1, sizeof *p);
   *out = p;
   if (!p) return false;
@@ -181,7 +183,7 @@ bool pty_start(Pty **out, const wchar_t *cmdline, int cols, int rows, bool bundl
   p->api = bundled ? &bundled_api : &system_api;
   InitializeCriticalSection(&p->qlock);
   InitializeConditionVariable(&p->qcv);
-  if (!spawn(p, cmdline, cols, rows)) goto fail;
+  if (!spawn(p, cmdline, folder, cols, rows)) goto fail;
   p->reader = CreateThread(NULL, 0, reader_main, p, 0, NULL);
   p->writer = CreateThread(NULL, 0, writer_main, p, 0, NULL);
   if (!p->reader || !p->writer) goto fail;
