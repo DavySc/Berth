@@ -1,0 +1,229 @@
+/* script.c - "berth --script file": the window stays hidden and these commands
+ * drive it. Results go to <file>.log.
+ *
+ *   wait MS                 type TEXT   (\r \n \t \e \\)
+ *   key Ctrl+Shift+P        expect TEXT (in the focused pane, 20 s timeout)
+ *   set NAME VALUE          shot FILE.bmp        dump FILE.txt
+ *   size W H                click X Y            drag X1 Y1 X2 Y2
+ *   wheel NOTCHES           info                 bench FRAMES    quit */
+#include "berth.h"
+#include "script.h"
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+static char *source, *cursor;
+static FILE *log_file;
+static ULONGLONG wait_until, expect_deadline;
+static char expecting[256];
+static int failures;
+
+static void note(const char *fmt, ...) {
+  if (!log_file) return;
+  va_list ap;
+  va_start(ap, fmt);
+  vfprintf(log_file, fmt, ap);
+  va_end(ap);
+  fputc('\n', log_file);
+  fflush(log_file);
+}
+
+bool script_load(const wchar_t *path) {
+  FILE *f = NULL;
+  if (_wfopen_s(&f, path, L"rb") || !f) return false;
+  source = calloc(1, 65536);
+  if (!source || !fread(source, 1, 65535, f)) { fclose(f); return false; }
+  fclose(f);
+  cursor = source;
+  wchar_t log_path[MAX_PATH];
+  _snwprintf_s(log_path, MAX_PATH, _TRUNCATE, L"%ls.log", path);
+  if (_wfopen_s(&log_file, log_path, L"w")) log_file = NULL;
+  wait_until = GetTickCount64() + 300;
+  return true;
+}
+
+int script_exit_code(void) { return failures ? 1 : 0; }
+
+/* The focused pane's visible text. Caller frees with ghostty_free. */
+static uint8_t *screen_text(size_t *len) {
+  Pane *p = focused_pane();
+  uint8_t *out = NULL;
+  GhosttyFormatter f = NULL;
+  if (!p) return NULL;
+  pane_lock(p);
+  if (ghostty_formatter_terminal_new(NULL, &f, p->term) == GHOSTTY_SUCCESS) {
+    bool yes = true;
+    ghostty_formatter_set(f, GHOSTTY_FORMATTER_OPT_TRIM, &yes);
+    if (ghostty_formatter_format_alloc(f, NULL, &out, len) != GHOSTTY_SUCCESS) out = NULL;
+    ghostty_formatter_free(f);
+  }
+  pane_unlock(p);
+  return out;
+}
+
+static bool screen_contains(const char *needle) {
+  size_t len = 0, n = strlen(needle);
+  uint8_t *text = screen_text(&len);
+  bool found = false;
+  if (text) {
+    for (size_t i = 0; n && i + n <= len; i++)
+      if (memcmp(text + i, needle, n) == 0) { found = true; break; }
+    ghostty_free(NULL, text, len);
+  }
+  return found;
+}
+
+static void send_key(char *spec) {
+  static const struct { const char *name; UINT vk; } names[] = {
+    { "Enter", VK_RETURN }, { "Escape", VK_ESCAPE }, { "Tab", VK_TAB }, { "Back", VK_BACK },
+    { "Up", VK_UP }, { "Down", VK_DOWN }, { "Left", VK_LEFT }, { "Right", VK_RIGHT },
+    { "PageUp", VK_PRIOR }, { "PageDown", VK_NEXT }, { "Home", VK_HOME }, { "End", VK_END },
+    { "Space", VK_SPACE }, { "F11", VK_F11 }, { "Plus", VK_OEM_PLUS }, { "Minus", VK_OEM_MINUS },
+  };
+  KeyPress k = { 0 };
+  char *ctx = NULL;
+  for (char *part = strtok_s(spec, "+", &ctx); part; part = strtok_s(NULL, "+", &ctx)) {
+    if (!strcmp(part, "Ctrl")) k.mods |= GHOSTTY_MODS_CTRL;
+    else if (!strcmp(part, "Shift")) k.mods |= GHOSTTY_MODS_SHIFT;
+    else if (!strcmp(part, "Alt")) k.mods |= GHOSTTY_MODS_ALT;
+    else if (strlen(part) == 1) {
+      char c = part[0];
+      if (c >= 'a' && c <= 'z') k.vk = (UINT)(c - 'a' + 'A');
+      else k.vk = (UINT)(unsigned char)c;
+      if (!(k.mods & (GHOSTTY_MODS_CTRL | GHOSTTY_MODS_ALT))) { k.text[0] = (wchar_t)c; k.ntext = 1; }
+    } else {
+      for (size_t i = 0; i < sizeof names / sizeof names[0]; i++)
+        if (!strcmp(part, names[i].name)) k.vk = names[i].vk;
+    }
+  }
+  if (!k.vk) { note("FAIL unknown key"); failures++; return; }
+  input_key(&k);
+}
+
+static void unescape(char *s) {
+  char *out = s;
+  for (; *s; s++) {
+    if (*s == '\\' && s[1]) {
+      s++;
+      *out++ = *s == 'r' ? '\r' : *s == 'n' ? '\n' : *s == 't' ? '\t' : *s == 'e' ? '\x1b' : *s;
+    } else *out++ = *s;
+  }
+  *out = 0;
+}
+
+static void paint_now(void) {
+  RECT r;
+  GetClientRect(app.hwnd, &r);
+  render_paint(NULL, r.right, r.bottom);
+}
+
+static void mouse(UINT msg, int x, int y) {
+  mouse_message(app.hwnd, msg, 0, MAKELPARAM(x, y));
+}
+
+static void run_line(char *line) {
+  char *arg = strchr(line, ' ');
+  if (arg) *arg++ = 0;
+  else arg = line + strlen(line);
+  wchar_t wide[MAX_PATH];
+  MultiByteToWideChar(CP_UTF8, 0, arg, -1, wide, MAX_PATH);
+  wide[MAX_PATH - 1] = 0;
+  int a = 0, b = 0, c = 0, d = 0;
+
+  if (!strcmp(line, "wait")) wait_until = GetTickCount64() + (ULONGLONG)atoi(arg);
+  else if (!strcmp(line, "type")) {
+    unescape(arg);
+    wchar_t text[512];
+    int n = MultiByteToWideChar(CP_UTF8, 0, arg, -1, text, 512) - 1;
+    for (int i = 0; i < n; i += 8) input_text(text + i, n - i < 8 ? n - i : 8);
+  } else if (!strcmp(line, "key")) send_key(arg);
+  else if (!strcmp(line, "expect")) {
+    strncpy_s(expecting, sizeof expecting, arg, _TRUNCATE);
+    expect_deadline = GetTickCount64() + 20000;
+  } else if (!strcmp(line, "set")) {
+    char *value = strchr(arg, ' ');
+    if (value) *value++ = 0;
+    int i = settings_find(arg);
+    if (i >= 0 && value && settings_parse_value(&app.set, i, value, strlen(value))) app_settings_changed();
+    else { note("FAIL set %s", arg); failures++; }
+  } else if (!strcmp(line, "shot")) {
+    paint_now();
+    if (!render_save_bmp(wide)) { note("FAIL shot %s", arg); failures++; }
+  } else if (!strcmp(line, "dump")) {
+    size_t len = 0;
+    uint8_t *text = screen_text(&len);
+    FILE *f = NULL;
+    if (text && !_wfopen_s(&f, wide, L"wb") && f) { fwrite(text, 1, len, f); fclose(f); }
+    if (text) ghostty_free(NULL, text, len);
+  } else if (!strcmp(line, "size") && sscanf_s(arg, "%d %d", &a, &b) == 2) {
+    SetWindowPos(app.hwnd, NULL, 0, 0, a, b, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+  } else if (!strcmp(line, "click") && sscanf_s(arg, "%d %d", &a, &b) == 2) {
+    paint_now();
+    mouse(WM_LBUTTONDOWN, a, b);
+    mouse(WM_LBUTTONUP, a, b);
+  } else if (!strcmp(line, "drag") && sscanf_s(arg, "%d %d %d %d", &a, &b, &c, &d) == 4) {
+    paint_now();
+    mouse(WM_LBUTTONDOWN, a, b);
+    mouse(WM_MOUSEMOVE, c, d);
+    mouse(WM_LBUTTONUP, c, d);
+  } else if (!strcmp(line, "wheel")) {
+    Pane *p = focused_pane();
+    if (p) {
+      POINT pt = { p->grid.x + p->grid.w / 2, p->grid.y + p->grid.h / 2 };
+      ClientToScreen(app.hwnd, &pt);
+      mouse_message(app.hwnd, WM_MOUSEWHEEL, MAKEWPARAM(0, (WORD)(short)(atoi(arg) * WHEEL_DELTA)), MAKELPARAM(pt.x, pt.y));
+    }
+  } else if (!strcmp(line, "info")) {
+    Pane *p = focused_pane();
+    int panes = app.ntabs ? layout_count(&cur_tab()->layout) : 0;
+    GhosttyTerminalScrollbar sb = { 0 };
+    if (p) {
+      pane_lock(p);
+      ghostty_terminal_get(p->term, GHOSTTY_TERMINAL_DATA_SCROLLBAR, &sb);
+      const StatusRecord *r = status_top(&p->status);
+      note("info tabs=%d tab=%d panes=%d size=%dx%d cell=%dx%d scroll=%llu/%llu status=%s msg=%s",
+           app.ntabs, app.cur + 1, panes, p->cols, p->rows, app.cell_w, app.cell_h,
+           (unsigned long long)sb.offset, (unsigned long long)sb.total,
+           r ? status_name(r->state) : "none", r ? r->msg : "");
+      pane_unlock(p);
+    } else note("info tabs=%d", app.ntabs);
+  } else if (!strcmp(line, "bench")) {
+    int frames = atoi(arg) > 0 ? atoi(arg) : 100;
+    LARGE_INTEGER f, t0, t1;
+    QueryPerformanceFrequency(&f);
+    paint_now();
+    QueryPerformanceCounter(&t0);
+    for (int i = 0; i < frames; i++) paint_now();
+    QueryPerformanceCounter(&t1);
+    Pane *p = focused_pane();
+    note("bench %d full frames at %dx%d cells: %.2f ms each", frames, p ? p->cols : 0, p ? p->rows : 0,
+         (double)(t1.QuadPart - t0.QuadPart) * 1000.0 / (double)f.QuadPart / frames);
+  } else if (!strcmp(line, "quit")) PostMessageW(app.hwnd, WM_CLOSE, 0, 0);
+  else { note("FAIL unknown command %s", line); failures++; }
+}
+
+bool script_tick(void) {
+  if (!source) return false;
+  if (expecting[0]) {
+    if (screen_contains(expecting)) note("ok   expect %s", expecting);
+    else if (GetTickCount64() < expect_deadline) return true;
+    else { note("FAIL expect %s", expecting); failures++; }
+    expecting[0] = 0;
+  }
+  if (GetTickCount64() < wait_until) return true;
+  while (*cursor == '\r' || *cursor == '\n') cursor++;
+  if (!*cursor) {
+    PostMessageW(app.hwnd, WM_CLOSE, 0, 0);
+    source = NULL;
+    return false;
+  }
+  char line[600];
+  size_t n = strcspn(cursor, "\r\n");
+  size_t copy = n < sizeof line - 1 ? n : sizeof line - 1;
+  memcpy(line, cursor, copy);
+  line[copy] = 0;
+  cursor += n;
+  if (line[0] && line[0] != '#') run_line(line);
+  return true;
+}

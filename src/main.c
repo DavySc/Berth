@@ -1,0 +1,770 @@
+/* main.c - the window, tabs and splits, commands, and the settings file. */
+#include "berth.h"
+#include "script.h"
+#include <dwmapi.h>
+#include <shellapi.h>
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+App app;
+
+static wchar_t config_path[MAX_PATH];
+static wchar_t exe_dir[MAX_PATH];
+static FILETIME config_time;
+static bool paint_blink_reset;
+
+#define TIMER_UI 1     /* 100 ms: blink, toasts, config reload */
+#define TIMER_SCRIPT 2
+
+/* ------------------------------------------------------------------ small helpers */
+int app_scale(int px) { return MulDiv(px, (int)app.dpi, 96); }
+
+void app_redraw(void) { InvalidateRect(app.hwnd, NULL, FALSE); }
+
+void app_toast(const wchar_t *fmt, ...) {
+  va_list ap;
+  va_start(ap, fmt);
+  _vsnwprintf_s(app.toast, 200, _TRUNCATE, fmt, ap);
+  va_end(ap);
+  app.toast_until = GetTickCount64() + 2500;
+  app_redraw();
+}
+
+Pane *focused_pane(void) { return app.ntabs ? pane_by_id(cur_tab()->focus) : NULL; }
+
+static void fail(const wchar_t *message) {
+  if (app.scripted) fwprintf(stderr, L"berth: %ls\n", message);
+  else MessageBoxW(app.hwnd, message, L"berth", MB_ICONERROR);
+}
+
+/* ------------------------------------------------------------------ geometry */
+Box app_tabbar_box(void) {
+  Box none = { 0, 0, 0, 0 };
+  RECT r;
+  GetClientRect(app.hwnd, &r);
+  if (app.set.tab_single == SINGLE_HIDE && app.ntabs <= 1) return none;
+  int status = app.set.status_bar ? app_scale(24) : 0;
+  if (app.set.tab_bar == TABS_LEFT) return (Box){ 0, 0, app_scale(190), r.bottom - status };
+  int h = app_scale(30);
+  return (Box){ 0, app.set.tab_bar == TABS_TOP ? 0 : r.bottom - status - h, r.right, h };
+}
+
+Box app_statusbar_box(void) {
+  RECT r;
+  GetClientRect(app.hwnd, &r);
+  int h = app.set.status_bar ? app_scale(24) : 0;
+  return (Box){ 0, r.bottom - h, r.right, h };
+}
+
+Box app_pane_area(void) {
+  RECT r;
+  GetClientRect(app.hwnd, &r);
+  Box tabs = app_tabbar_box();
+  Box a = { 0, 0, r.right, r.bottom - app_statusbar_box().h };
+  if (tabs.w) {
+    if (app.set.tab_bar == TABS_LEFT) { a.x += tabs.w; a.w -= tabs.w; }
+    else if (app.set.tab_bar == TABS_TOP) { a.y += tabs.h; a.h -= tabs.h; }
+    else a.h -= tabs.h;
+  }
+  if (a.w < 0) a.w = 0;
+  if (a.h < 0) a.h = 0;
+  return a;
+}
+
+static int divider_gap(void) {
+  return app_scale(app.set.divider == DIVIDER_THICK ? 4 : app.set.divider == DIVIDER_GAP ? 10 : 1);
+}
+
+static void place_pane(Pane *p, Box box) {
+  int pad = app_scale(app.set.padding);
+  int cols = (box.w - 2 * pad) / app.cell_w, rows = (box.h - 2 * pad) / app.cell_h;
+  if (cols < 2) cols = 2;
+  if (rows < 1) rows = 1;
+  p->box = box;
+  pane_resize(p, cols, rows, app.cell_w, app.cell_h);
+  p->grid = (Box){ box.x + pad, box.y + pad, p->cols * app.cell_w, p->rows * app.cell_h };
+}
+
+void app_relayout(void) {
+  if (IsIconic(app.hwnd)) return;
+  Box area = app_pane_area();
+  if (area.w <= 0 || area.h <= 0) return;
+  for (int t = 0; t < app.ntabs; t++) {
+    Tab *tab = &app.tab[t];
+    layout_arrange(&tab->layout, area, divider_gap());
+    int ids[LAYOUT_MAX_PANES];
+    int n = layout_panes(&tab->layout, ids, LAYOUT_MAX_PANES);
+    for (int i = 0; i < n; i++) {
+      Pane *p = pane_by_id(ids[i]);
+      if (!p) continue;
+      place_pane(p, tab->zoomed && ids[i] == tab->focus ? area : layout_box(&tab->layout, ids[i]));
+    }
+  }
+  app_redraw();
+}
+
+/* ------------------------------------------------------------------ settings */
+static void apply_window_style(void) {
+  const Theme *th = theme_get(app.set.theme);
+  BOOL dark = TRUE;
+  DWORD caption = 0xFFFFFFFF, text = 0xFFFFFFFF; /* DWMWA_COLOR_DEFAULT */
+  if (app.set.titlebar == TITLE_THEME) {
+    caption = RGB((th->bg >> 16) & 255, (th->bg >> 8) & 255, th->bg & 255);
+    text = RGB((th->fg >> 16) & 255, (th->fg >> 8) & 255, th->fg & 255);
+    dark = ((th->bg >> 16) & 255) < 128;
+  } else if (app.set.titlebar == TITLE_SYSTEM) {
+    DWORD light = 1, size = sizeof light;
+    RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
+                 L"AppsUseLightTheme", RRF_RT_REG_DWORD, NULL, &light, &size);
+    dark = !light;
+  }
+  DwmSetWindowAttribute(app.hwnd, 20 /* DWMWA_USE_IMMERSIVE_DARK_MODE */, &dark, sizeof dark);
+  DwmSetWindowAttribute(app.hwnd, 35 /* DWMWA_CAPTION_COLOR */, &caption, sizeof caption);
+  DwmSetWindowAttribute(app.hwnd, 36 /* DWMWA_TEXT_COLOR */, &text, sizeof text);
+
+  LONG_PTR ex = GetWindowLongPtrW(app.hwnd, GWL_EXSTYLE);
+  if (app.set.opacity < 100) {
+    SetWindowLongPtrW(app.hwnd, GWL_EXSTYLE, ex | WS_EX_LAYERED);
+    SetLayeredWindowAttributes(app.hwnd, 0, (BYTE)(app.set.opacity * 255 / 100), LWA_ALPHA);
+  } else if (ex & WS_EX_LAYERED) {
+    SetWindowLongPtrW(app.hwnd, GWL_EXSTYLE, ex & ~WS_EX_LAYERED);
+  }
+}
+
+void app_settings_changed(void) {
+  render_update_fonts();
+  apply_window_style();
+  for (int t = 0; t < app.ntabs; t++) {
+    int ids[LAYOUT_MAX_PANES];
+    int n = layout_panes(&app.tab[t].layout, ids, LAYOUT_MAX_PANES);
+    for (int i = 0; i < n; i++) {
+      Pane *p = pane_by_id(ids[i]);
+      if (p) pane_apply_settings(p, &app.set);
+    }
+  }
+  app_relayout();
+  app_redraw();
+}
+
+void app_change_setting(int i, int dir) {
+  int before = settings_get(&app.set, i);
+  settings_step(&app.set, i, dir);
+  if (settings_get(&app.set, i) == before) return;
+  /* repeated steps on one setting remember where you started */
+  if (app.last_setting != i) { app.last_setting = i; app.last_value = before; }
+  app_settings_changed();
+}
+
+static void remember_config_time(void) {
+  WIN32_FILE_ATTRIBUTE_DATA info;
+  if (GetFileAttributesExW(config_path, GetFileExInfoStandard, &info)) config_time = info.ftLastWriteTime;
+}
+
+static bool load_config(bool report) {
+  HANDLE f = CreateFileW(config_path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                         NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+  if (f == INVALID_HANDLE_VALUE) return false;
+  static char text[16384];
+  DWORD n = 0;
+  BOOL ok = ReadFile(f, text, sizeof text, &n, NULL);
+  CloseHandle(f);
+  remember_config_time();
+  if (!ok) return false;
+  settings_defaults(&app.set);
+  int bad = settings_parse(&app.set, text, n);
+  if (report) {
+    if (bad) app_toast(L"Settings loaded; %d line%ls not understood", bad, bad == 1 ? L"" : L"s");
+    else app_toast(L"Settings loaded");
+  }
+  return true;
+}
+
+static bool save_config(void) {
+  static char text[16384];
+  size_t n = settings_format(&app.set, text, sizeof text);
+  if (!n) return false;
+  wchar_t dir[MAX_PATH], tmp[MAX_PATH];
+  wcscpy_s(dir, MAX_PATH, config_path);
+  wchar_t *slash = wcsrchr(dir, L'\\');
+  if (slash) { *slash = 0; CreateDirectoryW(dir, NULL); }
+  _snwprintf_s(tmp, MAX_PATH, _TRUNCATE, L"%ls.tmp", config_path);
+  HANDLE f = CreateFileW(tmp, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+  if (f == INVALID_HANDLE_VALUE) return false;
+  DWORD written = 0;
+  BOOL ok = WriteFile(f, text, (DWORD)n, &written, NULL) && written == n;
+  CloseHandle(f);
+  if (!ok || !MoveFileExW(tmp, config_path, MOVEFILE_REPLACE_EXISTING)) return false;
+  remember_config_time();
+  return true;
+}
+
+static void watch_config(void) {
+  WIN32_FILE_ATTRIBUTE_DATA info;
+  if (!GetFileAttributesExW(config_path, GetFileExInfoStandard, &info)) return;
+  if (CompareFileTime(&info.ftLastWriteTime, &config_time) == 0) return;
+  if (load_config(true)) app_settings_changed();
+}
+
+/* ------------------------------------------------------------------ tabs and panes */
+static void shell_command(wchar_t *out, size_t cap) {
+  wchar_t found[MAX_PATH];
+  switch (app.set.shell) {
+    case SHELL_CMD: wcscpy_s(out, cap, L"cmd.exe"); break;
+    case SHELL_WSL: wcscpy_s(out, cap, L"wsl.exe"); break;
+    case SHELL_PWSH:
+      if (SearchPathW(NULL, L"pwsh.exe", NULL, MAX_PATH, found, NULL)) { wcscpy_s(out, cap, L"pwsh.exe -NoLogo"); break; }
+      /* PowerShell 7 not installed */
+      wcscpy_s(out, cap, L"powershell.exe -NoLogo");
+      break;
+    default: wcscpy_s(out, cap, L"powershell.exe -NoLogo"); break;
+  }
+}
+
+static Pane *new_pane(const wchar_t *cmdline) {
+  wchar_t shell[MAX_PATH];
+  if (!cmdline) { shell_command(shell, MAX_PATH); cmdline = shell; }
+  Box area = app_pane_area();
+  int cols = area.w / app.cell_w, rows = area.h / app.cell_h;
+  Pane *p = NULL;
+  if (!pane_create(&p, app.hwnd, cmdline, cols > 2 ? cols : 80, rows > 1 ? rows : 24,
+                   app.cell_w, app.cell_h, &app.set)) {
+    wchar_t msg[600];
+    _snwprintf_s(msg, 600, _TRUNCATE, L"Could not start: %ls", cmdline);
+    fail(msg);
+    return NULL;
+  }
+  return p;
+}
+
+static bool new_tab(const wchar_t *cmdline) {
+  if (app.ntabs >= MAX_TABS) { app_toast(L"Tab limit reached"); return false; }
+  Pane *p = new_pane(cmdline);
+  if (!p) return false;
+  Tab *t = &app.tab[app.ntabs];
+  memset(t, 0, sizeof *t);
+  layout_init(&t->layout, p->id);
+  t->focus = p->id;
+  app.cur = app.ntabs++;
+  app_relayout();
+  return true;
+}
+
+static void split(bool side_by_side, const wchar_t *cmdline) {
+  if (!app.ntabs) return;
+  Tab *t = cur_tab();
+  if (layout_count(&t->layout) >= LAYOUT_MAX_PANES) { app_toast(L"Pane limit reached"); return; }
+  Pane *p = new_pane(cmdline);
+  if (!p) return;
+  if (!layout_split(&t->layout, t->focus, p->id, side_by_side)) { pane_destroy(p); return; }
+  t->focus = p->id;
+  t->zoomed = false;
+  app_relayout();
+}
+
+static void close_pane(int id) {
+  for (int ti = 0; ti < app.ntabs; ti++) {
+    Tab *t = &app.tab[ti];
+    int ids[LAYOUT_MAX_PANES];
+    int n = layout_panes(&t->layout, ids, LAYOUT_MAX_PANES);
+    for (int i = 0; i < n; i++) {
+      if (ids[i] != id) continue;
+      int next = layout_remove(&t->layout, id);
+      pane_destroy(pane_by_id(id));
+      if (next) {
+        if (t->focus == id) t->focus = next;
+        t->zoomed = false;
+      } else {
+        memmove(t, t + 1, (size_t)(app.ntabs - ti - 1) * sizeof *t);
+        app.ntabs--;
+        if (app.cur > ti || app.cur >= app.ntabs) app.cur--;
+        if (app.cur < 0) app.cur = 0;
+      }
+      if (!app.ntabs) PostMessageW(app.hwnd, WM_CLOSE, 0, 0);
+      else app_relayout();
+      return;
+    }
+  }
+}
+
+/* A shell with children is running something. */
+static bool pane_busy(const Pane *p) {
+  JOBOBJECT_BASIC_ACCOUNTING_INFORMATION info;
+  if (p->exited || !p->job) return false;
+  if (!QueryInformationJobObject(p->job, JobObjectBasicAccountingInformation, &info, sizeof info, NULL)) return false;
+  return info.ActiveProcesses > 1;
+}
+
+static int busy_panes(void) {
+  int busy = 0;
+  for (int t = 0; t < app.ntabs; t++) {
+    int ids[LAYOUT_MAX_PANES];
+    int n = layout_panes(&app.tab[t].layout, ids, LAYOUT_MAX_PANES);
+    for (int i = 0; i < n; i++) {
+      Pane *p = pane_by_id(ids[i]);
+      if (p && pane_busy(p)) busy++;
+    }
+  }
+  return busy;
+}
+
+static void focus_changed(void) {
+  Pane *p = focused_pane();
+  if (p) {
+    pane_lock(p);
+    status_seen(&p->status);
+    pane_unlock(p);
+  }
+  app.cursor_on = true;
+  app_relayout();
+}
+
+static void focus_dir(Dir d) {
+  Tab *t = cur_tab();
+  int next = layout_neighbor(&t->layout, t->focus, d);
+  if (next) { t->focus = next; focus_changed(); }
+}
+
+/* Blocked panes first, then finished ones you have not looked at. */
+static void jump_to_attention(void) {
+  for (int want_blocked = 1; want_blocked >= 0; want_blocked--) {
+    for (int k = 0; k < app.ntabs; k++) {
+      int ti = (app.cur + k) % app.ntabs;
+      int ids[LAYOUT_MAX_PANES];
+      int n = layout_panes(&app.tab[ti].layout, ids, LAYOUT_MAX_PANES);
+      for (int i = 0; i < n; i++) {
+        Pane *p = pane_by_id(ids[i]);
+        if (!p || p == focused_pane()) continue;
+        pane_lock(p);
+        const StatusRecord *r = status_top(&p->status);
+        bool hit = want_blocked ? r && r->state == ST_BLOCKED : p->status.unseen;
+        pane_unlock(p);
+        if (hit) {
+          app.cur = ti;
+          app.tab[ti].focus = ids[i];
+          app.tab[ti].zoomed = false;
+          focus_changed();
+          return;
+        }
+      }
+    }
+  }
+  app_toast(L"Nothing is waiting for you");
+}
+
+static void toggle_fullscreen(void) {
+  LONG_PTR style = GetWindowLongPtrW(app.hwnd, GWL_STYLE);
+  if (!app.fullscreen) {
+    MONITORINFO mi = { sizeof mi };
+    app.restore.length = sizeof app.restore;
+    if (!GetWindowPlacement(app.hwnd, &app.restore) ||
+        !GetMonitorInfoW(MonitorFromWindow(app.hwnd, MONITOR_DEFAULTTONEAREST), &mi)) return;
+    app.fullscreen = true;
+    SetWindowLongPtrW(app.hwnd, GWL_STYLE, style & ~WS_OVERLAPPEDWINDOW);
+    SetWindowPos(app.hwnd, HWND_TOP, mi.rcMonitor.left, mi.rcMonitor.top,
+                 mi.rcMonitor.right - mi.rcMonitor.left, mi.rcMonitor.bottom - mi.rcMonitor.top,
+                 SWP_NOOWNERZORDER | SWP_FRAMECHANGED);
+  } else {
+    app.fullscreen = false;
+    SetWindowLongPtrW(app.hwnd, GWL_STYLE, style | WS_OVERLAPPEDWINDOW);
+    SetWindowPlacement(app.hwnd, &app.restore);
+    SetWindowPos(app.hwnd, NULL, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED);
+  }
+}
+
+static void scroll_focused(int pages, int edge) {
+  Pane *p = focused_pane();
+  if (!p) return;
+  GhosttyTerminalScrollViewport v = { .tag = GHOSTTY_TERMINAL_SCROLL_VIEWPORT_DELTA };
+  if (edge < 0) v.tag = GHOSTTY_TERMINAL_SCROLL_VIEWPORT_TOP;
+  else if (edge > 0) v.tag = GHOSTTY_TERMINAL_SCROLL_VIEWPORT_BOTTOM;
+  else v.value.delta = pages * (p->rows > 1 ? p->rows - 1 : 1);
+  pane_lock(p);
+  ghostty_terminal_scroll_viewport(p->term, v);
+  pane_unlock(p);
+  app_redraw();
+}
+
+static void demo(const wchar_t *args, bool in_split) {
+  wchar_t cmd[MAX_PATH + 32];
+  _snwprintf_s(cmd, MAX_PATH + 32, _TRUNCATE, L"\"%ls\\demo-agent.exe\"%ls", exe_dir, args);
+  if (in_split) split(true, cmd);
+  else new_tab(cmd);
+}
+
+void action_run(Action a) {
+  if (!app.ntabs && a != ACT_NEW_TAB) return;
+  if (a >= ACT_TAB_1 && a <= ACT_TAB_9) {
+    int i = (int)(a - ACT_TAB_1);
+    if (i < app.ntabs) { app.cur = i; focus_changed(); }
+    return;
+  }
+  if (a >= ACT_PRESET_1 && a <= ACT_PRESET_LAST) {
+    settings_preset_apply(&app.set, (int)(a - ACT_PRESET_1));
+    app.last_setting = -1;
+    app_settings_changed();
+    app_toast(L"Preset: %hs  (not saved yet)", settings_preset_name((int)(a - ACT_PRESET_1)));
+    return;
+  }
+  Pane *p = focused_pane();
+  switch (a) {
+    case ACT_PALETTE: if (app.palette.open) palette_close(); else palette_open(); break;
+    case ACT_NEW_TAB: new_tab(NULL); break;
+    case ACT_CLOSE_PANE: if (p) close_pane(p->id); break;
+    case ACT_SPLIT_RIGHT: split(true, NULL); break;
+    case ACT_SPLIT_DOWN: split(false, NULL); break;
+    case ACT_FOCUS_LEFT: focus_dir(DIR_LEFT); break;
+    case ACT_FOCUS_RIGHT: focus_dir(DIR_RIGHT); break;
+    case ACT_FOCUS_UP: focus_dir(DIR_UP); break;
+    case ACT_FOCUS_DOWN: focus_dir(DIR_DOWN); break;
+    case ACT_RESIZE_LEFT: case ACT_RESIZE_RIGHT: case ACT_RESIZE_UP: case ACT_RESIZE_DOWN:
+      layout_resize(&cur_tab()->layout, cur_tab()->focus, (Dir)(DIR_LEFT + (a - ACT_RESIZE_LEFT)), 0.05f);
+      app_relayout();
+      break;
+    case ACT_NEXT_TAB: app.cur = (app.cur + 1) % app.ntabs; focus_changed(); break;
+    case ACT_PREV_TAB: app.cur = (app.cur + app.ntabs - 1) % app.ntabs; focus_changed(); break;
+    case ACT_COPY: if (p) input_copy(p); break;
+    case ACT_PASTE: if (p) input_paste(p); break;
+    case ACT_ZOOM:
+      if (layout_count(&cur_tab()->layout) > 1) { cur_tab()->zoomed = !cur_tab()->zoomed; app_relayout(); }
+      break;
+    case ACT_FULLSCREEN: toggle_fullscreen(); break;
+    case ACT_FONT_BIGGER: app_change_setting(settings_find("font_size"), 1); break;
+    case ACT_FONT_SMALLER: app_change_setting(settings_find("font_size"), -1); break;
+    case ACT_FONT_RESET:
+      app.set.font_size = settings_def(settings_find("font_size"))->def;
+      app_settings_changed();
+      break;
+    case ACT_ATTENTION: jump_to_attention(); break;
+    case ACT_FLIP_LAST:
+      if (app.last_setting >= 0) {
+        int now = settings_get(&app.set, app.last_setting);
+        settings_put(&app.set, app.last_setting, app.last_value);
+        app.last_value = now;
+        app_settings_changed();
+        char v[96];
+        settings_value_text(&app.set, app.last_setting, v, sizeof v);
+        app_toast(L"%hs: %hs", settings_def(app.last_setting)->label, v);
+      } else app_toast(L"Change a setting first");
+      break;
+    case ACT_SAVE: app_toast(save_config() ? L"Settings saved" : L"Could not save settings"); break;
+    case ACT_RELOAD:
+      if (load_config(true)) app_settings_changed();
+      else app_toast(L"No settings file yet (Ctrl+Shift+S creates it)");
+      break;
+    case ACT_RESET_SETTINGS:
+      settings_defaults(&app.set);
+      app.last_setting = -1;
+      app_settings_changed();
+      app_toast(L"Defaults restored (not saved yet)");
+      break;
+    case ACT_OPEN_CONFIG: {
+      if (GetFileAttributesW(config_path) == INVALID_FILE_ATTRIBUTES && !save_config()) break;
+      wchar_t quoted[MAX_PATH + 2];
+      _snwprintf_s(quoted, MAX_PATH + 2, _TRUNCATE, L"\"%ls\"", config_path);
+      ShellExecuteW(app.hwnd, L"open", L"notepad.exe", quoted, NULL, SW_SHOWNORMAL);
+      break;
+    }
+    case ACT_SCROLL_PAGE_UP: scroll_focused(-1, 0); break;
+    case ACT_SCROLL_PAGE_DOWN: scroll_focused(1, 0); break;
+    case ACT_SCROLL_TOP: scroll_focused(0, -1); break;
+    case ACT_SCROLL_BOTTOM: scroll_focused(0, 1); break;
+    case ACT_DEMO_AGENT: demo(L"", true); break;
+    case ACT_DEMO_TEXT: demo(L" --text", false); break;
+    default: break;
+  }
+  app_redraw();
+}
+
+/* ------------------------------------------------------------------ events from panes */
+static bool pane_visible(int id) {
+  if (!app.ntabs) return false;
+  Tab *t = cur_tab();
+  if (t->zoomed) return t->focus == id;
+  int ids[LAYOUT_MAX_PANES];
+  int n = layout_panes(&t->layout, ids, LAYOUT_MAX_PANES);
+  for (int i = 0; i < n; i++)
+    if (ids[i] == id) return true;
+  return false;
+}
+
+static void set_window_title(void) {
+  wchar_t title[300] = L"berth";
+  Pane *p = focused_pane();
+  if (p) {
+    pane_lock(p);
+    if (p->title[0]) _snwprintf_s(title, 300, _TRUNCATE, L"%ls - berth", p->title);
+    pane_unlock(p);
+  }
+  SetWindowTextW(app.hwnd, title);
+}
+
+static void flash_window(void) {
+  FLASHWINFO f = { sizeof f, app.hwnd, FLASHW_TRAY | FLASHW_TIMERNOFG, 3, 0 };
+  FlashWindowEx(&f);
+}
+
+static void set_clipboard(const wchar_t *text) {
+  size_t bytes = (wcslen(text) + 1) * sizeof *text;
+  HGLOBAL mem = GlobalAlloc(GMEM_MOVEABLE, bytes);
+  void *dst = mem ? GlobalLock(mem) : NULL;
+  if (dst) {
+    memcpy(dst, text, bytes);
+    GlobalUnlock(mem);
+    if (OpenClipboard(app.hwnd)) {
+      EmptyClipboard();
+      if (SetClipboardData(CF_UNICODETEXT, mem)) mem = NULL;
+      CloseClipboard();
+    }
+  }
+  if (mem) GlobalFree(mem);
+}
+
+static void pane_meta(int id) {
+  Pane *p = pane_by_id(id);
+  if (!p) return;
+  InterlockedExchange(&p->meta_posted, 0);
+
+  pane_lock(p);
+  bool bell = p->bell, flash = p->flash_wanted;
+  p->bell = p->flash_wanted = false;
+  wchar_t *clip = p->pending_clip;
+  p->pending_clip = NULL;
+  const StatusRecord *r = status_top(&p->status);
+  StatusState state = r ? r->state : ST_NONE;
+  bool looking = app.focused && focused_pane() == p;
+  if (looking) status_seen(&p->status);
+  pane_unlock(p);
+
+  if (clip) {
+    set_clipboard(clip);
+    free(clip);
+    app_toast(L"A program set the clipboard");
+  }
+  if (bell) {
+    if (app.set.bell == BELL_VISUAL) p->bell_until = GetTickCount64() + 150;
+    else if (app.set.bell == BELL_SOUND) MessageBeep(MB_OK);
+    else if (app.set.bell == BELL_TASKBAR) flash_window();
+  }
+  if (flash && !looking && app.set.flash != FLASH_OFF &&
+      (state == ST_BLOCKED || app.set.flash == FLASH_BLOCKED_DONE))
+    flash_window();
+  set_window_title();
+  app_redraw();
+}
+
+static void pane_exited(int id) {
+  Pane *p = pane_by_id(id);
+  if (!p) return;
+  p->exited = true;
+  GetExitCodeProcess(p->proc, &p->exit_code);
+  pane_lock(p);
+  status_end_of_program(&p->status);
+  p->progress_9_4 = -1;
+  pane_unlock(p);
+  /* a failure stays on screen so you can read it */
+  if (app.set.on_exit == EXIT_CLOSE && p->exit_code == 0) close_pane(id);
+  else app_redraw();
+}
+
+static void ui_tick(void) {
+  static ULONGLONG last_blink, last_watch;
+  static bool had_bell;
+  ULONGLONG now = GetTickCount64();
+  bool redraw = false;
+  if (now - last_blink >= 530) {
+    last_blink = now;
+    app.cursor_on = !app.cursor_on;
+    if (app.set.cursor_blink) redraw = true;
+    else paint_blink_reset = true; /* a program may have asked for blinking */
+    Pane *p = focused_pane();
+    GhosttyRenderStateCursor c = GHOSTTY_INIT_SIZED(GhosttyRenderStateCursor);
+    if (p && ghostty_render_state_get(p->rs, GHOSTTY_RENDER_STATE_DATA_CURSOR, &c) == GHOSTTY_SUCCESS && c.blinking)
+      redraw = true;
+  }
+  if (app.toast[0] && now >= app.toast_until) { app.toast[0] = 0; redraw = true; }
+  bool bell = false;
+  if (app.ntabs) {
+    int ids[LAYOUT_MAX_PANES];
+    int n = layout_panes(&cur_tab()->layout, ids, LAYOUT_MAX_PANES);
+    for (int i = 0; i < n; i++) {
+      Pane *p = pane_by_id(ids[i]);
+      if (p && now < p->bell_until) bell = true;
+      if (p && p->render_held && now - p->held_since >= 200) redraw = true;
+    }
+  }
+  if (had_bell && !bell) redraw = true;
+  had_bell = bell;
+  if (now - last_watch >= 1000) { last_watch = now; watch_config(); }
+  mouse_tick();
+  if (redraw) app_redraw();
+}
+
+/* ------------------------------------------------------------------ window */
+static LRESULT CALLBACK wndproc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
+  if (app.ntabs && !app.scripted) {
+    if (input_message(h, m, wp, lp)) return 0;
+  }
+  if (app.ntabs && !app.scripted && mouse_message(h, m, wp, lp)) return 0;
+  switch (m) {
+    case WM_SIZE:
+      if (app.cell_w) app_relayout();
+      return 0;
+    case WM_DPICHANGED: {
+      app.dpi = HIWORD(wp);
+      const RECT *r = (const RECT *)lp;
+      render_update_fonts();
+      SetWindowPos(h, NULL, r->left, r->top, r->right - r->left, r->bottom - r->top, SWP_NOZORDER | SWP_NOACTIVATE);
+      app_relayout();
+      return 0;
+    }
+    case WM_ERASEBKGND:
+      return 1;
+    case WM_PAINT: {
+      PAINTSTRUCT ps;
+      HDC dc = BeginPaint(h, &ps);
+      RECT r;
+      GetClientRect(h, &r);
+      render_paint(dc, r.right, r.bottom);
+      EndPaint(h, &ps);
+      return 0;
+    }
+    case WM_SETCURSOR:
+      if (LOWORD(lp) == HTCLIENT) {
+        POINT pt;
+        GetCursorPos(&pt);
+        ScreenToClient(h, &pt);
+        LPCWSTR shape = IDC_IBEAM;
+        if (app.palette.open || render_tab_at(pt.x, pt.y) >= 0 || pt.y >= app_statusbar_box().y) shape = IDC_ARROW;
+        else if (app.ntabs && !cur_tab()->zoomed) {
+          int node = layout_divider_at(&cur_tab()->layout, pt.x, pt.y, app_scale(3));
+          if (node >= 0) shape = cur_tab()->layout.node[node].side_by_side ? IDC_SIZEWE : IDC_SIZENS;
+        }
+        SetCursor(LoadCursorW(NULL, shape));
+        return TRUE;
+      }
+      break;
+    case WM_SETFOCUS:
+      app.focused = true;
+      if (app.ntabs) focus_changed();
+      return 0;
+    case WM_KILLFOCUS:
+      app.focused = false;
+      app.leader_pending = false;
+      app_redraw();
+      return 0;
+    case WM_APP_OUTPUT: {
+      Pane *p = pane_by_id((int)wp);
+      if (!p) return 0;
+      InterlockedExchange(&p->output_posted, 0);
+      if (pane_visible(p->id)) app_redraw();
+      return 0;
+    }
+    case WM_APP_META: pane_meta((int)wp); return 0;
+    case WM_APP_EXIT: pane_exited((int)wp); return 0;
+    case WM_TIMER:
+      if (wp == TIMER_UI) ui_tick();
+      else if (wp == TIMER_SCRIPT && !script_tick()) KillTimer(h, TIMER_SCRIPT);
+      return 0;
+    case WM_CLOSE: {
+      int busy = app.set.confirm_close && !app.scripted ? busy_panes() : 0;
+      if (busy) {
+        wchar_t msg[160];
+        _snwprintf_s(msg, 160, _TRUNCATE, L"%d pane%ls still running something. Close berth anyway?",
+                     busy, busy == 1 ? L" is" : L"s are");
+        if (MessageBoxW(h, msg, L"berth", MB_YESNO | MB_ICONQUESTION) != IDYES) return 0;
+      }
+      DestroyWindow(h);
+      return 0;
+    }
+    case WM_DESTROY:
+      PostQuitMessage(app.scripted ? script_exit_code() : 0);
+      return 0;
+  }
+  return DefWindowProcW(h, m, wp, lp);
+}
+
+static void locate_files(const wchar_t *config_override) {
+  DWORD n = GetModuleFileNameW(NULL, exe_dir, MAX_PATH);
+  wchar_t *slash = n && n < MAX_PATH ? wcsrchr(exe_dir, L'\\') : NULL;
+  if (slash) *slash = 0;
+  if (config_override) {
+    if (!GetFullPathNameW(config_override, MAX_PATH, config_path, NULL)) config_path[0] = 0;
+    return;
+  }
+  wchar_t appdata[MAX_PATH];
+  DWORD an = GetEnvironmentVariableW(L"APPDATA", appdata, MAX_PATH);
+  if (an && an < MAX_PATH) _snwprintf_s(config_path, MAX_PATH, _TRUNCATE, L"%ls\\berth\\berth.conf", appdata);
+  else _snwprintf_s(config_path, MAX_PATH, _TRUNCATE, L"%ls\\berth.conf", exe_dir);
+}
+
+int WINAPI wWinMain(_In_ HINSTANCE inst, _In_opt_ HINSTANCE prev, _In_ PWSTR cmdline, _In_ int show) {
+  (void)prev;
+  (void)cmdline;
+  const wchar_t *config = NULL, *script = NULL;
+  int argc = 0;
+  wchar_t **argv = CommandLineToArgvW(GetCommandLineW(), &argc);
+  for (int i = 1; argv && i + 1 < argc; i++) {
+    if (wcscmp(argv[i], L"--config") == 0) config = argv[++i];
+    else if (wcscmp(argv[i], L"--script") == 0) script = argv[++i];
+  }
+
+  SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+  SetEnvironmentVariableW(L"TERM_PROGRAM", L"berth");
+  SetEnvironmentVariableW(L"COLORTERM", L"truecolor");
+  /* "Ignore Ctrl+C" is inherited. If whatever started us had it set, every shell
+   * in berth would be uninterruptible, so clear it before spawning any. */
+  SetConsoleCtrlHandler(NULL, FALSE);
+  app.scripted = script != NULL;
+  app.last_setting = -1;
+  app.cursor_on = true;
+  app.focused = true;
+
+  locate_files(config);
+  render_init_fonts();
+  settings_defaults(&app.set);
+  load_config(false);
+  if (!input_init() || !mouse_init()) { fail(L"Could not initialise libghostty-vt"); return 2; }
+  if (script && !script_load(script)) { fail(L"Could not read the script"); return 2; }
+
+  WNDCLASSEXW wc = { sizeof wc };
+  wc.lpfnWndProc = wndproc;
+  wc.hInstance = inst;
+  wc.hCursor = LoadCursorW(NULL, IDC_IBEAM);
+  wc.hIcon = LoadIconW(NULL, IDI_APPLICATION);
+  wc.lpszClassName = L"Berth";
+  if (!RegisterClassExW(&wc)) return 2;
+  app.hwnd = CreateWindowExW(0, wc.lpszClassName, L"berth", WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT,
+                             1100, 700, NULL, NULL, inst, NULL);
+  if (!app.hwnd) return 2;
+  app.dpi = GetDpiForWindow(app.hwnd);
+  SetWindowPos(app.hwnd, NULL, 0, 0, app_scale(1000), app_scale(640), SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+  render_update_fonts();
+  apply_window_style();
+
+  if (!new_tab(NULL)) return 2;
+  if (!app.scripted) {
+    ShowWindow(app.hwnd, show);
+    UpdateWindow(app.hwnd);
+    if (GetFileAttributesW(config_path) == INVALID_FILE_ATTRIBUTES)
+      app_toast(L"Welcome. Ctrl+Shift+P opens every setting; try the presets first.");
+  } else {
+    app_relayout();
+    SetTimer(app.hwnd, TIMER_SCRIPT, 20, NULL);
+  }
+  SetTimer(app.hwnd, TIMER_UI, 100, NULL);
+
+  MSG msg;
+  while (GetMessageW(&msg, NULL, 0, 0) > 0) {
+    TranslateMessage(&msg);
+    DispatchMessageW(&msg);
+  }
+  while (app.ntabs) {
+    int ids[LAYOUT_MAX_PANES];
+    int n = layout_panes(&app.tab[--app.ntabs].layout, ids, LAYOUT_MAX_PANES);
+    for (int i = 0; i < n; i++) pane_destroy(pane_by_id(ids[i]));
+  }
+  LocalFree(argv);
+  return (int)msg.wParam;
+}

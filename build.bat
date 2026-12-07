@@ -1,0 +1,38 @@
+@echo off
+rem Usage:  build.bat          release build into build\
+rem         build.bat test     also build and run the unit tests
+rem         build.bat asan     AddressSanitizer build into build-asan\
+rem         build.bat analyze  MSVC static analysis
+setlocal
+cd /d "%~dp0"
+
+where cl >nul 2>nul
+if %errorlevel%==0 goto have_cl
+set "VSWHERE=%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe"
+if not exist "%VSWHERE%" (echo Visual Studio with the C++ workload is required & exit /b 1)
+for /f "usebackq delims=" %%i in (`"%VSWHERE%" -latest -products * -property installationPath`) do set "VSDIR=%%i"
+rem vcvars looks for vswhere on PATH
+set "PATH=%PATH%;%ProgramFiles(x86)%\Microsoft Visual Studio\Installer"
+call "%VSDIR%\VC\Auxiliary\Build\vcvars64.bat" >nul || exit /b 1
+
+:have_cl
+set OUT=build
+set OPT=/O2
+if "%1"=="asan" (set OUT=build-asan& set OPT=/Od /Zi /fsanitize=address)
+if "%1"=="analyze" (set OUT=build-analyze& set OPT=/O2 /analyze)
+if not exist %OUT% mkdir %OUT%
+
+set CFLAGS=/nologo /std:c11 /W4 /WX /sdl /utf-8 /MD %OPT% /D_CRT_SECURE_NO_WARNINGS /I vendor\ghostty-vt\include /Fo%OUT%\ /Fd%OUT%\
+
+cl %CFLAGS% src\main.c src\pane.c src\input.c src\mouse.c src\render.c src\palette.c src\script.c ^
+   src\settings.c src\theme.c src\layout.c src\status.c ^
+   /Fe%OUT%\berth.exe /link /SUBSYSTEM:WINDOWS user32.lib gdi32.lib dwmapi.lib shell32.lib advapi32.lib ^
+   vendor\ghostty-vt\lib\ghostty-vt.lib || exit /b 1
+cl %CFLAGS% src\demo_agent.c /Fe%OUT%\demo-agent.exe || exit /b 1
+copy /Y vendor\ghostty-vt\bin\ghostty-vt.dll %OUT%\ >nul
+
+if "%1"=="test" (
+  cl %CFLAGS% tests\test_core.c src\settings.c src\theme.c src\layout.c src\status.c /Fe%OUT%\test_core.exe || exit /b 1
+  %OUT%\test_core.exe || exit /b 1
+)
+echo built %OUT%\berth.exe

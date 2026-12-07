@@ -1,0 +1,2 @@
+9564c9eda70cfff47542c78a53f4cfaeff635c49 Sat Dec 5 19:23:38 2026 -0600
+libghostty-vt 1.0.3 (include/ghostty/vt/version.h), built with zig 0.17.1: zig build -Demit-lib-vt -Doptimize=ReleaseFast -Dtarget=x86_64-windows-gnu

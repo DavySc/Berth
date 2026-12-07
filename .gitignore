@@ -1,0 +1,6 @@
+build*/
+*.obj
+*.pdb
+*.exe
+# 13 MB and not linked; berth uses the DLL and its import library
+vendor/ghostty-vt/lib/ghostty-vt-static.lib
