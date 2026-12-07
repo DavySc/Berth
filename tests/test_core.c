@@ -1,4 +1,5 @@
 /* test_core.c - unit tests for the parts with no Windows in them. */
+#include "../src/queue.h"
 #include "../src/layout.h"
 #include "../src/settings.h"
 #include "../src/status.h"
@@ -330,7 +331,62 @@ static void test_layout_check(void) {
   CHECK(layout_remove(&good, 1) == 0 && layout_check(&good));
 }
 
+static DWORD WINAPI produce(LPVOID arg) {
+  Queue *q = arg;
+  for (uint32_t i = 0; i < 100000; i++) {
+    uint32_t pair[2] = { i, ~i };
+    while (!queue_push(q, &pair[0], 4, &pair[1], 4)) Sleep(0); /* full */
+  }
+  return 0;
+}
+
+static void test_queue(void) {
+  Queue q;
+  const uint8_t *batch;
+  queue_init(&q, 8);
+  CHECK(queue_take(&q, &batch, 0) == 0);
+  CHECK(queue_push(&q, "ab", 2, "cd", 2));
+  CHECK(!queue_push(&q, "12345", 5, NULL, 0));        /* all or nothing */
+  CHECK(queue_pushed(&q) == 4 && queue_pending(&q) == 4);
+  CHECK(!queue_wait_below(&q, 0, 0));
+  CHECK(queue_take(&q, &batch, 0) == 4 && !memcmp(batch, "abcd", 4));
+  CHECK(queue_push(&q, "efgh", 4, NULL, 0));          /* while the batch is out */
+  CHECK(!queue_push(&q, "i", 1, NULL, 0));            /* which still counts */
+  CHECK(!memcmp(batch, "abcd", 4));                   /* and is left alone */
+  queue_done(&q, 1);
+  CHECK(queue_finished(&q) == 1 && queue_pending(&q) == 7);
+  queue_done(&q, 3);
+  CHECK(queue_wait_below(&q, 4, 0));
+  CHECK(queue_take(&q, &batch, 0) == 4 && !memcmp(batch, "efgh", 4));
+  queue_done(&q, 4);
+  queue_stop(&q);
+  CHECK(!queue_push(&q, "x", 1, NULL, 0) && queue_pending(&q) == 0);
+  CHECK(queue_take(&q, &batch, INFINITE) == 0 && !queue_wait_below(&q, 8, INFINITE));
+  queue_free(&q);
+
+  /* two threads and a queue far smaller than what goes through it */
+  queue_init(&q, 256);
+  HANDLE t = CreateThread(NULL, 0, produce, &q, 0, NULL);
+  uint32_t next = 0;
+  bool intact = true;
+  while (t && next < 100000) {
+    size_t n = queue_take(&q, &batch, 5000);
+    if (!n || n % 8) break;
+    for (size_t at = 0; at < n; at += 8, next++) {
+      uint32_t pair[2];
+      memcpy(pair, batch + at, 8);
+      intact = intact && pair[0] == next && pair[1] == ~next;
+    }
+    queue_done(&q, n);
+  }
+  CHECK(intact && next == 100000);
+  queue_stop(&q);
+  if (t) { WaitForSingleObject(t, 5000); CloseHandle(t); }
+  queue_free(&q);
+}
+
 int main(void) {
+  test_queue();
   test_layout_check();
   test_status();
   test_text();

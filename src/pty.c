@@ -1,5 +1,5 @@
 #include "pty.h"
-#include "check.h"
+#include "queue.h"
 #include <stdlib.h>
 #include <string.h>
 
@@ -20,53 +20,26 @@ struct Pty {
   HPCON pc;
   HANDLE in_w, out_r, proc, job, reader, writer, exit_wait;
   PtyEvents ev;
-
-  CRITICAL_SECTION qlock;
-  CONDITION_VARIABLE qcv;
-  uint8_t *q;
-  size_t qlen, qcap;
-  bool qstop;
+  Queue input;
 };
 
+/* A program that does not read for this long loses what does not fit. */
 void pty_write(Pty *p, const void *data, size_t len) {
-  if (!p || !len) return;
-  EnterCriticalSection(&p->qlock);
-  if (!p->qstop && len <= INPUT_QUEUE_MAX - p->qlen) {
-    if (p->qlen + len > p->qcap) {
-      size_t cap = p->qcap ? p->qcap : 4096;
-      while (cap < p->qlen + len) cap *= 2;
-      uint8_t *grown = realloc(p->q, cap);
-      if (grown) { p->q = grown; p->qcap = cap; }
-    }
-    if (p->qlen + len <= p->qcap) {
-      memcpy(p->q + p->qlen, data, len);
-      p->qlen += len;
-      ASSERT(p->qlen <= p->qcap);
-      WakeConditionVariable(&p->qcv);
-    }
-  }
-  LeaveCriticalSection(&p->qlock);
+  if (p && len) queue_push(&p->input, NULL, 0, data, len);
 }
 
 static DWORD WINAPI writer_main(LPVOID arg) {
   Pty *p = arg;
-  for (;;) {
-    EnterCriticalSection(&p->qlock);
-    while (!p->qlen && !p->qstop) SleepConditionVariableCS(&p->qcv, &p->qlock, INFINITE);
-    if (p->qstop) { LeaveCriticalSection(&p->qlock); break; }
-    uint8_t *buf = p->q;
-    size_t len = p->qlen;
-    p->q = NULL;
-    p->qlen = p->qcap = 0;
-    LeaveCriticalSection(&p->qlock);
-
+  const uint8_t *batch;
+  size_t len;
+  while ((len = queue_take(&p->input, &batch, INFINITE)) != 0) {
     for (size_t off = 0; off < len;) {
       size_t left = len - off;
       DWORD chunk = left > 0x10000u ? 0x10000u : (DWORD)left, done = 0;
-      if (!WriteFile(p->in_w, buf + off, chunk, &done, NULL) || !done) break;
+      if (!WriteFile(p->in_w, batch + off, chunk, &done, NULL) || !done) break;
       off += done;
     }
-    free(buf);
+    queue_done(&p->input, len); /* what could not be written is gone with it */
   }
   return 0;
 }
@@ -186,8 +159,7 @@ bool pty_start(Pty **out, const wchar_t *cmdline, const wchar_t *folder, int col
   p->ev = events;
   InitOnceExecuteOnce(&api_once, load_apis, NULL, NULL);
   p->api = bundled ? &bundled_api : &system_api;
-  InitializeCriticalSection(&p->qlock);
-  InitializeConditionVariable(&p->qcv);
+  queue_init(&p->input, INPUT_QUEUE_MAX);
   if (!spawn(p, cmdline, folder, cols, rows)) goto fail;
   p->reader = CreateThread(NULL, 0, reader_main, p, 0, NULL);
   p->writer = CreateThread(NULL, 0, writer_main, p, 0, NULL);
@@ -220,10 +192,7 @@ void pty_close(Pty *p) {
   if (p->exit_wait && !UnregisterWaitEx(p->exit_wait, INVALID_HANDLE_VALUE))
     OutputDebugStringW(L"berth: UnregisterWaitEx failed\n");
 
-  EnterCriticalSection(&p->qlock);
-  p->qstop = true;
-  WakeConditionVariable(&p->qcv);
-  LeaveCriticalSection(&p->qlock);
+  queue_stop(&p->input);
 
   if (p->job) CloseHandle(p->job); /* kills the tree */
   else if (p->proc) TerminateProcess(p->proc, 1);
@@ -240,7 +209,6 @@ void pty_close(Pty *p) {
   if (p->in_w) CloseHandle(p->in_w);
   if (p->out_r) CloseHandle(p->out_r);
   if (p->proc) CloseHandle(p->proc);
-  DeleteCriticalSection(&p->qlock);
-  free(p->q);
+  queue_free(&p->input);
   free(p);
 }

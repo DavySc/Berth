@@ -1,5 +1,6 @@
 #include "link.h"
 #include "check.h"
+#include "queue.h"
 #include <aclapi.h>
 #include <sddl.h>
 #include <stdio.h>
@@ -13,12 +14,7 @@ struct Link {
   HANDLE stop;             /* manual reset: set once, wakes everything */
   HANDLE read_event, write_event;
   HANDLE writer;
-  CRITICAL_SECTION lock;
-  CONDITION_VARIABLE more, drained;
-  uint8_t *q;
-  size_t qlen, qcap;
-  size_t writing;          /* taken from the queue, not yet written */
-  bool broken;
+  Queue out;               /* frames for the writer; stopped: the link is broken */
 };
 
 /* One overlapped read or write that also gives up when the link is broken. */
@@ -39,29 +35,18 @@ static bool transfer(Link *l, bool write, void *buf, DWORD n, DWORD *done, DWORD
 
 static DWORD WINAPI writer_main(LPVOID arg) {
   Link *l = arg;
-  for (;;) {
-    EnterCriticalSection(&l->lock);
-    while (!l->qlen && !l->broken) SleepConditionVariableCS(&l->more, &l->lock, INFINITE);
-    if (l->broken) { LeaveCriticalSection(&l->lock); break; }
-    uint8_t *buf = l->q;
-    size_t len = l->qlen;
-    l->q = NULL;
-    l->qlen = l->qcap = 0;
-    l->writing = len;
-    LeaveCriticalSection(&l->lock);
-
-    size_t off = 0;
-    while (off < len) {
+  const uint8_t *batch;
+  size_t len;
+  while ((len = queue_take(&l->out, &batch, INFINITE)) != 0) {
+    for (size_t off = 0; off < len;) {
       DWORD chunk = len - off > 0x10000u ? 0x10000u : (DWORD)(len - off), done = 0;
-      if (!transfer(l, true, buf + off, chunk, &done, INFINITE)) break;
+      if (!transfer(l, true, (void *)(batch + off), chunk, &done, INFINITE)) {
+        link_break(l);
+        return 0;
+      }
       off += done;
-      EnterCriticalSection(&l->lock);
-      l->writing = len - off;
-      LeaveCriticalSection(&l->lock);
+      queue_done(&l->out, done);
     }
-    free(buf);
-    if (off < len) { link_break(l); break; }
-    WakeAllConditionVariable(&l->drained);
   }
   return 0;
 }
@@ -70,9 +55,7 @@ Link *link_new(HANDLE pipe) {
   Link *l = calloc(1, sizeof *l);
   if (!l) { CloseHandle(pipe); return NULL; }
   l->pipe = pipe;
-  InitializeCriticalSection(&l->lock);
-  InitializeConditionVariable(&l->more);
-  InitializeConditionVariable(&l->drained);
+  queue_init(&l->out, QUEUE_MAX);
   l->stop = CreateEventW(NULL, TRUE, FALSE, NULL);
   l->read_event = CreateEventW(NULL, TRUE, FALSE, NULL);
   l->write_event = CreateEventW(NULL, TRUE, FALSE, NULL);
@@ -88,25 +71,7 @@ bool link_send(Link *l, const WireMsg *m, const void *data, size_t len) {
   ASSERT(fixed <= WIRE_MAX_PAYLOAD_FIXED);
   if (len > WIRE_MAX_TO_VIEW - fixed) return false;
   wire_header(head, m->type, (uint32_t)(fixed + len));
-  size_t total = WIRE_HEADER + fixed + len;
-
-  EnterCriticalSection(&l->lock);
-  bool ok = !l->broken && total <= QUEUE_MAX - l->qlen;
-  if (ok && l->qlen + total > l->qcap) {
-    size_t cap = l->qcap ? l->qcap : 4096;
-    while (cap < l->qlen + total) cap *= 2;
-    uint8_t *grown = realloc(l->q, cap);
-    if (grown) { l->q = grown; l->qcap = cap; }
-    else ok = false;
-  }
-  if (ok) {
-    memcpy(l->q + l->qlen, head, WIRE_HEADER + fixed);
-    if (len) memcpy(l->q + l->qlen + WIRE_HEADER + fixed, data, len);
-    l->qlen += total;
-    ASSERT(l->qlen <= l->qcap && l->qcap <= 2 * QUEUE_MAX);
-    WakeConditionVariable(&l->more);
-  }
-  LeaveCriticalSection(&l->lock);
+  bool ok = queue_push(&l->out, head, WIRE_HEADER + fixed, data, len);
   /* a frame silently missing from the stream would corrupt the other end */
   if (!ok) link_break(l);
   return ok;
@@ -137,30 +102,13 @@ int link_recv(Link *l, uint8_t *type, uint8_t **buf, size_t *cap, uint32_t *len,
   return read_exact(l, *buf, *len, timeout) ? 1 : 0;
 }
 
-size_t link_pending(Link *l) {
-  EnterCriticalSection(&l->lock);
-  size_t n = l->broken ? 0 : l->qlen + l->writing;
-  LeaveCriticalSection(&l->lock);
-  return n;
-}
+size_t link_pending(Link *l) { return queue_pending(&l->out); }
 
-bool link_flush(Link *l, DWORD timeout) {
-  ULONGLONG until = GetTickCount64() + timeout;
-  EnterCriticalSection(&l->lock);
-  while (!l->broken && (l->qlen || l->writing) && GetTickCount64() < until)
-    SleepConditionVariableCS(&l->drained, &l->lock, 20);
-  bool ok = !l->broken && !l->qlen && !l->writing;
-  LeaveCriticalSection(&l->lock);
-  return ok;
-}
+bool link_flush(Link *l, DWORD timeout) { return queue_wait_below(&l->out, 0, timeout); }
 
 void link_break(Link *l) {
-  EnterCriticalSection(&l->lock);
-  l->broken = true;
-  LeaveCriticalSection(&l->lock);
+  queue_stop(&l->out);
   SetEvent(l->stop);
-  WakeAllConditionVariable(&l->more);
-  WakeAllConditionVariable(&l->drained);
 }
 
 void link_free(Link *l) {
@@ -174,8 +122,7 @@ void link_free(Link *l) {
   if (l->stop) CloseHandle(l->stop);
   if (l->read_event) CloseHandle(l->read_event);
   if (l->write_event) CloseHandle(l->write_event);
-  DeleteCriticalSection(&l->lock);
-  free(l->q);
+  queue_free(&l->out);
   free(l);
 }
 
