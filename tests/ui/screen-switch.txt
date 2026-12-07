@@ -1,0 +1,11 @@
+# A selection drag does not survive the program switching screens.
+wait 800
+type cls & echo PRIMARY-TEXT-HERE\r
+expect PRIMARY-TEXT-HERE
+down left @0 0
+hover @5 0
+check selection=1
+feed \e[?1049h\e[Halt
+hover @8 0
+check selection=0
+up left @8 0

@@ -1,0 +1,57 @@
+# Copy mode with the keyboard: words, lines, search from copy mode, the top.
+wait 800
+type for /L %i in (1,1,300) do @echo line %i needle%i\r
+expect needle300
+wait 500
+type echo alpha beta.gamma delta\r
+wait 500
+key Ctrl+Shift+X
+check copy=1
+key k
+key k
+key 0
+key w
+key v
+key e
+key y
+check copy=0
+copied beta
+key Ctrl+Shift+X
+key k
+key k
+key V
+key y
+copied alpha beta.gamma delta
+key Ctrl+Shift+X
+key /
+type needle250
+wait 600
+key Enter
+wait 300
+key v
+key $
+key y
+copied needle250
+key Ctrl+Shift+X
+key g
+key v
+key e
+key y
+# the oldest row is empty, the next starts with the prompt's drive letter
+copied \nC
+key Ctrl+Shift+X
+key /
+type needle9
+key Enter
+key n
+key n
+key v
+key $
+key y
+copied needle97
+key Ctrl+Shift+X
+key N
+key Escape
+check copy=0
+type echo AFTER-^OK\r
+expect AFTER-OK

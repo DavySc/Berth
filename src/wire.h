@@ -7,6 +7,7 @@
 #ifndef BERTH_WIRE_H
 #define BERTH_WIRE_H
 
+#include <assert.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -68,6 +69,9 @@ typedef struct {
   int32_t progress;    /* OSC 9;4: -1 none, 101 indeterminate */
   StatusSet status;
 } PaneState;
+/* It crosses the pipe as raw memory, between two builds if the host is older. If
+ * this fires, the layout changed: bump WIRE_PROTOCOL and update the number. */
+static_assert(sizeof(PaneState) == 19340, "PaneState changed: bump WIRE_PROTOCOL");
 
 void wire_header(uint8_t out[WIRE_HEADER], uint8_t type, uint32_t len);
 void wire_read_header(const uint8_t in[WIRE_HEADER], uint8_t *type, uint32_t *len);

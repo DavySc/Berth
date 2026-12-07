@@ -135,6 +135,7 @@ static void activate(int dir) {
 
 bool palette_key(const KeyPress *k) {
   bool ctrl = (k->mods & GHOSTTY_MODS_CTRL) != 0, shift = (k->mods & GHOSTTY_MODS_SHIFT) != 0;
+  bool alt = (k->mods & GHOSTTY_MODS_ALT) != 0; /* AltGr arrives as Ctrl+Alt */
   if (ctrl && shift && k->vk == 'B') action_run(ACT_FLIP_LAST);
   else if (ctrl && shift && k->vk == 'S') action_run(ACT_SAVE);
   else if (k->vk == VK_ESCAPE || (ctrl && shift && k->vk == 'P')) palette_close();
@@ -146,11 +147,14 @@ bool palette_key(const KeyPress *k) {
   else if (k->vk == VK_RIGHT) { if (app.palette.sel < nitems && items[app.palette.sel].setting >= 0) activate(1); }
   else if (k->vk == VK_RETURN) activate(1);
   else if (k->vk == VK_BACK) {
-    if (app.palette.qlen) app.palette.query[--app.palette.qlen] = 0;
+    if (app.palette.qlen) app.palette.qlen--;
+    if (app.palette.qlen && IS_LOW_SURROGATE(app.palette.query[app.palette.qlen])) app.palette.qlen--;
+    app.palette.query[app.palette.qlen] = 0;
     app.palette.sel = app.palette.top = 0;
     build();
-  } else if (!ctrl && k->ntext && k->text[0] >= 0x20 && k->text[0] != 0x7F) {
+  } else if (ctrl == alt && k->ntext && k->text[0] >= 0x20 && k->text[0] != 0x7F) {
     for (int i = 0; i < k->ntext && app.palette.qlen < 62; i++) app.palette.query[app.palette.qlen++] = k->text[i];
+    if (app.palette.qlen && IS_HIGH_SURROGATE(app.palette.query[app.palette.qlen - 1])) app.palette.qlen--;
     app.palette.query[app.palette.qlen] = 0;
     app.palette.sel = app.palette.top = 0;
     build();

@@ -25,6 +25,10 @@ typedef struct {
   int root;
 } Layout;
 
+/* Invariants, checked by layout_check: used nodes form one tree under `root`
+ * (-1 when empty); every inner node has two children that name it as parent and
+ * a ratio in range; at most LAYOUT_MAX_PANES leaves. */
+bool layout_check(const Layout *l);
 void layout_init(Layout *l, int pane);
 int layout_count(const Layout *l);
 /* Splits the leaf holding `pane`; `fresh` becomes the right/bottom half. */

@@ -2,7 +2,9 @@
  * session host (host.c): output arrives over the link, input goes back.
  * This copy never answers queries; the host's terminal does that. */
 #include "berth.h"
+#include "check.h"
 #include "client.h"
+#include "script.h"
 #include "term.h"
 #include <stdlib.h>
 #include <string.h>
@@ -19,16 +21,25 @@ Pane *pane_by_id(int id) {
   return NULL;
 }
 
+/* An SRW lock is not recursive: taking one twice hangs without a trace. */
 void pane_lock(Pane *p) {
+  ASSERT(p->owner != GetCurrentThreadId());
   InterlockedIncrement(&p->ui_waiting);
   AcquireSRWLockExclusive(&p->lock);
   InterlockedDecrement(&p->ui_waiting);
+  p->owner = GetCurrentThreadId();
 }
-void pane_unlock(Pane *p) { ReleaseSRWLockExclusive(&p->lock); }
+void pane_unlock(Pane *p) {
+  pane_assert_locked(p);
+  p->owner = 0;
+  ReleaseSRWLockExclusive(&p->lock);
+}
+void pane_assert_locked(const Pane *p) { ASSERT(p->owner == GetCurrentThreadId()); }
 
 /* ------------------------------------------------------------------ to the program */
 void pane_write(Pane *p, const void *data, size_t len) {
   const uint8_t *d = data;
+  if (app.scripted) script_record(data, len);
   while (len) {
     size_t n = len > WIRE_INPUT_CHUNK ? WIRE_INPUT_CHUNK : len;
     WireMsg m = { .type = MSG_INPUT, .id = (uint32_t)p->id };
@@ -40,10 +51,14 @@ void pane_write(Pane *p, const void *data, size_t len) {
 
 /* ------------------------------------------------------------------ callbacks
  * All of these run inside vt_write, with the pane lock held. */
-static void post_meta(Pane *p) {
-  if (InterlockedExchange(&p->meta_posted, 1) == 0)
-    PostMessageW(main_window, WM_APP_META, (WPARAM)p->id, 0);
+/* One message at a time per pane and kind. If posting fails (a full queue) the
+ * flag is cleared again, so the next event retries instead of waiting forever. */
+static void post_once(volatile LONG *posted, UINT message, int id) {
+  if (InterlockedExchange(posted, 1) == 0 && !PostMessageW(main_window, message, (WPARAM)id, 0))
+    InterlockedExchange(posted, 0);
 }
+
+static void post_meta(Pane *p) { post_once(&p->meta_posted, WM_APP_META, p->id); }
 
 static void on_title(GhosttyTerminal t, void *ud) {
   Pane *p = ud;
@@ -102,7 +117,7 @@ static void on_clipboard(GhosttyTerminal t, void *ud, const GhosttyClipboardWrit
     reply.result = GHOSTTY_CLIPBOARD_WRITE_RESULT_UNSUPPORTED;
     for (size_t i = 0; i < w->contents_len; i++) {
       GhosttyString mime = w->contents[i].mime, data = w->contents[i].data;
-      if (mime.len < 10 || memcmp(mime.ptr, "text/plain", 10) != 0) continue;
+      if (mime.len < 10 || memcmp(mime.ptr, "text/plain", 10) != 0 || (mime.len > 10 && mime.ptr[10] != ';')) continue;
       if (data.len > 1024 * 1024) { reply.result = GHOSTTY_CLIPBOARD_WRITE_RESULT_INVALID_DATA; break; }
       int n = data.len ? MultiByteToWideChar(CP_UTF8, 0, (const char *)data.ptr, (int)data.len, NULL, 0) : 0;
       wchar_t *text = n >= 0 ? malloc(((size_t)n + 1) * sizeof *text) : NULL;
@@ -135,11 +150,11 @@ void pane_feed(int id, const uint8_t *data, size_t len) {
     /* SRW locks are not fair: step aside so a flood cannot starve painting. */
     while (InterlockedCompareExchange(&p->ui_waiting, 0, 0)) SwitchToThread();
     AcquireSRWLockExclusive(&p->lock);
+    p->owner = GetCurrentThreadId();
     ghostty_terminal_vt_write(p->term, data, len);
     InterlockedIncrement(&p->output_seq);
-    ReleaseSRWLockExclusive(&p->lock);
-    if (InterlockedExchange(&p->output_posted, 1) == 0)
-      PostMessageW(main_window, WM_APP_OUTPUT, (WPARAM)p->id, 0);
+    pane_unlock(p);
+    post_once(&p->output_posted, WM_APP_OUTPUT, p->id);
   }
   ReleaseSRWLockShared(&table);
 }
@@ -147,10 +162,8 @@ void pane_feed(int id, const uint8_t *data, size_t len) {
 void pane_report_exit(int id, DWORD code) {
   AcquireSRWLockShared(&table);
   Pane *p = pane_by_id(id);
-  if (p) {
-    p->exit_code = code;
-    PostMessageW(main_window, WM_APP_EXIT, (WPARAM)p->id, 0);
-  }
+  /* the code travels in the message: exit_code belongs to the UI thread */
+  if (p) PostMessageW(main_window, WM_APP_EXIT, (WPARAM)p->id, (LPARAM)code);
   ReleaseSRWLockShared(&table);
 }
 

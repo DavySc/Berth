@@ -1,6 +1,7 @@
 /* render.c - what goes on screen: panes, tab bar, status bar, overlay. Every
  * frame is rebuilt as a list of rectangles and atlas glyphs (gpu.c, glyph.c). */
 #include "berth.h"
+#include "check.h"
 #include "glyph.h"
 #include "gpu.h"
 #include <stdio.h>
@@ -185,7 +186,7 @@ static void draw_grid(Pane *p, bool focused, int dim, const Span *spans, int nsp
   GhosttyRenderStateCursor cur = GHOSTTY_INIT_SIZED(GhosttyRenderStateCursor);
   bool have_cur = ghostty_render_state_get(p->rs, GHOSTTY_RENDER_STATE_DATA_CURSOR, &cur) == GHOSTTY_SUCCESS &&
                   cur.visible && cur.viewport_has_value && !p->exited;
-  if (have_cur && focused && cur.blinking && !app.cursor_on) have_cur = false;
+  if (have_cur && focused && app.focused && cur.blinking && !app.cursor_on) have_cur = false;
   if (copy_pane() == p->id) have_cur = false; /* copy mode shows its own */
   int cur_style = focused && app.focused ? (int)cur.visual_style : (int)GHOSTTY_CURSOR_STYLE_BLOCK_HOLLOW;
   if (app.scripted && focused) cur_style = (int)cur.visual_style;
@@ -794,6 +795,7 @@ static void draw_pane(const Theme *th, Pane *p, bool focused, bool several) {
   int nspans = copy_spans(p, spans, 1);
   nspans += find_spans(p, spans + nspans, 500);
   nspans += mouse_link_spans(p, spans + nspans, 600 - nspans);
+  ASSERT(nspans <= 600);
   /* the cursor is applied last, over a match */
   if (nspans > 1 && spans[0].kind == SPAN_CURSOR) {
     Span cursor = spans[0];
@@ -865,6 +867,9 @@ static void draw_pane(const Theme *th, Pane *p, bool focused, bool several) {
 /* ------------------------------------------------------------------ frame */
 static float samples[4096]; /* ms spent building and submitting recent frames */
 static unsigned frames;
+static unsigned rebuilds; /* frames built again because the atlas ran out */
+
+unsigned render_rebuilds(void) { return rebuilds; }
 
 static double now_ms(void) {
   static LARGE_INTEGER f;
@@ -908,8 +913,13 @@ bool render_frame(bool present, const wchar_t *capture) {
   double start = now_ms();
   if (!gpu_begin(r.right, r.bottom)) return false;
   build(r.right, r.bottom);
-  if (glyph_overflowed()) { /* atlas full: empty it and draw this frame again */
+  /* Atlas full: empty it and draw this frame again, in case old glyphs filled
+   * it. If this one screen does not fit, grow, or every frame would start over.
+   * (At the largest size the glyphs that do not fit stay blank.) */
+  for (bool emptied = false; glyph_overflowed(); emptied = true) {
+    if (emptied && !gpu_atlas_grow()) break;
     glyph_reset();
+    rebuilds++;
     if (!gpu_begin(r.right, r.bottom)) return false;
     build(r.right, r.bottom);
   }

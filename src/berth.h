@@ -34,6 +34,7 @@ typedef struct Pane {
   int id;
 
   SRWLOCK lock; /* guards term and everything marked [lock] */
+  DWORD owner;  /* thread holding it, 0 when free: for assertions */
   volatile LONG ui_waiting;
   GhosttyTerminal term;                 /* [lock] */
   GhosttyRenderState rs;                /* UI thread */
@@ -83,6 +84,7 @@ void pane_resize(Pane *p, int cols, int rows, int cell_w, int cell_h);
 void pane_apply_settings(Pane *p, const Settings *s, bool cursor_too); /* colors, cursor */
 void pane_lock(Pane *p);
 void pane_unlock(Pane *p);
+void pane_assert_locked(const Pane *p); /* by this thread */
 
 /* ------------------------------------------------------------------ app */
 typedef struct {
@@ -105,6 +107,7 @@ typedef struct {
   Palette palette;
   bool leader_pending;
   bool cursor_on;     /* blink phase */
+  ULONGLONG blink_since; /* when that phase began: typing restarts it */
   bool focused;
   bool fullscreen;
   WINDOWPLACEMENT restore;
@@ -123,6 +126,9 @@ extern App app;
 static inline Tab *cur_tab(void) { return &app.tab[app.cur]; }
 Pane *focused_pane(void);
 void app_toast(const wchar_t *fmt, ...);
+/* MessageBoxW that keeps the window painting. Anything held across it, panes
+ * included, may be gone when it returns. */
+int app_ask(const wchar_t *text, UINT flags);
 void app_redraw(void);
 bool app_step(DWORD timeout, int *exit_code); /* one turn of the main loop */
 void app_relayout(void);          /* recompute pane boxes and resize ptys */
@@ -172,6 +178,7 @@ bool input_copy(Pane *p);                     /* false: nothing reached the clip
 const wchar_t *input_last_copy(void);         /* scripted runs leave the clipboard alone */
 int input_clipboard(wchar_t *out, int cap);   /* characters copied */
 GhosttyMods input_mods(void);
+void input_focus_sync(void);                  /* mode 1004 reports, once per loop turn */
 
 /* ------------------------------------------------------------------ mouse.c */
 bool mouse_init(void);
@@ -224,6 +231,7 @@ typedef struct { unsigned frames; float p50, p99, max; } RenderStats; /* ms */
 /* Builds and draws the whole window. capture: also save it as a BMP. */
 bool render_frame(bool present, const wchar_t *capture);
 RenderStats render_stats(bool reset);
+unsigned render_rebuilds(void);               /* the glyph atlas ran out */
 int render_tab_at(int x, int y);              /* tab index, ntabs for "+", or -1 */
 int render_tab_close_at(int x, int y);        /* tab whose close button this is, or -1 */
 bool render_settings_hint_at(int x, int y);   /* the status bar's "settings" */

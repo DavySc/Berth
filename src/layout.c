@@ -1,4 +1,5 @@
 #include "layout.h"
+#include "check.h"
 #include <string.h>
 
 #define RATIO_MIN 0.1f
@@ -26,10 +27,33 @@ static int find_leaf(const Layout *l, int pane) {
   return -1;
 }
 
+/* Counts the nodes under n, or returns -1 if something is wrong. `depth` stops
+ * a cycle from recursing for ever. */
+static int check_node(const Layout *l, int n, int parent, int depth, int *leaves) {
+  if (n < 0 || n >= LAYOUT_MAX_NODES || depth > LAYOUT_MAX_NODES) return -1;
+  const Node *nd = &l->node[n];
+  if (!nd->used || nd->parent != parent) return -1;
+  if (nd->a < 0) return ++*leaves <= LAYOUT_MAX_PANES ? 1 : -1;
+  if (nd->a == nd->b || !(nd->ratio >= RATIO_MIN && nd->ratio <= RATIO_MAX)) return -1;
+  int a = check_node(l, nd->a, n, depth + 1, leaves);
+  int b = a < 0 ? -1 : check_node(l, nd->b, n, depth + 1, leaves);
+  return b < 0 ? -1 : a + b + 1;
+}
+
+bool layout_check(const Layout *l) {
+  int used = 0, leaves = 0;
+  for (int i = 0; i < LAYOUT_MAX_NODES; i++)
+    if (l->node[i].used) used++;
+  if (l->root < 0) return used == 0;
+  return check_node(l, l->root, -1, 0, &leaves) == used;
+}
+
 void layout_init(Layout *l, int pane) {
   memset(l, 0, sizeof *l);
   l->root = alloc_node(l);
+  ASSERT(l->root == 0);
   l->node[l->root].pane = pane;
+  l->node[l->root].parent = -1;
 }
 
 int layout_count(const Layout *l) {
@@ -54,6 +78,7 @@ bool layout_split(Layout *l, int pane, int fresh, bool side_by_side) {
   l->node[leaf].side_by_side = side_by_side;
   l->node[leaf].ratio = 0.5f;
   l->node[leaf].pane = 0;
+  ASSERT(layout_check(l));
   return true;
 }
 
@@ -66,7 +91,7 @@ int layout_remove(Layout *l, int pane) {
   int leaf = find_leaf(l, pane);
   if (leaf < 0) return 0;
   int p = l->node[leaf].parent;
-  if (p < 0) { l->node[leaf].used = false; l->root = -1; return 0; }
+  if (p < 0) { l->node[leaf].used = false; l->root = -1; ASSERT(layout_check(l)); return 0; }
   int sib = l->node[p].a == leaf ? l->node[p].b : l->node[p].a;
   int grand = l->node[p].parent;
   if (sib < 0 || sib >= LAYOUT_MAX_NODES) return 0;
@@ -77,6 +102,7 @@ int layout_remove(Layout *l, int pane) {
   else l->node[grand].b = sib;
   l->node[leaf].used = false;
   l->node[p].used = false;
+  ASSERT(layout_check(l));
   return l->node[first_leaf(l, sib)].pane;
 }
 

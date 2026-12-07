@@ -10,7 +10,15 @@
  *   show (a real window)    stats (since last)   bench FRAMES
  *   latency KEYS            devicelost           fps FRAMES
  *   ctrl 1|0 (held)         opened (last link)   clip (last copy)
- *   searched TEXT (into the open search bar, timed) */
+ *   searched TEXT (into the open search bar, timed)
+ * For tests that check themselves:
+ *   feed TEXT   as if the program had printed it (window's terminal only)
+ *   forget      what was sent so far        sent TEXT  exactly this since then
+ *   copied TEXT the last copy               openedis TEXT
+ *   check K=V   a field of "info"           focus 1|0  of the window
+ *   down|up left|middle|right X Y           nudge DX DY (pixels)
+ *   capturelost                             unicode HEX  as SendInput types it
+ * Wherever X Y is a position, @COL ROW names the middle of a cell. */
 #include "berth.h"
 #include "gpu.h"
 #include "script.h"
@@ -24,6 +32,16 @@ static FILE *log_file;
 static ULONGLONG wait_until, expect_deadline;
 static char expecting[256];
 static int failures;
+static char sent[4096]; /* input given to programs since the last "forget" */
+static size_t nsent;
+static POINT at;        /* where the scripted mouse is */
+
+void script_record(const void *data, size_t len) {
+  size_t room = sizeof sent - nsent;
+  if (len > room) len = room;
+  memcpy(sent + nsent, data, len);
+  nsent += len;
+}
 
 static void note(const char *fmt, ...) {
   if (!log_file) return;
@@ -108,8 +126,8 @@ static void send_key(char *spec) {
   input_key(&k);
 }
 
-static void unescape(char *s) {
-  char *out = s;
+static size_t unescape(char *s) {
+  char *start = s, *out = s;
   for (; *s; s++) {
     if (*s == '\\' && s[1]) {
       s++;
@@ -117,6 +135,54 @@ static void unescape(char *s) {
     } else *out++ = *s;
   }
   *out = 0;
+  return (size_t)(out - start);
+}
+
+/* Bytes as a line of the log can show them. */
+static const char *visible(const char *s, size_t len) {
+  static char out[1024];
+  size_t n = 0;
+  for (size_t i = 0; i < len && n + 5 < sizeof out; i++) {
+    unsigned char c = (unsigned char)s[i];
+    if (c >= 0x20 && c < 0x7F && c != '\\') out[n++] = (char)c;
+    else if (c == 0x1B) { out[n++] = '\\'; out[n++] = 'e'; }
+    else {
+      out[n++] = '\\'; out[n++] = 'x';
+      out[n++] = "0123456789abcdef"[c >> 4];
+      out[n++] = "0123456789abcdef"[c & 15];
+    }
+  }
+  out[n] = 0;
+  return out;
+}
+
+static void verdict(bool ok, const char *what, const char *got) {
+  if (ok) note("ok   %s", what);
+  else { note("FAIL %s  (got: %s)", what, got); failures++; }
+}
+
+static void same_wide(const char *what, const wchar_t *got, const char *want) {
+  static char utf8[8192];
+  utf8[0] = 0;
+  WideCharToMultiByte(CP_UTF8, 0, got, -1, utf8, sizeof utf8 - 1, NULL, NULL);
+  verdict(!strcmp(utf8, want), what, visible(utf8, strlen(utf8)));
+}
+
+/* "X Y" in pixels, or "@COL ROW" for the middle of a cell of the focused pane.
+ * Returns what follows, or NULL. */
+static const char *point(const char *s, POINT *out) {
+  bool cell = *s == '@';
+  int x = 0, y = 0, used = 0;
+  if (sscanf_s(s + (cell ? 1 : 0), "%d %d%n", &x, &y, &used) != 2) return NULL;
+  Pane *p = focused_pane();
+  if (cell) {
+    if (!p) return NULL;
+    x = p->grid.x + x * app.cell_w + app.cell_w / 2;
+    y = p->grid.y + y * app.cell_h + app.cell_h / 2;
+  }
+  out->x = x;
+  out->y = y;
+  return s + (cell ? 1 : 0) + used;
 }
 
 static void paint_now(void) { render_frame(false, NULL); }
@@ -161,7 +227,115 @@ static void latency(int keys) {
 }
 
 static void mouse(UINT msg, int x, int y) {
+  at.x = x;
+  at.y = y;
   mouse_message(app.hwnd, msg, 0, MAKELPARAM(x, y));
+}
+
+static int has_selection_locked(Pane *p) {
+  GhosttySelection sel;
+  return ghostty_terminal_get(p->term, GHOSTTY_TERMINAL_DATA_SELECTION, &sel) == GHOSTTY_SUCCESS;
+}
+
+static void describe(char *out, size_t cap) {
+  Pane *p = focused_pane();
+  int panes = app.ntabs ? layout_count(&cur_tab()->layout) : 0;
+  GhosttyTerminalScrollbar sb = { 0 };
+  if (!p) {
+    _snprintf_s(out, cap, _TRUNCATE, "info tabs=%d", app.ntabs);
+    return;
+  }
+  /* the search bar's counter, as one word: off, -, 3/300, no-match, ... */
+  char found[48] = "off";
+  if (find_pane()) {
+    wchar_t needle[64], count[48];
+    find_describe(needle, 64, count, 48);
+    const wchar_t *text = count[0] ? count : L"-";
+    size_t n = 0; /* digits and plain words: narrowing loses nothing */
+    for (; n + 1 < sizeof found && text[n]; n++) found[n] = text[n] == L' ' ? '-' : (char)text[n];
+    found[n] = 0;
+  }
+  pane_lock(p);
+  ghostty_terminal_get(p->term, GHOSTTY_TERMINAL_DATA_SCROLLBAR, &sb);
+  const StatusRecord *r = status_top(&p->status);
+  _snprintf_s(out, cap, _TRUNCATE,
+              "info tabs=%d tab=%d panes=%d size=%dx%d cell=%dx%d scroll=%llu/%llu selection=%d atlas=%d rebuilds=%u "
+              "find=%s copy=%d status=%s msg=%s",
+              app.ntabs, app.cur + 1, panes, p->cols, p->rows, app.cell_w, app.cell_h,
+              (unsigned long long)sb.offset, (unsigned long long)sb.total, has_selection_locked(p), gpu_atlas_size(),
+              render_rebuilds(), found, copy_pane() != 0,
+              r ? status_name(r->state) : "none", r ? r->msg : "");
+  pane_unlock(p);
+}
+
+/* Commands that exist for tests; false if `cmd` is not one of them. */
+static bool test_command(const char *cmd, char *arg) {
+  POINT to;
+  if (!strcmp(cmd, "feed")) {
+    size_t len = unescape(arg);
+    Pane *p = focused_pane();
+    if (p) {
+      pane_lock(p);
+      ghostty_terminal_vt_write(p->term, (const uint8_t *)arg, len);
+      InterlockedIncrement(&p->output_seq);
+      pane_unlock(p);
+      app_redraw();
+    }
+  } else if (!strcmp(cmd, "forget")) {
+    nsent = 0;
+  } else if (!strcmp(cmd, "sent")) {
+    char what[600];
+    _snprintf_s(what, sizeof what, _TRUNCATE, "sent %s", arg);
+    size_t len = unescape(arg);
+    verdict(len == nsent && !memcmp(arg, sent, len), what, visible(sent, nsent));
+    nsent = 0;
+  } else if (!strcmp(cmd, "copied")) {
+    unescape(arg);
+    same_wide("copied", input_last_copy(), arg);
+  } else if (!strcmp(cmd, "openedis")) {
+    same_wide("openedis", mouse_last_url(), arg);
+  } else if (!strcmp(cmd, "check")) {
+    char info[512], what[600], want[300];
+    describe(info, sizeof info);
+    _snprintf_s(what, sizeof what, _TRUNCATE, "check %s", arg);
+    _snprintf_s(want, sizeof want, _TRUNCATE, " %s ", arg);
+    strcat_s(info, sizeof info, " ");
+    verdict(strstr(info, want) != NULL, what, info);
+  } else if (!strcmp(cmd, "focus")) {
+    SendMessageW(app.hwnd, atoi(arg) ? WM_SETFOCUS : WM_KILLFOCUS, 0, 0);
+  } else if (!strcmp(cmd, "down") || !strcmp(cmd, "up")) {
+    bool down = cmd[0] == 'd';
+    UINT msg = down ? WM_LBUTTONDOWN : WM_LBUTTONUP;
+    char *rest = strchr(arg, ' ');
+    if (rest) *rest++ = 0;
+    if (!strcmp(arg, "right")) msg = down ? WM_RBUTTONDOWN : WM_RBUTTONUP;
+    else if (!strcmp(arg, "middle")) msg = down ? WM_MBUTTONDOWN : WM_MBUTTONUP;
+    paint_now();
+    if (rest && point(rest, &to)) mouse(msg, to.x, to.y);
+    else verdict(false, "down/up", "no position");
+  } else if (!strcmp(cmd, "nudge")) {
+    int dx = 0, dy = 0;
+    if (sscanf_s(arg, "%d %d", &dx, &dy) == 2) mouse(WM_MOUSEMOVE, at.x + dx, at.y + dy);
+  } else if (!strcmp(cmd, "capturelost")) {
+    mouse_message(app.hwnd, WM_CAPTURECHANGED, 0, 0);
+  } else if (!strcmp(cmd, "unicode")) {
+    /* SendInput's Unicode keys: one key press per UTF-16 unit */
+    uint32_t cp = (uint32_t)strtoul(arg, NULL, 16);
+    wchar_t units[2] = { (wchar_t)cp, 0 };
+    int n = 1;
+    if (cp >= 0x10000) {
+      units[0] = (wchar_t)(0xD800 + ((cp - 0x10000) >> 10));
+      units[1] = (wchar_t)(0xDC00 + ((cp - 0x10000) & 0x3FF));
+      n = 2;
+    }
+    for (int i = 0; i < n; i++) {
+      PostMessageW(app.hwnd, WM_CHAR, units[i], 0);
+      input_message(app.hwnd, WM_KEYDOWN, VK_PACKET, 0);
+    }
+  } else {
+    return false;
+  }
+  return true;
 }
 
 static void run_line(char *line) {
@@ -171,8 +345,11 @@ static void run_line(char *line) {
   wchar_t wide[MAX_PATH];
   MultiByteToWideChar(CP_UTF8, 0, arg, -1, wide, MAX_PATH);
   wide[MAX_PATH - 1] = 0;
-  int a = 0, b = 0, c = 0, d = 0;
+  int a = 0, b = 0;
+  POINT from, to;
+  const char *rest;
 
+  if (test_command(line, arg)) return;
   if (!strcmp(line, "wait")) wait_until = GetTickCount64() + (ULONGLONG)atoi(arg);
   else if (!strcmp(line, "type")) {
     unescape(arg);
@@ -199,19 +376,19 @@ static void run_line(char *line) {
     if (text) ghostty_free(NULL, text, len);
   } else if (!strcmp(line, "size") && sscanf_s(arg, "%d %d", &a, &b) == 2) {
     SetWindowPos(app.hwnd, NULL, 0, 0, a, b, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
-  } else if (!strcmp(line, "click") && sscanf_s(arg, "%d %d", &a, &b) == 2) {
+  } else if (!strcmp(line, "click") && point(arg, &from)) {
     paint_now();
-    mouse(WM_LBUTTONDOWN, a, b);
-    mouse(WM_LBUTTONUP, a, b);
-  } else if (!strcmp(line, "hover") && sscanf_s(arg, "%d %d", &a, &b) == 2) {
+    mouse(WM_LBUTTONDOWN, from.x, from.y);
+    mouse(WM_LBUTTONUP, from.x, from.y);
+  } else if (!strcmp(line, "hover") && point(arg, &from)) {
     paint_now();
-    if (a < 0) mouse(WM_MOUSELEAVE, 0, 0);
-    else mouse(WM_MOUSEMOVE, a, b);
-  } else if (!strcmp(line, "drag") && sscanf_s(arg, "%d %d %d %d", &a, &b, &c, &d) == 4) {
+    if (from.x < 0) mouse(WM_MOUSELEAVE, 0, 0);
+    else mouse(WM_MOUSEMOVE, from.x, from.y);
+  } else if (!strcmp(line, "drag") && (rest = point(arg, &from)) != NULL && point(rest + 1, &to)) {
     paint_now();
-    mouse(WM_LBUTTONDOWN, a, b);
-    mouse(WM_MOUSEMOVE, c, d);
-    mouse(WM_LBUTTONUP, c, d);
+    mouse(WM_LBUTTONDOWN, from.x, from.y);
+    mouse(WM_MOUSEMOVE, to.x, to.y);
+    mouse(WM_LBUTTONUP, to.x, to.y);
   } else if (!strcmp(line, "wheel")) {
     Pane *p = focused_pane();
     if (p) {
@@ -254,19 +431,9 @@ static void run_line(char *line) {
     note("searched %s: %.1f ms in %d turns (longest %.1f), next match %.2f ms, at %s", arg, done - t0, turns,
          longest, now_ms() - done, shown);
   } else if (!strcmp(line, "info")) {
-    Pane *p = focused_pane();
-    int panes = app.ntabs ? layout_count(&cur_tab()->layout) : 0;
-    GhosttyTerminalScrollbar sb = { 0 };
-    if (p) {
-      pane_lock(p);
-      ghostty_terminal_get(p->term, GHOSTTY_TERMINAL_DATA_SCROLLBAR, &sb);
-      const StatusRecord *r = status_top(&p->status);
-      note("info tabs=%d tab=%d panes=%d size=%dx%d cell=%dx%d scroll=%llu/%llu status=%s msg=%s",
-           app.ntabs, app.cur + 1, panes, p->cols, p->rows, app.cell_w, app.cell_h,
-           (unsigned long long)sb.offset, (unsigned long long)sb.total,
-           r ? status_name(r->state) : "none", r ? r->msg : "");
-      pane_unlock(p);
-    } else note("info tabs=%d", app.ntabs);
+    char info[512];
+    describe(info, sizeof info);
+    note("%s", info);
   } else if (!strcmp(line, "bench")) {
     int count = atoi(arg) > 0 ? atoi(arg) : 100;
     paint_now();

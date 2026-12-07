@@ -1,0 +1,23 @@
+# A program tracking the mouse hears about cells, not pixels.
+wait 800
+expect >
+feed \e[?1003h\e[?1006h
+forget
+hover @3 2
+sent \e[<35;4;3M
+nudge 1 0
+nudge 1 1
+sent
+hover @4 2
+sent \e[<35;5;3M
+# a second button during a drag does not swallow the first one's release
+down left @3 2
+down right @5 2
+up left @5 2
+up right @5 2
+sent \e[<0;4;3M\e[<2;6;3M\e[<0;6;3m\e[<2;6;3m
+# losing the mouse mid-drag (Alt+Tab) releases the button
+down left @3 2
+forget
+capturelost
+sent \e[<0;4;3m

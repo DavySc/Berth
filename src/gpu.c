@@ -10,12 +10,14 @@
 
 #include "cell_vs.h" /* built from cell.hlsl by build.bat */
 #include "cell_ps.h"
+#include "check.h"
 
 typedef struct {
   int16_t x, y, w, h;
   uint16_t u, v;
   uint32_t color;
 } Quad;
+static_assert(sizeof(Quad) == 16, "the input layout and cell.hlsl read 16 bytes per instance");
 
 #define RELEASE(type, p) do { if (p) { type##_Release(p); (p) = NULL; } } while (0)
 
@@ -75,6 +77,23 @@ void gpu_shutdown(void) {
   free(quads);
   quads = NULL;
   nquads = quad_capacity = 0;
+}
+
+static int atlas_side = GPU_ATLAS_MIN; /* survives a lost device */
+
+static bool create_atlas(int side, ID3D11Texture2D **texture, ID3D11ShaderResourceView **view) {
+  D3D11_TEXTURE2D_DESC td = { 0 };
+  td.Width = td.Height = (UINT)side;
+  td.MipLevels = td.ArraySize = 1;
+  td.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+  td.SampleDesc.Count = 1;
+  td.Usage = D3D11_USAGE_DEFAULT;
+  td.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+  if (FAILED(ID3D11Device_CreateTexture2D(g.dev, &td, NULL, texture))) return false;
+  if (SUCCEEDED(ID3D11Device_CreateShaderResourceView(g.dev, (ID3D11Resource *)*texture, NULL, view))) return true;
+  ID3D11Texture2D_Release(*texture);
+  *texture = NULL;
+  return false;
 }
 
 static bool create_swap_chain(void) {
@@ -144,16 +163,7 @@ static bool create_pipeline(void) {
   rd.CullMode = D3D11_CULL_NONE;
   if (FAILED(ID3D11Device_CreateRasterizerState(g.dev, &rd, &g.raster))) return false;
 
-  D3D11_TEXTURE2D_DESC td = { 0 };
-  td.Width = td.Height = GPU_ATLAS;
-  td.MipLevels = td.ArraySize = 1;
-  td.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
-  td.SampleDesc.Count = 1;
-  td.Usage = D3D11_USAGE_DEFAULT;
-  td.BindFlags = D3D11_BIND_SHADER_RESOURCE;
-  if (FAILED(ID3D11Device_CreateTexture2D(g.dev, &td, NULL, &g.atlas))) return false;
-  if (FAILED(ID3D11Device_CreateShaderResourceView(g.dev, (ID3D11Resource *)g.atlas, NULL, &g.atlas_view)))
-    return false;
+  if (!create_atlas(atlas_side, &g.atlas, &g.atlas_view)) return false;
 
   D3D11_QUERY_DESC qd = { D3D11_QUERY_EVENT, 0 };
   return SUCCEEDED(ID3D11Device_CreateQuery(g.dev, &qd, &g.done));
@@ -340,8 +350,23 @@ bool gpu_present(void) {
   return SUCCEEDED(hr);
 }
 
+int gpu_atlas_size(void) { return atlas_side; }
+
+bool gpu_atlas_grow(void) {
+  ID3D11Texture2D *bigger = NULL;
+  ID3D11ShaderResourceView *view = NULL;
+  if (!g.dev || atlas_side >= GPU_ATLAS_MAX || !create_atlas(atlas_side * 2, &bigger, &view)) return false;
+  RELEASE(ID3D11ShaderResourceView, g.atlas_view);
+  RELEASE(ID3D11Texture2D, g.atlas);
+  g.atlas = bigger;
+  g.atlas_view = view;
+  atlas_side *= 2;
+  return true;
+}
+
 void gpu_atlas_upload(int x, int y, int w, int h, const uint32_t *bgra) {
-  if (!g.ctx || x < 0 || y < 0 || w <= 0 || h <= 0 || x + w > GPU_ATLAS || y + h > GPU_ATLAS) return;
+  if (!g.ctx) return; /* the device is gone; the next one gets a fresh atlas */
+  ASSERT(x >= 0 && y >= 0 && w > 0 && h > 0 && x + w <= atlas_side && y + h <= atlas_side);
   D3D11_BOX box = { (UINT)x, (UINT)y, 0, (UINT)(x + w), (UINT)(y + h), 1 };
   ID3D11DeviceContext_UpdateSubresource(g.ctx, (ID3D11Resource *)g.atlas, 0, &box, bgra, (UINT)w * 4, 0);
 }

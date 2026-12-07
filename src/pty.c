@@ -1,4 +1,5 @@
 #include "pty.h"
+#include "check.h"
 #include <stdlib.h>
 #include <string.h>
 
@@ -40,6 +41,7 @@ void pty_write(Pty *p, const void *data, size_t len) {
     if (p->qlen + len <= p->qcap) {
       memcpy(p->q + p->qlen, data, len);
       p->qlen += len;
+      ASSERT(p->qlen <= p->qcap);
       WakeConditionVariable(&p->qcv);
     }
   }
@@ -159,8 +161,11 @@ static bool spawn(Pty *p, const wchar_t *cmdline, const wchar_t *folder, int col
   if (p->job) {
     JOBOBJECT_EXTENDED_LIMIT_INFORMATION li = { 0 };
     li.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-    if (SetInformationJobObject(p->job, JobObjectExtendedLimitInformation, &li, sizeof li))
-      AssignProcessToJobObject(p->job, pi.hProcess);
+    if (!SetInformationJobObject(p->job, JobObjectExtendedLimitInformation, &li, sizeof li) ||
+        !AssignProcessToJobObject(p->job, pi.hProcess)) {
+      CloseHandle(p->job);
+      p->job = NULL; /* pty_close then ends the program itself */
+    }
   }
   ResumeThread(pi.hThread);
   ok = true;
@@ -221,6 +226,7 @@ void pty_close(Pty *p) {
   LeaveCriticalSection(&p->qlock);
 
   if (p->job) CloseHandle(p->job); /* kills the tree */
+  else if (p->proc) TerminateProcess(p->proc, 1);
   /* The reader keeps draining while the pseudo console closes, then sees EOF. */
   if (p->pc) p->api->close(p->pc);
   if (p->reader) {

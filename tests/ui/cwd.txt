@@ -1,0 +1,27 @@
+# A new tab or pane starts where the focused one is. For cmd the folder is read
+# from the prompt; for PowerShell from OSC 7 or the prompt.
+wait 1000
+type cd /d C:\\Windows\\System32\r
+wait 500
+key Ctrl+Shift+T
+expect C:\Windows\System32>
+type cd /d "C:\\Program Files"\r
+wait 500
+key Ctrl+Shift+D
+expect C:\Program Files>
+set shell powershell
+key Ctrl+Shift+T
+expect PS C:\Program Files>
+type cd C:\\Users\\Public\r
+expect PS C:\Users\Public>
+key Ctrl+Shift+T
+expect PS C:\Users\Public>
+# somewhere that is no folder: the last real one is used
+type cd HKLM:\\\r
+expect PS HKLM:\>
+key Ctrl+Shift+T
+expect PS C:\Users\Public>
+set new_dir home
+key Ctrl+Shift+T
+expect PS {HOME}>
+check tabs=6

@@ -1,0 +1,86 @@
+# Search and copy mode in awkward situations.
+wait 800
+# leader keys
+set keys leader-ctrl-b
+key Ctrl+b
+key [
+check copy=1
+key q
+check copy=0
+key Ctrl+b
+key /
+check find=-
+key Escape
+check find=off
+set keys direct
+# a tab switch ends copy mode, and typing then reaches the shell
+key Ctrl+Shift+X
+key Ctrl+Shift+T
+wait 600
+check copy=0
+type echo NEW-^TAB\r
+expect NEW-TAB
+key Ctrl+Shift+W
+wait 300
+type echo BACK-^HERE\r
+expect BACK-HERE
+# closing the pane that is being searched, or selected in
+key Ctrl+Shift+T
+wait 600
+key Ctrl+Shift+F
+type Windows
+wait 300
+key Ctrl+Shift+W
+wait 300
+check find=off
+key Ctrl+Shift+T
+wait 600
+key Ctrl+Shift+X
+key v
+key Ctrl+Shift+W
+wait 300
+check copy=0
+# searching while output arrives
+type for /L %i in (1,1,3000) do @echo flood %i\r
+key Ctrl+Shift+F
+type flood 29
+wait 2500
+key Escape
+type echo AFTER-^FLOOD\r
+expect AFTER-FLOOD
+# copy mode while output arrives
+type for /L %i in (1,1,3000) do @echo more %i\r
+key Ctrl+Shift+X
+key k
+key k
+wait 1500
+key Escape
+wait 1500
+type echo END-^OK\r
+expect END-OK
+# wide characters: a word of them, a block through them, a search for one
+set shell powershell
+key Ctrl+Shift+T
+expect PS C:
+type cls; 'ab ' + [char]0x4E2D + [char]0x6587 + ' cd'\r
+wait 800
+key Ctrl+Shift+X
+key g
+key 0
+key w
+key v
+key l
+key y
+copied 中文
+key Ctrl+Shift+X
+key g
+key Ctrl+v
+key j
+key l
+key y
+copied ab\nPS
+key Ctrl+Shift+F
+type 文
+wait 400
+check find=1/1
+key Escape

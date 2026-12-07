@@ -1,0 +1,8 @@
+# SendInput (on-screen keyboard, AutoHotkey) types one UTF-16 unit per key.
+wait 800
+expect >
+forget
+unicode 41
+sent A
+unicode 1F600
+sent 😀

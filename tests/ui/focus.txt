@@ -1,0 +1,26 @@
+# Mode 1004: the program is told when it gains and loses the keyboard.
+# ConPTY itself turns the mode on, so turn it off to see the quiet case.
+wait 800
+expect >
+feed \e[?1004l
+forget
+focus 0
+wait 100
+focus 1
+wait 100
+sent
+feed \e[?1004h
+forget
+focus 0
+wait 100
+sent \e[O
+focus 1
+wait 100
+sent \e[I
+# switching tabs counts too: the old pane loses, the new one gains
+key Ctrl+Shift+T
+wait 800
+forget
+key Ctrl+Shift+Tab
+wait 100
+sent \e[O\e[I

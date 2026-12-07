@@ -1,0 +1,28 @@
+# Searching 300 lines of scrollback. "needle1" is in needle1, needle10-19 and
+# needle100-199: 111 matches, counted from the newest.
+wait 800
+type for /L %i in (1,1,300) do @echo line %i needle%i\r
+expect needle300
+wait 500
+check find=off
+key Ctrl+Shift+F
+type needle1
+wait 600
+check find=1/111
+key Enter
+key Enter
+check find=3/111
+key Shift+Enter
+check find=2/111
+type zzz
+wait 400
+check find=no-match
+key Back
+key Back
+key Back
+wait 400
+check find=1/111
+key Escape
+check find=off
+type echo AFTER-^OK\r
+expect AFTER-OK

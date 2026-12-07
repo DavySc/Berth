@@ -14,7 +14,13 @@ static GhosttyMouseEvent event;
 typedef enum { DRAG_NONE, DRAG_SELECT, DRAG_DIVIDER, DRAG_REPORT } Drag;
 static Drag drag;
 static int drag_pane, drag_node;
+static int drag_tab, drag_panes;       /* what drag_node is an index into */
+static GhosttyTerminalScreen drag_screen; /* where the selection began */
+/* DRAG_REPORT: the buttons the program believes are down (bit per button), and
+ * the one motion is reported with. Invariant: drag == DRAG_REPORT iff held. */
+static unsigned held;
 static GhosttyMouseButton drag_button;
+static int reported_pane;              /* whose motion the encoder remembers */
 static POINT last_pos;
 static int clicks;
 static ULONGLONG last_click;
@@ -22,8 +28,10 @@ static POINT last_click_pos;
 static int wheel_acc;
 
 bool mouse_init(void) {
+  bool per_cell = true; /* motion is news only when it reaches another cell */
   return ghostty_mouse_encoder_new(NULL, &encoder) == GHOSTTY_SUCCESS &&
-         ghostty_mouse_event_new(NULL, &event) == GHOSTTY_SUCCESS;
+         ghostty_mouse_event_new(NULL, &event) == GHOSTTY_SUCCESS &&
+         ghostty_mouse_encoder_set(encoder, GHOSTTY_MOUSE_ENCODER_OPT_TRACK_LAST_CELL, &per_cell) == GHOSTTY_SUCCESS;
 }
 
 static Pane *pane_at(int x, int y) {
@@ -50,7 +58,9 @@ static bool tracking(Pane *p) {
   return on && !(GetKeyState(VK_SHIFT) < 0) && !p->exited;
 }
 
-static void report(Pane *p, GhosttyMouseAction action, GhosttyMouseButton button, int x, int y, bool held) {
+static void report(Pane *p, GhosttyMouseAction action, GhosttyMouseButton button, int x, int y, bool pressed) {
+  if (p->id != reported_pane) ghostty_mouse_encoder_reset(encoder);
+  reported_pane = p->id;
   GhosttyMouseEncoderSize size = GHOSTTY_INIT_SIZED(GhosttyMouseEncoderSize);
   size.screen_width = (uint32_t)(p->cols * app.cell_w);
   size.screen_height = (uint32_t)(p->rows * app.cell_h);
@@ -69,7 +79,7 @@ static void report(Pane *p, GhosttyMouseAction action, GhosttyMouseButton button
   pane_lock(p);
   ghostty_mouse_encoder_set_from_terminal(encoder, p->term);
   ghostty_mouse_encoder_set(encoder, GHOSTTY_MOUSE_ENCODER_OPT_SIZE, &size);
-  ghostty_mouse_encoder_set(encoder, GHOSTTY_MOUSE_ENCODER_OPT_ANY_BUTTON_PRESSED, &held);
+  ghostty_mouse_encoder_set(encoder, GHOSTTY_MOUSE_ENCODER_OPT_ANY_BUTTON_PRESSED, &pressed);
   GhosttyResult r = ghostty_mouse_encoder_encode(encoder, event, out, sizeof out, &written);
   pane_unlock(p);
   if (r == GHOSTTY_SUCCESS && written && written <= sizeof out) pane_write(p, out, written);
@@ -96,6 +106,8 @@ static void select_start(Pane *p, int x, int y) {
   pane_lock(p);
   ghostty_terminal_set(p->term, GHOSTTY_TERMINAL_OPT_SELECTION, NULL);
   if (p->anchor) { ghostty_tracked_grid_ref_free(p->anchor); p->anchor = NULL; }
+  if (ghostty_terminal_get(p->term, GHOSTTY_TERMINAL_DATA_ACTIVE_SCREEN, &drag_screen) != GHOSTTY_SUCCESS)
+    drag_screen = GHOSTTY_TERMINAL_SCREEN_PRIMARY;
   if (ghostty_terminal_grid_ref(p->term, pt, &ref) == GHOSTTY_SUCCESS) {
     if (clicks == 2) {
       GhosttyTerminalSelectWordOptions o = GHOSTTY_INIT_SIZED(GhosttyTerminalSelectWordOptions);
@@ -119,7 +131,13 @@ static void select_extend(Pane *p, int x, int y) {
   GhosttyPoint pt = cell_at(p, x, y);
   GhosttySelection sel = { 0 };
   pane_lock(p);
-  if (ghostty_tracked_grid_ref_snapshot(p->anchor, &sel.start) == GHOSTTY_SUCCESS &&
+  /* the library requires both ends to be on the screen that is showing */
+  GhosttyTerminalScreen screen = drag_screen;
+  ghostty_terminal_get(p->term, GHOSTTY_TERMINAL_DATA_ACTIVE_SCREEN, &screen);
+  if (screen != drag_screen) {
+    ghostty_tracked_grid_ref_free(p->anchor);
+    p->anchor = NULL;
+  } else if (ghostty_tracked_grid_ref_snapshot(p->anchor, &sel.start) == GHOSTTY_SUCCESS &&
       ghostty_terminal_grid_ref(p->term, pt, &sel.end) == GHOSTTY_SUCCESS) {
     sel.rectangle = GetKeyState(VK_MENU) < 0;
     ghostty_terminal_set(p->term, GHOSTTY_TERMINAL_OPT_SELECTION, &sel);
@@ -144,6 +162,7 @@ static bool written_link(Pane *p, int col, int row, wchar_t *url, Span *spans, i
   static uint32_t cells[LINE_CELLS], line[1024];
   static struct { uint32_t y; uint16_t x; } from[LINE_CELLS];
   GhosttyTerminalScrollbar view;
+  pane_assert_locked(p);
   if (!app.set.plain_links || col < 0 || col >= p->cols || row < 0 || row >= p->rows ||
       ghostty_terminal_get(p->term, GHOSTTY_TERMINAL_DATA_SCROLLBAR, &view) != GHOSTTY_SUCCESS)
     return false;
@@ -193,6 +212,7 @@ static bool written_link(Pane *p, int col, int row, wchar_t *url, Span *spans, i
  * held. Pane lock held. */
 static bool clicks_are_ours(Pane *p) {
   bool on = false;
+  pane_assert_locked(p);
   ghostty_terminal_get(p->term, GHOSTTY_TERMINAL_DATA_MOUSE_TRACKING, &on);
   return !on || GetKeyState(VK_SHIFT) < 0 || p->exited;
 }
@@ -298,7 +318,17 @@ static void context_menu(Pane *p, int x, int y) {
   if (cmd) action_run((Action)cmd);
 }
 
+static unsigned bit(GhosttyMouseButton b) { return 1u << (unsigned)b; }
+
 static void button_down(HWND h, GhosttyMouseButton button, int x, int y) {
+  last_pos.x = x;
+  last_pos.y = y;
+  if (drag == DRAG_REPORT) { /* another button while one is down */
+    Pane *p = pane_by_id(drag_pane);
+    held |= bit(button);
+    if (p) report(p, GHOSTTY_MOUSE_ACTION_PRESS, button, x, y, true);
+    return;
+  }
   if (app.palette.open) {
     palette_click(x, y, button == GHOSTTY_MOUSE_BUTTON_RIGHT);
     return;
@@ -325,6 +355,8 @@ static void button_down(HWND h, GhosttyMouseButton button, int x, int y) {
     if (node >= 0) {
       drag = DRAG_DIVIDER;
       drag_node = node;
+      drag_tab = app.cur;
+      drag_panes = layout_count(&cur_tab()->layout);
       SetCapture(h);
       return;
     }
@@ -343,6 +375,7 @@ static void button_down(HWND h, GhosttyMouseButton button, int x, int y) {
     drag = DRAG_REPORT;
     drag_pane = p->id;
     drag_button = button;
+    held = bit(button);
     SetCapture(h);
     report(p, GHOSTTY_MOUSE_ACTION_PRESS, button, x, y, true);
     return;
@@ -384,12 +417,24 @@ static void button_down(HWND h, GhosttyMouseButton button, int x, int y) {
 
 static void button_up(GhosttyMouseButton button, int x, int y) {
   Drag d = drag;
+  last_pos.x = x;
+  last_pos.y = y;
   if (d == DRAG_NONE) return;
-  if (d == DRAG_REPORT && button != drag_button) return;
-  drag = DRAG_NONE;
-  ReleaseCapture();
   Pane *p = pane_by_id(drag_pane);
-  if (d == DRAG_REPORT && p) report(p, GHOSTTY_MOUSE_ACTION_RELEASE, button, x, y, false);
+  if (d == DRAG_REPORT) {
+    if (!(held & bit(button))) return;
+    held &= ~bit(button);
+    if (p) report(p, GHOSTTY_MOUSE_ACTION_RELEASE, button, x, y, held != 0);
+    if (held) { /* motion carries on with a button that is still down */
+      while (!(held & bit(drag_button)))
+        drag_button = drag_button == GHOSTTY_MOUSE_BUTTON_LEFT ? GHOSTTY_MOUSE_BUTTON_RIGHT
+                    : drag_button == GHOSTTY_MOUSE_BUTTON_RIGHT ? GHOSTTY_MOUSE_BUTTON_MIDDLE
+                                                                : GHOSTTY_MOUSE_BUTTON_LEFT;
+      return;
+    }
+  }
+  drag = DRAG_NONE; /* before ReleaseCapture, which reports the capture as lost */
+  ReleaseCapture();
   if (d == DRAG_SELECT && p && app.set.copy_on_select) {
     GhosttySelection sel;
     pane_lock(p);
@@ -397,6 +442,21 @@ static void button_up(GhosttyMouseButton button, int x, int y) {
     pane_unlock(p);
     if (has) input_copy(p);
   }
+}
+
+/* Something else took the mouse (Alt+Tab, a dialog): the releases will never
+ * arrive, so send them, or the program thinks the buttons are still down. */
+static void capture_lost(void) {
+  Pane *p = drag == DRAG_REPORT ? pane_by_id(drag_pane) : NULL;
+  static const GhosttyMouseButton buttons[] = { GHOSTTY_MOUSE_BUTTON_LEFT, GHOSTTY_MOUSE_BUTTON_MIDDLE,
+                                                GHOSTTY_MOUSE_BUTTON_RIGHT };
+  for (int i = 0; p && i < 3; i++) {
+    if (!(held & bit(buttons[i]))) continue;
+    held &= ~bit(buttons[i]);
+    report(p, GHOSTTY_MOUSE_ACTION_RELEASE, buttons[i], last_pos.x, last_pos.y, held != 0);
+  }
+  held = 0;
+  drag = DRAG_NONE;
 }
 
 /* Redraws when the mouse moves onto or off something that lights up. */
@@ -417,6 +477,8 @@ static void moved(int x, int y) {
   if (ctrl || lit) app_redraw(); /* the underline follows the mouse */
   lit = ctrl;
   if (drag == DRAG_DIVIDER) {
+    /* another tab, or a pane came or went: the node index means something else */
+    if (app.cur != drag_tab || layout_count(&cur_tab()->layout) != drag_panes) return;
     layout_drag_divider(&cur_tab()->layout, drag_node, x, y);
     app_relayout();
     app_redraw();
@@ -460,13 +522,17 @@ static void wheel(HWND h, WPARAM wp, LPARAM lp) {
   }
   GhosttyTerminalScreen screen = GHOSTTY_TERMINAL_SCREEN_PRIMARY;
   GhosttyTerminalModeConfig app_cursor = { .mode = ghostty_mode_new(1, false) };
+  GhosttyTerminalModeConfig arrows = { .mode = GHOSTTY_MODE_MOUSE_ALTERNATE_SCROLL };
   pane_lock(p);
+  ghostty_terminal_get(p->term, GHOSTTY_TERMINAL_DATA_MODE, &arrows);
   ghostty_terminal_get(p->term, GHOSTTY_TERMINAL_DATA_ACTIVE_SCREEN, &screen);
   ghostty_terminal_get(p->term, GHOSTTY_TERMINAL_DATA_MODE, &app_cursor);
   pane_unlock(p);
   int lines = steps * app.set.scroll_lines;
   if (screen == GHOSTTY_TERMINAL_SCREEN_ALTERNATE) {
-    /* full-screen programs have no scrollback: send arrow keys (less, man) */
+    /* full-screen programs have no scrollback: send arrow keys (less, man),
+     * unless the program turned that off (mode 1007) */
+    if (!arrows.value) return;
     const char *seq = notches > 0 ? (app_cursor.value ? "\x1bOA" : "\x1b[A")
                                   : (app_cursor.value ? "\x1bOB" : "\x1b[B");
     for (int i = 0; i < lines; i++) pane_write(p, seq, 3);
@@ -506,7 +572,7 @@ bool mouse_message(HWND h, UINT m, WPARAM wp, LPARAM lp) {
     }
     case WM_MOUSELEAVE: hover(-1, -1); return true;
     case WM_MOUSEWHEEL: wheel(h, wp, lp); return true;
-    case WM_CAPTURECHANGED: drag = DRAG_NONE; return true;
+    case WM_CAPTURECHANGED: capture_lost(); return true;
     default: return false;
   }
 }

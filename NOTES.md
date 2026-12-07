@@ -10,8 +10,10 @@
   render thread, and rebuilds every row instead of only changed ones. At 1 ms of
   CPU for 16,000 cells neither seemed worth the complexity. Ghostty has no
   native Windows build, so there is no side-by-side number.
-- The main loop waits on the swap chain's frame latency object, so a frame is
-  built as late as possible and at most one is queued.
+- The main loop draws only when the swap chain's frame latency object says it can
+  take a frame, so at most one is queued. The frame is built as soon as there is
+  room, not just before the next refresh: output that arrives right after waits
+  for the following frame.
 - **Scope**: the handoff's FIRST-PROMPT asked to stop after M0. The request was a
   prototype for discovering preferences, so this goes further on the visible parts
   (M1 input, M3 taste, M4 status) and left the invisible ones (M2, M5) out. The
@@ -182,6 +184,54 @@ WSL.
 
 Also fixed: since the switch to the newer ConPTY, PowerShell tabs were labelled
 "shell". A pane is now named after its program until the program names itself.
+
+## Hardening after code review
+Three reviews, each of one part of the code, then fixes and a way to keep them
+fixed.
+
+`build.bat check` runs everything: the vendored binaries against
+`vendor/SHA256SUMS`, unit tests (release and ASan), `/analyze`, the three
+fuzzers over `tests/corpus` (a fixed seed and number of inputs, so a failure
+repeats), `tests/ui/*.txt` (release and ASan, with the sanitizer's reports from
+window and host collected from files), the pixel check and the session tests.
+Last full run on this machine: all passed.
+
+Fixed, each with a script in `tests/ui` that failed before the fix: mouse motion
+reported for every pixel instead of every cell; no focus reports (mode 1004); a
+selection drag carried across a switch to the alternate screen; the wheel
+ignoring mode 1007; characters beyond U+FFFF skipping the font and the glyph
+cache rebuilding every frame when full.
+
+Fixed, shown by making the failure happen with temporary code: the session host
+crashing when a pane could not be set up, and ending every program when the next
+pipe instance could not be created.
+
+Fixed from reading the code, **not exercised by any test**: use of a closed pane
+after the paste warning; no repaint while a message box is open or the title bar
+is held; an unfocused cursor blinking; releases of keys berth kept for itself
+reaching Kitty-keyboard programs; mouse buttons left down after Alt+Tab; the
+throttle on a slow window judging by queue size instead of progress; a program
+surviving its pane when it cannot be put in a job; a search match kept across a
+screen switch; dragging a divider while tabs change; AltGr and surrogate pairs in
+the palette; a settings file over 16 KiB being cut silently.
+
+Invariants are written at the top of the modules that have them and checked by
+`ASSERT` (`src/check.h`), which stays in release builds: lock ownership, queue
+bounds, the split tree (`layout_check`), atlas bounds.
+
+Found in review and **not fixed**:
+- The start folder travels as a side channel of the settings message.
+- Suspected, not reproduced: a low-integrity program creating the pipe name first
+  could deny a session; `ESC[0 q` added to the stream at attach could land inside
+  an unfinished sequence.
+- Under synchronized output (mode 2026) highlights can be drawn over an older
+  picture, and a program that never ends it is released by a 100 ms timer.
+- A snapshot that fails to encode or decode, and input dropped on a full pty
+  queue, are not reported.
+- Drawing still changes state in copy mode and the palette.
+- Performance: per-chunk allocations, a 100 ms wakeup while idle, per-cell lookups
+  when reading a row.
+- Missing: the IME window follows nothing; parts of the Kitty keyboard protocol.
 
 ## Known limits
 - Sessions end at sign-out or reboot; nothing is saved to disk. Resume after a

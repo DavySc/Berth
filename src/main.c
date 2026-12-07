@@ -18,7 +18,6 @@ App app;
 static wchar_t config_path[MAX_PATH];
 static wchar_t exe_dir[MAX_PATH];
 static FILETIME config_time;
-static bool paint_blink_reset;
 static bool private_session; /* an unnamed script run: leave nothing behind */
 static bool end_on_exit;
 
@@ -45,9 +44,19 @@ void app_toast(const wchar_t *fmt, ...) {
 
 Pane *focused_pane(void) { return app.ntabs ? pane_by_id(cur_tab()->focus) : NULL; }
 
+/* A dialog runs its own message loop: draw from WM_PAINT until it returns. */
+int app_ask(const wchar_t *text, UINT flags) {
+  bool was = app.modal;
+  app.modal = true;
+  int answer = MessageBoxW(app.hwnd, text, L"berth", flags);
+  app.modal = was;
+  app.dirty = true;
+  return answer;
+}
+
 static void fail(const wchar_t *message) {
   if (app.scripted) fwprintf(stderr, L"berth: %ls\n", message);
-  else MessageBoxW(app.hwnd, message, L"berth", MB_ICONERROR);
+  else app_ask(message, MB_ICONERROR);
 }
 
 /* ------------------------------------------------------------------ geometry */
@@ -223,7 +232,8 @@ static bool load_config(bool report) {
   if (!ok) return false;
   settings_defaults(&app.set);
   int bad = settings_parse(&app.set, text, n);
-  if (report) {
+  if (n == sizeof text) app_toast(L"The settings file is too large: the end of it was ignored");
+  else if (report) {
     if (bad) app_toast(L"Settings loaded; %d line%ls not understood", bad, bad == 1 ? L"" : L"s");
     else app_toast(L"Settings loaded");
   }
@@ -691,10 +701,11 @@ static void pane_meta(int id) {
   app_redraw();
 }
 
-static void pane_exited(int id) {
+static void pane_exited(int id, DWORD code) {
   Pane *p = pane_by_id(id);
   if (!p) return;
   p->exited = true;
+  p->exit_code = code;
   pane_lock(p);
   status_end_of_program(&p->status);
   p->progress_9_4 = -1;
@@ -717,18 +728,18 @@ static void host_lost(void) {
 }
 
 static void ui_tick(void) {
-  static ULONGLONG last_blink, last_watch;
+  static ULONGLONG last_watch;
   static bool had_bell;
   ULONGLONG now = GetTickCount64();
   bool redraw = false;
-  if (now - last_blink >= 530) {
-    last_blink = now;
+  if (now - app.blink_since >= 530) {
+    app.blink_since = now;
     app.cursor_on = !app.cursor_on;
-    if (app.set.cursor_blink) redraw = true;
-    else paint_blink_reset = true; /* a program may have asked for blinking */
+    if (app.set.cursor_blink && app.focused) redraw = true;
+    /* a program may ask for a blinking cursor by itself */
     Pane *p = focused_pane();
     GhosttyRenderStateCursor c = GHOSTTY_INIT_SIZED(GhosttyRenderStateCursor);
-    if (p && ghostty_render_state_get(p->rs, GHOSTTY_RENDER_STATE_DATA_CURSOR, &c) == GHOSTTY_SUCCESS && c.blinking)
+    if (p && ghostty_render_state_get(p->rs, GHOSTTY_RENDER_STATE_DATA_CURSOR, &c) == GHOSTTY_SUCCESS && c.blinking && app.focused)
       redraw = true;
   }
   if (app.toast[0] && now >= app.toast_until) { app.toast[0] = 0; redraw = true; }
@@ -770,13 +781,23 @@ static LRESULT CALLBACK wndproc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
     }
     case WM_ERASEBKGND:
       return 1;
+    case WM_GETMINMAXINFO: /* tests draw more than the screen could hold */
+      if (!app.scripted) break;
+      ((MINMAXINFO *)lp)->ptMaxTrackSize = (POINT){ 8192, 8192 };
+      return 0;
     case WM_PAINT: {
       PAINTSTRUCT ps;
       BeginPaint(h, &ps);
       EndPaint(h, &ps);
-      if (app.modal) render_frame(true, NULL);
-      else app.dirty = true;
+      if (!app.modal || !render_frame(true, NULL)) app.dirty = true;
       return 0;
+    }
+    case WM_NCLBUTTONDOWN: { /* holding the title bar also runs Windows' own loop */
+      app.modal = true;
+      LRESULT result = DefWindowProcW(h, m, wp, lp);
+      app.modal = false;
+      app.dirty = true;
+      return result;
     }
     case WM_ENTERSIZEMOVE:
     case WM_ENTERMENULOOP:
@@ -819,7 +840,7 @@ static LRESULT CALLBACK wndproc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
       if (pane_visible((int)wp)) app_redraw();
       return 0;
     case WM_APP_META: pane_meta((int)wp); return 0;
-    case WM_APP_EXIT: pane_exited((int)wp); return 0;
+    case WM_APP_EXIT: pane_exited((int)wp, (DWORD)lp); return 0;
     case WM_APP_FAILED:
       fail(L"Could not start the program");
       close_pane((int)wp);
@@ -837,7 +858,7 @@ static LRESULT CALLBACK wndproc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
         wchar_t msg[160];
         _snwprintf_s(msg, 160, _TRUNCATE, L"%d pane%ls still running something. Close berth anyway?",
                      busy, busy == 1 ? L" is" : L"s are");
-        if (MessageBoxW(h, msg, L"berth", MB_YESNO | MB_ICONQUESTION) != IDYES) return 0;
+        if (app_ask(msg, MB_YESNO | MB_ICONQUESTION) != IDYES) return 0;
       }
       end_on_exit = end;
       save_workspace();
@@ -868,6 +889,7 @@ bool app_step(DWORD timeout, int *exit_code) {
     DispatchMessageW(&msg);
   }
   if (app.ntabs) modes_check();
+  input_focus_sync();
   if (find_pump()) timeout = 0; /* keep searching between messages */
   if (app.dirty && IsWindowVisible(app.hwnd) && !IsIconic(app.hwnd)) {
     HANDLE ready = gpu_waitable();

@@ -1,9 +1,10 @@
 @echo off
 rem Usage:  build.bat          release build into build\
 rem         build.bat test     also build and run the unit tests
-rem         build.bat asan     AddressSanitizer build into build-asan\
-rem         build.bat analyze  MSVC static analysis
-rem Pixel check of lines and box characters: python -I tests\check_lines.py
+rem         build.bat asan     AddressSanitizer build into build-asan\, and unit tests
+rem         build.bat analyze  MSVC static analysis, into build-analyze\
+rem         build.bat fuzz     the libFuzzer targets, into build-fuzz\
+rem         build.bat check    everything above, then run it all (tests\check.py)
 setlocal
 cd /d "%~dp0"
 
@@ -17,8 +18,10 @@ set "PATH=%PATH%;%ProgramFiles(x86)%\Microsoft Visual Studio\Installer"
 call "%VSDIR%\VC\Auxiliary\Build\vcvars64.bat" >nul || exit /b 1
 
 :have_cl
+if "%1"=="check" goto check
+if "%1"=="fuzz" goto fuzz
 set OUT=build
-set OPT=/O2
+set OPT=/O2 /Zi
 if "%1"=="asan" (set OUT=build-asan& set OPT=/Od /Zi /fsanitize=address)
 if "%1"=="analyze" (set OUT=build-analyze& set OPT=/O2 /analyze)
 if not exist %OUT% mkdir %OUT%
@@ -36,16 +39,38 @@ set CFLAGS=/nologo /std:c11 /W4 /WX /sdl /utf-8 /MD %OPT% /D_CRT_SECURE_NO_WARNI
 
 cl %CFLAGS% src\main.c src\pane.c src\client.c src\host.c src\link.c src\pty.c src\term.c src\wire.c src\workspace.c src\text.c src\find.c src\copymode.c src\input.c src\mouse.c src\render.c src\glyph.c src\gpu.c src\palette.c src\script.c ^
    src\settings.c src\theme.c src\layout.c src\status.c ^
-   /Fe%OUT%\berth.exe /link /SUBSYSTEM:WINDOWS user32.lib gdi32.lib dwmapi.lib shell32.lib advapi32.lib d3d11.lib dxguid.lib ^
+   /Fe%OUT%\berth.exe /link /DEBUG /OPT:REF /OPT:ICF /SUBSYSTEM:WINDOWS user32.lib gdi32.lib usp10.lib dwmapi.lib shell32.lib advapi32.lib d3d11.lib dxguid.lib ^
    vendor\ghostty-vt\lib\ghostty-vt.lib || exit /b 1
-cl %CFLAGS% src\demo_agent.c /Fe%OUT%\demo-agent.exe || exit /b 1
+cl %CFLAGS% src\demo_agent.c /Fe%OUT%\demo-agent.exe /link /INCREMENTAL:NO || exit /b 1
 rem DLLs and the console host are in use while berth runs: copy only what differs
 for %%f in (vendor\ghostty-vt\bin\ghostty-vt.dll vendor\conpty\conpty.dll vendor\conpty\OpenConsole.exe) do (
   fc /b %%f %OUT%\%%~nxf >nul 2>nul || copy /Y %%f %OUT%\ >nul || exit /b 1
 )
 
-if "%1"=="test" (
-  cl %CFLAGS% tests\test_core.c src\settings.c src\theme.c src\layout.c src\status.c src\wire.c src\workspace.c src\text.c /Fe%OUT%\test_core.exe || exit /b 1
-  %OUT%\test_core.exe || exit /b 1
-)
+rem the sanitizer's runtime, so the build runs outside this environment too
+if "%1"=="asan" for %%f in (clang_rt.asan_dynamic-x86_64.dll) do copy /Y "%%~$PATH:f" %OUT%\ >nul || exit /b 1
+
+if "%1"=="test" goto unit
+if "%1"=="asan" goto unit
+if "%1"=="analyze" goto unit
+goto built
+:unit
+cl %CFLAGS% tests\test_core.c src\settings.c src\theme.c src\layout.c src\status.c src\wire.c src\workspace.c src\text.c /Fe%OUT%\test_core.exe /link /INCREMENTAL:NO || exit /b 1
+%OUT%\test_core.exe || exit /b 1
+:built
 echo built %OUT%\berth.exe
+exit /b 0
+
+:fuzz
+if not exist build-fuzz mkdir build-fuzz
+set FFLAGS=/nologo /std:c11 /W4 /WX /sdl /utf-8 /Zi /fsanitize=fuzzer /fsanitize=address /D_CRT_SECURE_NO_WARNINGS /Fobuild-fuzz\ /Fdbuild-fuzz\
+cl %FFLAGS% tests\fuzz_config.c src\settings.c src\theme.c /Febuild-fuzz\fuzz_config.exe || exit /b 1
+cl %FFLAGS% tests\fuzz_text.c src\text.c /Febuild-fuzz\fuzz_text.exe || exit /b 1
+cl %FFLAGS% tests\fuzz_wire.c src\wire.c src\workspace.c src\layout.c src\status.c /Febuild-fuzz\fuzz_wire.exe || exit /b 1
+for %%f in (clang_rt.asan_dynamic-x86_64.dll) do copy /Y "%%~$PATH:f" build-fuzz\ >nul || exit /b 1
+echo built build-fuzz\fuzz_*.exe
+exit /b 0
+
+:check
+python -I tests\check.py %2 %3 %4 %5
+exit /b %errorlevel%

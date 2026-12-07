@@ -8,8 +8,16 @@
  *   world      the pane list, settings, layout        (connection threads, main)
  *   pane.lock  that pane's terminal and state         (also pty threads)
  *   view_lock  which window is attached               (innermost)
- * Pty callbacks never take `world`: closing a pty waits for them. */
+ * Pty callbacks never take `world`: closing a pty waits for them.
+ *
+ * Invariants:
+ *   - A non-NULL host.pane[i] is a complete pane: terminal and callbacks set up.
+ *     Its pty is NULL only while new_pane is starting it, which holds `world`.
+ *   - pane ids are unique, and next_id is above every id ever used.
+ *   - A pane streams only while a window is attached, and from the moment the
+ *     window has its snapshot, so no output is lost or sent twice. */
 #include "berth.h"
+#include "check.h"
 #include "host.h"
 #include "link.h"
 #include "pty.h"
@@ -22,11 +30,13 @@
 #define IDLE_START_MS 15000               /* nobody ever connected */
 
 typedef struct {
-  int id;
+  int id;                /* never changes */
   SRWLOCK lock;
+  DWORD owner;           /* thread holding lock, 0 when free */
   volatile LONG waiting;
+  volatile LONG closing; /* the pane is being removed: its reader must not wait */
   GhosttyTerminal term;  /* [lock] */
-  Pty *pty;
+  Pty *pty;              /* set once by new_pane, closed by remove_pane */
   wchar_t title[256];    /* [lock] */
   StatusSet status;      /* [lock] */
   int progress;          /* [lock] */
@@ -40,7 +50,9 @@ static struct {
   SRWLOCK world;
   HostPane *pane[MAX_PANES];
   int next_id;
-  Settings set;          /* written under world, read by callbacks (plain ints) */
+  Settings set;          /* [world] */
+  /* the two settings that pty callbacks need, which cannot take `world` */
+  volatile LONG clipboard_write, color_scheme;
   char start_folder[1024]; /* for the next new pane, UTF-8; empty: home */
   char layout[WORKSPACE_MAX_TEXT];
   size_t layout_len;
@@ -68,26 +80,38 @@ static bool view_attached(void) {
 }
 
 /* Called by a pty reader before it takes any lock. A slow window slows the
- * program down, as in any terminal; a hung one is disconnected. */
-static void throttle(void) {
+ * program down, as in any terminal; a hung one is disconnected. Hung means no
+ * progress: a window taking a large snapshot is slow, not stuck. */
+static void throttle(const HostPane *p) {
+  size_t least = SIZE_MAX;
   ULONGLONG since = 0;
-  for (;;) {
+  while (!p->closing) {
     AcquireSRWLockShared(&host.view_lock);
     size_t n = host.view ? link_pending(host.view) : 0;
-    if (n > VIEW_BACKLOG && since && GetTickCount64() - since > VIEW_STUCK_MS) link_break(host.view);
+    if (n < least) {
+      least = n;
+      since = GetTickCount64();
+    }
+    if (n > VIEW_BACKLOG && GetTickCount64() - since > VIEW_STUCK_MS) link_break(host.view);
     ReleaseSRWLockShared(&host.view_lock);
     if (n <= VIEW_BACKLOG) return;
-    if (!since) since = GetTickCount64();
     Sleep(1);
   }
 }
 
+/* An SRW lock is not recursive: taking one twice hangs without a trace. */
 static void pane_lock_h(HostPane *p) {
+  ASSERT(p->owner != GetCurrentThreadId());
   InterlockedIncrement(&p->waiting);
   AcquireSRWLockExclusive(&p->lock);
   InterlockedDecrement(&p->waiting);
+  p->owner = GetCurrentThreadId();
 }
-static void pane_unlock_h(HostPane *p) { ReleaseSRWLockExclusive(&p->lock); }
+static void pane_unlock_h(HostPane *p) {
+  ASSERT(p->owner == GetCurrentThreadId());
+  p->owner = 0;
+  ReleaseSRWLockExclusive(&p->lock);
+}
 
 /* ------------------------------------------------------------------ terminal callbacks
  * Run inside vt_write with pane.lock held. */
@@ -127,7 +151,7 @@ static void on_notify(GhosttyTerminal t, void *ud, const GhosttyTerminalDesktopN
 static void on_clipboard(GhosttyTerminal t, void *ud, const GhosttyClipboardWrite *w) {
   (void)t; (void)ud;
   GhosttyClipboardWriteReply reply = GHOSTTY_INIT_SIZED(GhosttyClipboardWriteReply);
-  reply.result = host.set.clipboard_write && view_attached() ? GHOSTTY_CLIPBOARD_WRITE_RESULT_SUCCESS
+  reply.result = host.clipboard_write && view_attached() ? GHOSTTY_CLIPBOARD_WRITE_RESULT_SUCCESS
                                                              : GHOSTTY_CLIPBOARD_WRITE_RESULT_DENIED;
   if (w->reply) w->reply(w, &reply);
 }
@@ -139,7 +163,7 @@ static GhosttyString on_xtversion(GhosttyTerminal t, void *ud) {
 
 static bool on_color_scheme(GhosttyTerminal t, void *ud, GhosttyColorScheme *out) {
   (void)t; (void)ud;
-  *out = term_color_scheme(&host.set);
+  *out = (GhosttyColorScheme)host.color_scheme;
   return true;
 }
 
@@ -161,16 +185,17 @@ static bool on_size(GhosttyTerminal t, void *ud, GhosttySizeReportSize *out) {
 /* ------------------------------------------------------------------ pty callbacks */
 static void on_output(void *ctx, const uint8_t *data, size_t len) {
   HostPane *p = ctx;
-  throttle();
+  throttle(p);
   /* SRW locks are not fair: step aside so a flood cannot starve an attach. */
   while (InterlockedCompareExchange(&p->waiting, 0, 0)) SwitchToThread();
   AcquireSRWLockExclusive(&p->lock);
+  p->owner = GetCurrentThreadId();
   ghostty_terminal_vt_write(p->term, data, len);
   if (p->streaming) {
     WireMsg m = { .type = MSG_DATA, .id = (uint32_t)p->id };
     view_send(&m, data, len);
   }
-  ReleaseSRWLockExclusive(&p->lock);
+  pane_unlock_h(p);
 }
 
 static void on_exited(void *ctx, DWORD code) {
@@ -195,12 +220,19 @@ static int slot_of(uint32_t id) {
   return -1;
 }
 
-static void remove_pane(int slot) {
-  HostPane *p = host.pane[slot];
-  host.pane[slot] = NULL;
-  pty_close(p->pty); /* waits for both callbacks */
+/* A pane that is not (or no longer) in the table, with no pty. */
+static void free_pane(HostPane *p) {
   if (p->term) ghostty_terminal_free(p->term);
   free(p);
+}
+
+static void remove_pane(int slot) {
+  ASSERT(slot >= 0 && slot < MAX_PANES && host.pane[slot]);
+  HostPane *p = host.pane[slot];
+  host.pane[slot] = NULL;
+  InterlockedExchange(&p->closing, 1);
+  pty_close(p->pty); /* waits for both callbacks */
+  free_pane(p);
 }
 
 static void read_start_folder(const uint8_t *text, size_t len) {
@@ -229,11 +261,12 @@ static const wchar_t *take_start_folder(wchar_t *out, int cap) {
   return a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_DIRECTORY) ? out : NULL;
 }
 
+/* The caller has checked that no pane has this id. */
 static bool new_pane(const WireMsg *m) {
   int slot = -1;
   for (int i = 0; i < MAX_PANES; i++)
     if (!host.pane[i]) { slot = i; break; }
-  if (slot < 0 || !m->id || m->id > 999999999u || slot_of(m->id) >= 0) return false;
+  if (slot < 0 || !m->id || m->id > 999999999u) return false;
   wchar_t cmd[WIRE_MAX_CMDLINE + 1] = { 0 };
   memcpy(cmd, m->data, m->len);
   if (wcslen(cmd) != m->len / 2) return false;
@@ -267,17 +300,18 @@ static bool new_pane(const WireMsg *m) {
     ok = ghostty_terminal_set(p->term, callbacks[i].opt, callbacks[i].fn) == GHOSTTY_SUCCESS;
   size_t keep = TERM_CONTINUATION_MAX;
   ok = ok && ghostty_terminal_set(p->term, GHOSTTY_TERMINAL_OPT_CONTINUATION_MAX_BYTES, &keep) == GHOSTTY_SUCCESS;
-  if (ok) {
-    term_apply_scrollback(p->term, &host.set);
-    ghostty_terminal_resize(p->term, (uint16_t)p->cols, (uint16_t)p->rows, m->cell_w, m->cell_h);
-    term_apply_settings(p->term, &host.set, true);
-    p->streaming = view_attached();
-    host.pane[slot] = p;
-    wchar_t folder[MAX_PATH];
-    ok = pty_start(&p->pty, cmd, take_start_folder(folder, MAX_PATH), p->cols, p->rows,
-                   host.set.conpty == CONPTY_BUNDLED, (PtyEvents){ on_output, on_exited, p });
+  if (!ok) { free_pane(p); return false; }
+  term_apply_scrollback(p->term, &host.set);
+  ghostty_terminal_resize(p->term, (uint16_t)p->cols, (uint16_t)p->rows, m->cell_w, m->cell_h);
+  term_apply_settings(p->term, &host.set, true);
+  p->streaming = view_attached();
+  host.pane[slot] = p; /* before the first callback can arrive */
+  wchar_t folder[MAX_PATH];
+  if (!pty_start(&p->pty, cmd, take_start_folder(folder, MAX_PATH), p->cols, p->rows,
+                 host.set.conpty == CONPTY_BUNDLED, (PtyEvents){ on_output, on_exited, p })) {
+    remove_pane(slot);
+    return false;
   }
-  if (!ok) { remove_pane(slot); return false; }
   if (p->id >= host.next_id) host.next_id = p->id + 1;
   return true;
 }
@@ -288,6 +322,8 @@ static void apply_config(const uint8_t *text, size_t len) {
   settings_defaults(&s);
   if (len) settings_parse(&s, (const char *)text, len);
   host.set = s;
+  InterlockedExchange(&host.clipboard_write, s.clipboard_write);
+  InterlockedExchange(&host.color_scheme, (LONG)term_color_scheme(&host.set));
   bool colors = old.theme != s.theme;
   bool cursor = old.cursor_style != s.cursor_style || old.cursor_blink != s.cursor_blink;
   if (!colors && !cursor) return;
@@ -344,9 +380,15 @@ static bool attach(Link *l, uint32_t protocol) {
     host.view = l;
     ReleaseSRWLockExclusive(&host.view_lock);
     welcome(l, WELCOME_OK);
-    for (int id = 1; id < host.next_id; id++) { /* oldest first */
-      int slot = slot_of((uint32_t)id);
-      if (slot >= 0) send_pane(l, host.pane[slot]);
+    for (int sent = 0;;) { /* oldest first; a window chooses its ids, up to 1e9 */
+      HostPane *next = NULL;
+      for (int i = 0; i < MAX_PANES; i++) {
+        HostPane *p = host.pane[i];
+        if (p && p->id > sent && (!next || p->id < next->id)) next = p;
+      }
+      if (!next) break;
+      sent = next->id;
+      send_pane(l, next);
     }
     if (host.layout_len) {
       WireMsg m = { .type = MSG_LAYOUT };
@@ -383,7 +425,8 @@ static void handle(Link *l, const WireMsg *m) {
   switch (m->type) {
     case MSG_CONFIG: apply_config(m->data, m->len); break;
     case MSG_NEW:
-      if (!new_pane(m)) {
+      /* a repeated id is a confused window: "failed" would close the live pane */
+      if (!p && !new_pane(m)) {
         WireMsg f = { .type = MSG_FAILED, .id = m->id };
         link_send(l, &f, NULL, 0);
       }
@@ -477,11 +520,13 @@ int host_run(const wchar_t *session) {
   wchar_t name[256];
   if (!link_pipe_name(session, name, 256)) return 2;
   HANDLE pipe = link_listen(name, true); /* fails if this session has a host */
-  if (pipe == INVALID_HANDLE_VALUE) return 1;
+  if (!pipe) return 1;
   InitializeSRWLock(&host.world);
   InitializeSRWLock(&host.view_lock);
   host.next_id = 1;
   settings_defaults(&host.set);
+  host.clipboard_write = host.set.clipboard_write;
+  host.color_scheme = (LONG)term_color_scheme(&host.set);
   host.quit = CreateEventW(NULL, TRUE, FALSE, NULL);
   host.changed = CreateEventW(NULL, FALSE, FALSE, NULL);
   OVERLAPPED ov = { 0 };
@@ -490,9 +535,17 @@ int host_run(const wchar_t *session) {
 
   ULONGLONG started = GetTickCount64();
   bool listening = false;
-  while (pipe != INVALID_HANDLE_VALUE) {
+  /* Only a request to quit, or nothing left to look after, ends this loop:
+   * leaving it ends every program in the session. */
+  for (;;) {
     bool connected = false;
-    if (!listening) {
+    if (!pipe) {
+      /* Making the next pipe instance failed: try again. With no connection
+       * left the name is free, so insist on being its first owner. */
+      pipe = link_listen(name, !InterlockedCompareExchange(&host.connections, 0, 0));
+      if (!pipe) WaitForSingleObject(host.quit, 250);
+    }
+    if (pipe && !listening) {
       ResetEvent(ov.hEvent);
       if (ConnectNamedPipe(pipe, &ov)) connected = true;
       else if (GetLastError() == ERROR_PIPE_CONNECTED) connected = true;
@@ -528,7 +581,7 @@ int host_run(const wchar_t *session) {
     if (nothing) break;
   }
 
-  if (pipe != INVALID_HANDLE_VALUE) {
+  if (pipe) {
     if (listening) {
       DWORD n = 0;
       CancelIoEx(pipe, &ov);

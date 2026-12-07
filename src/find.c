@@ -25,6 +25,7 @@ static struct {
   int len;
   bool want_select;      /* jump to the newest match as soon as there is one */
   GhosttyTrackedGridRef current; /* start of the match you are on */
+  GhosttyTerminalScreen screen;  /* the screen it is on */
   size_t total, index;   /* index: 0 is the newest match */
   bool busy, stale;      /* stale: index needs working out again */
   ULONGLONG counted;
@@ -66,16 +67,30 @@ static bool current_place(uint64_t *out) {
   return true;
 }
 
+static void drop_current(void) {
+  if (find.current) ghostty_tracked_grid_ref_free(find.current);
+  find.current = NULL;
+}
+
+static GhosttyTerminalScreen active_screen(Pane *p) {
+  GhosttyTerminalScreen s = GHOSTTY_TERMINAL_SCREEN_PRIMARY;
+  ghostty_terminal_get(p->term, GHOSTTY_TERMINAL_DATA_ACTIVE_SCREEN, &s);
+  return s;
+}
+
 /* A feed costs time in proportion to the number of matches (40 ms at 200,000),
  * and one is only needed after output, scrolling or resizing. Caller holds the
  * pane lock. */
 static bool feed(Pane *p) {
+  pane_assert_locked(p);
   GhosttyTerminalScrollbar view = { 0 };
   ghostty_terminal_get(p->term, GHOSTTY_TERMINAL_DATA_SCROLLBAR, &view);
   LONG seq = p->output_seq;
   if (find.fed && seq == find.fed_seq && view.offset == find.fed_offset && view.total == find.fed_rows &&
       p->cols == find.fed_cols && p->rows == find.fed_height)
     return true;
+  /* positions on one screen say nothing about the other */
+  if (find.current && active_screen(p) != find.screen) drop_current();
   if (ghostty_search_feed(find.search) != GHOSTTY_SUCCESS) return false;
   find.fed = true;
   find.fed_seq = seq;
@@ -141,11 +156,6 @@ static void refresh_counts(void) {
   find.index = index;
   find.busy = busy;
   app_redraw();
-}
-
-static void drop_current(void) {
-  if (find.current) ghostty_tracked_grid_ref_free(find.current);
-  find.current = NULL;
 }
 
 static void set_needle(void) {
@@ -214,6 +224,7 @@ static bool go_to(Pane *p, const GhosttyGridRef *ref) {
   GhosttyResult r = find.current ? ghostty_tracked_grid_ref_set(find.current, p->term, pt)
                                  : ghostty_terminal_grid_ref_track(p->term, pt, &find.current);
   if (r != GHOSTTY_SUCCESS) return false;
+  find.screen = active_screen(p);
   /* out of view, or under the bar in the top rows: bring it to the middle */
   int64_t row = (int64_t)c.y - (int64_t)view.offset;
   if (row < 3 || row >= (int64_t)view.len) {
@@ -322,6 +333,7 @@ bool find_pump(void) {
 /* Highlights for the visible rows. Caller holds the pane lock: matches are
  * only good until the terminal next changes. */
 int find_spans(Pane *p, Span *out, int cap) {
+  pane_assert_locked(p);
   if (find.pane != p->id || !find.len) return 0;
   if (!feed(p)) return 0;
   size_t count = fetch(GHOSTTY_SEARCH_DATA_VIEWPORT_MATCHES, &on_screen);

@@ -7,7 +7,10 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-#define GPU_ATLAS 2048   /* glyph atlas side in texels */
+/* The glyph atlas is a square texture that starts small and doubles when one
+ * screen needs more glyphs than it holds. */
+#define GPU_ATLAS_MIN 2048
+#define GPU_ATLAS_MAX 4096 /* 64 MB; Direct3D 10 hardware goes to 8192 */
 #define GPU_SOLID 0xFFFF /* as u: fill with the color instead of sampling */
 
 bool gpu_init(HWND hwnd);
@@ -29,6 +32,9 @@ bool gpu_end(const wchar_t *capture);
 bool gpu_present(void); /* at the next vertical blank */
 
 void gpu_atlas_upload(int x, int y, int w, int h, const uint32_t *bgra);
+int gpu_atlas_size(void); /* side in texels */
+/* Doubles the atlas, losing its contents. False when it is as large as it gets. */
+bool gpu_atlas_grow(void);
 void gpu_wait_idle(void);   /* blocks until the GPU finished; for benchmarks */
 void gpu_lose_device(void); /* for testing recovery */
 const char *gpu_name(void);

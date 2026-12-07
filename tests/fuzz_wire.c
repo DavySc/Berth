@@ -2,6 +2,7 @@
  * workspace. The first byte picks the target.
  *   cl /fsanitize=fuzzer /fsanitize=address tests\fuzz_wire.c src\wire.c ^
  *      src\workspace.c src\layout.c */
+#include "../src/layout.h"
 #include "../src/wire.h"
 #include "../src/workspace.h"
 #include <stdlib.h>
@@ -46,6 +47,7 @@ static void workspace(const uint8_t *data, size_t size) {
   for (int i = 0; i < count; i++) ids[i] = 1 + data[i] % 12 + i * 12;
   workspace_reconcile(&w, ids, count);
   for (int t = 0; t < w.ntabs; t++) {
+    if (!layout_check(&w.tab[t].layout)) abort();
     layout_arrange(&w.tab[t].layout, (Box){ 0, 0, 800, 600 }, 1);
     if (!layout_count(&w.tab[t].layout)) abort();
   }

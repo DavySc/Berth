@@ -1,5 +1,9 @@
-* text=auto
+# Line endings are LF in the repository and in the working tree, whatever
+# core.autocrlf says; cmd.exe wants CRLF in batch files.
+* text=auto eol=lf
 *.bat text eol=crlf
 *.dll binary
 *.exe binary
 *.lib binary
+# fuzzer inputs are bytes, not text
+tests/corpus/** binary

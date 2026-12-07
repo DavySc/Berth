@@ -7,6 +7,9 @@
 static GhosttyKeyEncoder encoder;
 static GhosttyKeyEvent event;
 static wchar_t pending_high; /* UTF-16 high surrogate waiting for its pair */
+/* Keys whose press berth kept to itself: their releases are not the program's
+ * business either (only the Kitty protocol reports releases). */
+static bool swallowed[256];
 
 bool input_init(void) {
   return ghostty_key_encoder_new(NULL, &encoder) == GHOSTTY_SUCCESS &&
@@ -81,9 +84,11 @@ static void before_typing(Pane *p) {
   ghostty_terminal_set(p->term, GHOSTTY_TERMINAL_OPT_SELECTION, NULL);
   pane_unlock(p);
   app.cursor_on = true;
+  app.blink_since = GetTickCount64();
 }
 
 static void encode_to_pane(Pane *p, const KeyPress *k) {
+  if (!k->release && k->vk < 256) swallowed[k->vk] = false;
   if (p->exited) {
     if (!k->release && k->vk == VK_RETURN) action_run(ACT_CLOSE_PANE);
     return;
@@ -116,6 +121,8 @@ static void encode_to_pane(Pane *p, const KeyPress *k) {
   ghostty_key_encoder_set_from_terminal(encoder, p->term);
   GhosttyResult r = ghostty_key_encoder_encode(encoder, event, out, sizeof out, &written);
   pane_unlock(p);
+  /* the event only borrows the text: do not leave it pointing at our stack */
+  ghostty_key_event_set_utf8(event, (GhosttyString){ NULL, 0 });
   if (r != GHOSTTY_SUCCESS || !written || written > sizeof out) return;
 
   bool modifier = k->vk == VK_SHIFT || k->vk == VK_CONTROL || k->vk == VK_MENU ||
@@ -256,7 +263,9 @@ void modes_check(void) {
 void input_key(const KeyPress *k) {
   modes_check();
   Pane *p = focused_pane();
+  if (!k->release && k->vk < 256) swallowed[k->vk] = true; /* until sent on */
   if (k->release) {
+    if (k->vk < 256 && swallowed[k->vk]) { swallowed[k->vk] = false; return; }
     /* only the Kitty protocol reports these */
     if (p && !app.palette.open && !in_mode()) encode_to_pane(p, k);
     return;
@@ -317,6 +326,31 @@ void input_text(const wchar_t *s, int n) {
   pane_write(p, utf8, (size_t)n8);
 }
 
+/* Mode 1004: tell a program when it gains or loses the keyboard. */
+static void report_focus(Pane *p, GhosttyFocusEvent what) {
+  if (!p || p->exited) return;
+  GhosttyTerminalModeConfig wanted = { .mode = GHOSTTY_MODE_FOCUS_EVENT };
+  pane_lock(p);
+  ghostty_terminal_get(p->term, GHOSTTY_TERMINAL_DATA_MODE, &wanted);
+  pane_unlock(p);
+  uint8_t out[8];
+  size_t n = 0;
+  if (wanted.value && ghostty_focus_encode(what, out, sizeof out, &n) == GHOSTTY_SUCCESS && n <= sizeof out)
+    pane_write(p, out, n);
+}
+
+/* Called once per turn of the main loop, which covers every way focus moves:
+ * the window, tabs, splits, closing a pane. */
+void input_focus_sync(void) {
+  static int told; /* the pane that last had the keyboard, 0: none */
+  Pane *now = app.focused && app.ntabs ? focused_pane() : NULL;
+  int id = now ? now->id : 0;
+  if (id == told) return;
+  report_focus(pane_by_id(told), GHOSTTY_FOCUS_LOST);
+  report_focus(now, GHOSTTY_FOCUS_GAINED);
+  told = id;
+}
+
 /* TranslateMessage has already queued the characters for this key press (it
  * knows about dead keys and AltGr), so take them from the queue. */
 static void take_chars(HWND h, UINT first, UINT last, KeyPress *k, bool *dead) {
@@ -342,6 +376,15 @@ bool input_message(HWND h, UINT m, WPARAM wp, LPARAM lp) {
       else take_chars(h, WM_CHAR, WM_DEADCHAR, &k, &dead);
       if (k.vk == VK_PROCESSKEY) return true; /* the IME is composing */
       if (dead && !k.ntext && !app.leader_pending) return true;
+      /* SendInput types a character beyond U+FFFF as two key presses */
+      if (k.ntext == 1 && IS_HIGH_SURROGATE(k.text[0])) { pending_high = k.text[0]; return true; }
+      if (k.ntext == 1 && IS_LOW_SURROGATE(k.text[0])) {
+        if (!pending_high) return true;
+        k.text[1] = k.text[0];
+        k.text[0] = pending_high;
+        k.ntext = 2;
+      }
+      pending_high = 0;
       if (app.set.hide_mouse && !is_modifier(k.vk)) SetCursor(NULL);
       if (k.vk == VK_CONTROL) app_redraw(); /* the address under the mouse lights up */
       input_key(&k);
@@ -446,6 +489,14 @@ bool input_copy(Pane *p) {
   return copied;
 }
 
+static bool bracketed(Pane *p) {
+  GhosttyTerminalModeConfig m = { .mode = GHOSTTY_MODE_BRACKETED_PASTE };
+  pane_lock(p);
+  ghostty_terminal_get(p->term, GHOSTTY_TERMINAL_DATA_MODE, &m);
+  pane_unlock(p);
+  return m.value;
+}
+
 void input_paste(Pane *p) {
   if (copy_pane() == p->id) copy_end(false);
   if (p->exited || !OpenClipboard(app.hwnd)) return;
@@ -473,25 +524,21 @@ void input_paste(Pane *p) {
   CloseClipboard();
   if (!text || !len) goto cleanup;
 
-  GhosttyTerminalModeConfig bracketed = { .mode = ghostty_mode_new(2004, false) };
-  pane_lock(p);
-  ghostty_terminal_get(p->term, GHOSTTY_TERMINAL_DATA_MODE, &bracketed);
-  pane_unlock(p);
-
-  if (app.set.paste_warn == PASTE_WARN_UNSAFE && !app.scripted && !ghostty_paste_is_safe(text, len)) {
-    /* with bracketed paste the shell will not run anything by itself */
-    if (!bracketed.value &&
-        MessageBoxW(app.hwnd, L"This text contains line breaks and the program may run them "
-                              L"immediately.\n\nPaste anyway?", L"berth", MB_YESNO | MB_ICONWARNING) != IDYES)
+  /* with bracketed paste the shell will not run anything by itself */
+  if (app.set.paste_warn == PASTE_WARN_UNSAFE && !app.scripted && !ghostty_paste_is_safe(text, len) &&
+      !bracketed(p)) {
+    int id = p->id;
+    if (app_ask(L"This text contains line breaks and the program may run them immediately.\n\nPaste anyway?",
+                MB_YESNO | MB_ICONWARNING) != IDYES)
       goto cleanup;
+    p = pane_by_id(id); /* its program may have ended while the dialog was up */
+    if (!p || p->exited) goto cleanup;
   }
-  int id = p->id; /* the pane may have closed while the dialog was open */
-  if (pane_by_id(id) != p) goto cleanup;
 
   size_t cap = len + 64, written = 0;
   out = malloc(cap);
   if (!out) goto cleanup;
-  if (ghostty_paste_encode(text, len, bracketed.value, out, cap, &written) == GHOSTTY_SUCCESS && written <= cap) {
+  if (ghostty_paste_encode(text, len, bracketed(p), out, cap, &written) == GHOSTTY_SUCCESS && written <= cap) {
     before_typing(p);
     pane_write(p, out, written);
   }

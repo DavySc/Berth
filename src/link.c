@@ -1,4 +1,5 @@
 #include "link.h"
+#include "check.h"
 #include <aclapi.h>
 #include <sddl.h>
 #include <stdio.h>
@@ -84,6 +85,7 @@ Link *link_new(HANDLE pipe) {
 bool link_send(Link *l, const WireMsg *m, const void *data, size_t len) {
   uint8_t head[WIRE_HEADER + WIRE_MAX_PAYLOAD_FIXED];
   size_t fixed = wire_fixed(m, head + WIRE_HEADER);
+  ASSERT(fixed <= WIRE_MAX_PAYLOAD_FIXED);
   if (len > WIRE_MAX_TO_VIEW - fixed) return false;
   wire_header(head, m->type, (uint32_t)(fixed + len));
   size_t total = WIRE_HEADER + fixed + len;
@@ -101,6 +103,7 @@ bool link_send(Link *l, const WireMsg *m, const void *data, size_t len) {
     memcpy(l->q + l->qlen, head, WIRE_HEADER + fixed);
     if (len) memcpy(l->q + l->qlen + WIRE_HEADER + fixed, data, len);
     l->qlen += total;
+    ASSERT(l->qlen <= l->qcap && l->qcap <= 2 * QUEUE_MAX);
     WakeConditionVariable(&l->more);
   }
   LeaveCriticalSection(&l->lock);
@@ -241,7 +244,7 @@ HANDLE link_listen(const wchar_t *name, bool first) {
                             PIPE_UNLIMITED_INSTANCES, 1u << 20, 1u << 20, 0, &sa);
     LocalFree(sd);
   }
-  return pipe;
+  return pipe == INVALID_HANDLE_VALUE ? NULL : pipe;
 }
 
 HANDLE link_connect(const wchar_t *name) {

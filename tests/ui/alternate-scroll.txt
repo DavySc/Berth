@@ -1,0 +1,11 @@
+# The wheel sends arrows on the alternate screen, unless mode 1007 is off.
+wait 800
+expect >
+feed \e[?1049h
+forget
+wheel 1
+sent \e[A\e[A\e[A
+feed \e[?1007l
+forget
+wheel -1
+sent

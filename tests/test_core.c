@@ -234,7 +234,7 @@ static void test_wire(void) {
 
   WireMsg in = { .type = MSG_NEW, .id = 7, .cols = 120, .rows = 30, .cell_w = 9, .cell_h = 18 }, out;
   size_t n = wire_fixed(&in, buf);
-  memcpy(buf + n, "c m d ", 6);
+  memcpy(buf + n, "c\0m\0d\0", 6);
   CHECK(wire_parse(MSG_NEW, buf, n + 6, &out));
   CHECK(out.id == 7 && out.cols == 120 && out.cell_h == 18 && out.len == 6);
   CHECK(!wire_parse(MSG_NEW, buf, n + 5, &out)); /* half a character */
@@ -312,7 +312,26 @@ static void test_workspace(void) {
   CHECK(!workspace_parse(&b, text, m));
 }
 
+/* layout_check is what the assertions rely on: it must notice damage. */
+static void test_layout_check(void) {
+  Layout good, bad;
+  layout_init(&good, 1);
+  CHECK(layout_check(&good));
+  CHECK(layout_split(&good, 1, 2, true) && layout_split(&good, 2, 3, false));
+  CHECK(layout_check(&good));
+  int root = good.root, a = good.node[root].a, b = good.node[root].b;
+  bad = good; bad.node[a].parent = b;       CHECK(!layout_check(&bad)); /* wrong parent */
+  bad = good; bad.node[root].b = a;         CHECK(!layout_check(&bad)); /* shared child */
+  bad = good; bad.node[root].a = root;      CHECK(!layout_check(&bad)); /* a cycle */
+  bad = good; bad.node[root].ratio = 1.5f;  CHECK(!layout_check(&bad));
+  bad = good; bad.node[a].used = false;     CHECK(!layout_check(&bad));
+  bad = good; bad.root = -1;                CHECK(!layout_check(&bad)); /* orphans */
+  CHECK(layout_remove(&good, 2) && layout_remove(&good, 3));
+  CHECK(layout_remove(&good, 1) == 0 && layout_check(&good));
+}
+
 int main(void) {
+  test_layout_check();
   test_status();
   test_text();
   test_layout();

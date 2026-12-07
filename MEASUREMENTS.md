@@ -50,6 +50,11 @@ No compositor was running, so presents were not paced to a display. Redo with
 The latency includes the ConPTY round trip. It excludes the compositor, scanout
 and the keyboard, so it is not key-to-pixel latency.
 
+**What these latency numbers cannot see:** the clock stops at the first frame
+presented after the *first* chunk of output. If an echo arrives in two chunks and
+the second misses that frame, the delay is not counted. Not yet re-measured with
+a test that waits for the echoed character itself.
+
 ## Memory and idle, visible window, one cmd pane
 | Renderer | Working set | Private | CPU in 6 idle seconds |
 | --- | --- | --- | --- |

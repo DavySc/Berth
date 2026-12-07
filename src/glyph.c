@@ -3,11 +3,13 @@
  * Windows program. Block and line characters are drawn here too, so they join
  * up exactly at any line height. */
 #include "berth.h"
+#include "check.h"
 #include "glyph.h"
 #include "gpu.h"
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
+#include <usp10.h>
 
 /* ------------------------------------------------------------------ fonts */
 static const char *const font_candidates[] = {
@@ -19,14 +21,17 @@ static const char *const font_candidates[] = {
 static const char *installed[NCANDIDATES];
 static int ninstalled;
 
-static const wchar_t *const fallback_faces[] = { L"Segoe UI Symbol", L"Segoe UI Emoji", L"MS Gothic", L"Malgun Gothic" };
+/* tried in this order; MS Gothic is CJK, SimSun-ExtB the rarer CJK beyond U+FFFF */
+static const wchar_t *const fallback_faces[] = { L"Segoe UI Symbol", L"Segoe UI Emoji", L"MS Gothic", L"Malgun Gothic",
+                                                 L"SimSun-ExtB" };
+enum { FALLBACK_EMOJI = 1 };
 #define NFALLBACK ((int)(sizeof fallback_faces / sizeof fallback_faces[0]))
 
 static HFONT fonts[4]; /* bit 0 bold, bit 1 italic */
 static HFONT fallbacks[NFALLBACK];
 static HFONT ui_fonts[2];
 static int text_dy, underline_y, ui_height;
-static uint8_t glyph_font[65536]; /* 0 unknown, 1 primary, 2+n fallback n */
+static uint8_t glyph_font[65536]; /* BMP only: 0 unknown, 1 primary, 2+n fallback n */
 
 /* the rasterizer's canvas: white on black, so each channel is a coverage */
 static HDC rdc;
@@ -143,10 +148,35 @@ void render_update_fonts(void) {
   glyph_reset();
 }
 
+/* Does `font` have a character beyond U+FFFF? GetGlyphIndices only knows the
+ * BMP; Uniscribe shapes the surrogate pair and gives glyph 0 when it cannot. */
+static bool has_supplementary(HFONT font, uint32_t cp) {
+  wchar_t pair[2] = { (wchar_t)(0xD800 + ((cp - 0x10000) >> 10)), (wchar_t)(0xDC00 + ((cp - 0x10000) & 0x3FF)) };
+  HGDIOBJ old = SelectObject(rdc, font);
+  SCRIPT_CACHE cache = NULL;
+  SCRIPT_ITEM items[3]; /* one run and the terminator, with room to spare */
+  SCRIPT_VISATTR attrs[4];
+  WORD glyphs[4] = { 0 }, clusters[2];
+  int nitems = 0, nglyphs = 0;
+  bool has = SUCCEEDED(ScriptItemize(pair, 2, 2, NULL, NULL, items, &nitems)) &&
+             SUCCEEDED(ScriptShape(rdc, &cache, pair, 2, 4, &items[0].a, glyphs, clusters, attrs, &nglyphs)) &&
+             nglyphs > 0 && glyphs[0] != 0;
+  (void)ScriptFreeCache(&cache); /* cannot fail for a cache it filled */
+  SelectObject(rdc, old);
+  return has;
+}
+
 /* Which font can draw this character: 0 primary, 1+n fallback n. */
 static int font_for(uint32_t cp) {
   if (cp < 0x80) return 0;
-  if (cp >= 0x10000) return cp >= 0x20000 ? 3 : 2; /* CJK ext, else emoji */
+  if (cp >= 0x10000) { /* rare enough to ask each time a glyph is rasterized */
+    if (has_supplementary(fonts[0], cp)) return 0;
+    bool pictograph = cp >= 0x1F000 && cp <= 0x1FAFF;
+    if (pictograph && has_supplementary(fallbacks[FALLBACK_EMOJI], cp)) return 1 + FALLBACK_EMOJI;
+    for (int i = 0; i < NFALLBACK; i++)
+      if (has_supplementary(fallbacks[i], cp)) return 1 + i;
+    return 0;
+  }
   if (!glyph_font[cp]) {
     wchar_t c = (wchar_t)cp;
     WORD gi = 0xFFFF;
@@ -314,6 +344,8 @@ static bool draw_box(uint32_t cp, int x, int y, int w, int h) {
 enum { KIND_CELL, KIND_UI, KIND_DOT };
 #define MAX_CPS 12
 #define SLOTS 16384 /* power of two */
+static_assert((SLOTS & (SLOTS - 1)) == 0, "lookup masks with SLOTS - 1");
+static_assert(MAX_CPS <= 15, "the tag has four bits for the count");
 
 typedef struct {
   uint32_t tag; /* kind, style, cells, count; 0 means empty */
@@ -338,11 +370,12 @@ void glyph_reset(void) {
 }
 
 static bool atlas_place(int w, int h, int *x, int *y) {
-  if (shelf_x + w > GPU_ATLAS) {
+  int side = gpu_atlas_size();
+  if (shelf_x + w > side) {
     shelf_y += shelf_h;
     shelf_x = shelf_h = 0;
   }
-  if (w > GPU_ATLAS || shelf_y + h > GPU_ATLAS) return false;
+  if (w > side || shelf_y + h > side) return false;
   *x = shelf_x;
   *y = shelf_y;
   shelf_x += w;

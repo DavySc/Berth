@@ -14,8 +14,30 @@ your verdicts in [PREFERENCES.md](PREFERENCES.md).
 .\build\berth.exe
 ```
 
-Needs Visual Studio with the C++ workload. `build.bat test` also runs the unit tests.
-`check-screen.bat` measures frame pacing and latency on your screen.
+Needs Visual Studio with the C++ workload. `check-screen.bat` measures frame
+pacing and latency on your screen.
+
+## Check
+
+```powershell
+.\build.bat check
+```
+
+Everything, in about eight minutes; needs Python. Name stages to run only those,
+for example `.\build.bat check unit ui`.
+
+| Stage | What it does | Code |
+| --- | --- | --- |
+| `vendor` | the checked-in binaries are the ones recorded | `vendor/SHA256SUMS` |
+| `unit` | pure logic, release and AddressSanitizer | `tests/test_core.c` |
+| `analyze` | MSVC static analysis | |
+| `fuzz` | the settings, message and text parsers | `tests/fuzz_*.c`, `tests/corpus` |
+| `ui` | scripted hidden windows, release and AddressSanitizer | `tests/ui/*.txt`; commands at the top of `src/script.c` |
+| `lines` | screenshots read back: dividers and box characters join | `tests/check_lines.py` |
+| `sessions` | reattaching, ending, floods, who may open the pipe | `tests/sessions.py` |
+
+The tests start their own sessions and leave yours alone. `build.bat test` runs
+only the unit tests.
 
 ## Sessions
 
@@ -125,6 +147,7 @@ text** (`plain_links`) turns plain addresses off.
 | `src/main.c` | window, tabs, splits, commands, settings file |
 | `src/settings.c` | one table drives the palette and the config file |
 | `src/layout.c`, `src/status.c`, `src/workspace.c` | pure logic: split tree, OSC 7501 records, saved layout |
+| `src/check.h` | `ASSERT`: what must never happen, checked in every build |
 
 ## Not here (on purpose)
 
