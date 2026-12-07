@@ -210,7 +210,7 @@ bool gpu_ready(void) {
   return g.dev || create_all();
 }
 
-void gpu_quad(int x, int y, int w, int h, int u, int v, uint32_t color) {
+static void push(int x, int y, int w, int h, int u, int v, uint32_t color) {
   if (w <= 0 || h <= 0 || x > 32000 || y > 32000 || x < -32000 || y < -32000) return;
   if (nquads == quad_capacity) {
     unsigned cap = quad_capacity ? quad_capacity * 2 : 4096;
@@ -226,7 +226,23 @@ void gpu_quad(int x, int y, int w, int h, int u, int v, uint32_t color) {
   q->h = (int16_t)(h > 32000 ? 32000 : h);
   q->u = (uint16_t)u;
   q->v = (uint16_t)v;
-  q->color = color | 0xFF000000u;
+  q->color = color;
+}
+
+void gpu_quad(int x, int y, int w, int h, int u, int v, uint32_t color) {
+  push(x, y, w, h, u, v, color | 0xFF000000u);
+}
+
+static int clamp255(int v) { return v < 0 ? 0 : v > 255 ? 255 : v; }
+
+void gpu_round(int x, int y, int w, int h, int radius, int blur, uint32_t color, int alpha) {
+  if (w <= 0 || h <= 0) return;
+  int most = (w < h ? w : h) / 2;
+  if (radius > most) radius = most;
+  radius = clamp255(radius);
+  blur = clamp255(blur);
+  push(x - blur, y - blur, w + 2 * blur, h + 2 * blur, 0xFFFE, radius | blur << 8,
+       (color & 0xFFFFFFu) | (uint32_t)clamp255(alpha) << 24);
 }
 
 static bool upload_instances(void) {

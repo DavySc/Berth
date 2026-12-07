@@ -282,10 +282,19 @@ static void button_up(GhosttyMouseButton button, int x, int y) {
   }
 }
 
+/* Redraws when the mouse moves onto or off something that lights up. */
+static void hover(int x, int y) {
+  int before = render_hover_at(app.hover.x, app.hover.y);
+  app.hover.x = x;
+  app.hover.y = y;
+  if (render_hover_at(x, y) != before) app_redraw();
+}
+
 static void moved(int x, int y) {
   last_pos.x = x;
   last_pos.y = y;
   if (app.palette.open) return;
+  hover(x, y);
   if (drag == DRAG_DIVIDER) {
     layout_drag_divider(&cur_tab()->layout, drag_node, x, y);
     app_relayout();
@@ -368,7 +377,13 @@ bool mouse_message(HWND h, UINT m, WPARAM wp, LPARAM lp) {
     case WM_LBUTTONUP: button_up(GHOSTTY_MOUSE_BUTTON_LEFT, x, y); return true;
     case WM_MBUTTONUP: button_up(GHOSTTY_MOUSE_BUTTON_MIDDLE, x, y); return true;
     case WM_RBUTTONUP: button_up(GHOSTTY_MOUSE_BUTTON_RIGHT, x, y); return true;
-    case WM_MOUSEMOVE: moved(x, y); return true;
+    case WM_MOUSEMOVE: {
+      TRACKMOUSEEVENT leave = { sizeof leave, TME_LEAVE, h, 0 };
+      TrackMouseEvent(&leave);
+      moved(x, y);
+      return true;
+    }
+    case WM_MOUSELEAVE: hover(-1, -1); return true;
     case WM_MOUSEWHEEL: wheel(h, wp, lp); return true;
     case WM_CAPTURECHANGED: drag = DRAG_NONE; return true;
     default: return false;

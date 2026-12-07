@@ -10,6 +10,8 @@ LIST(c_aa, "cleartype", "grayscale", "none");
 LIST(c_bold, "bold-font", "bright-color", "both");
 LIST(c_box, "builtin", "font");
 LIST(c_chrome, "uniform", "shaded");
+LIST(c_style, "soft", "flat");
+LIST(c_line, "off", "on", "card");
 LIST(c_titlebar, "match-theme", "dark", "system");
 LIST(c_cursor, "block", "bar", "underline", "hollow");
 LIST(c_onoff, "off", "on");
@@ -53,6 +55,7 @@ static SettingDef defs[] = {
   NUM(opacity, "Look", "Window opacity (%)", 50, 100, 5, 100),
   CH(titlebar, "Look", "Title bar", c_titlebar, TITLE_THEME),
   CH(chrome, "Look", "Tab and status bar color", c_chrome, CHROME_UNIFORM),
+  CH(ui_style, "Look", "Tabs and panels", c_style, STYLE_SOFT),
 
   CH(cursor_style, "Cursor", "Cursor shape", c_cursor, CUR_BLOCK),
   CH(cursor_blink, "Cursor", "Cursor blink", c_onoff, 0),
@@ -60,7 +63,7 @@ static SettingDef defs[] = {
   CH(tab_bar, "Layout", "Tab bar position", c_tabbar, TABS_TOP),
   CH(tab_single, "Layout", "Tab bar with one tab", c_single, SINGLE_SHOW),
   CH(tab_label, "Layout", "Tab label", c_label, LABEL_NUMBER_TITLE),
-  CH(tab_line, "Layout", "Line between tabs and terminal", c_onoff, 1),
+  CH(tab_line, "Layout", "Line between tabs and terminal", c_line, LINE_ON),
   CH(tab_close, "Layout", "Close button on tabs", c_onoff, 1),
   CH(divider, "Layout", "Split divider", c_divider, DIVIDER_LINE),
   CH(inactive_dim, "Layout", "Dim unfocused panes", c_dim, DIM_SUBTLE),
@@ -271,6 +274,7 @@ static const Pair p_wt[] = {
 static const Pair p_tmux[] = {
   { "theme", "gruvbox-dark" }, { "padding", "2" }, { "tab_bar", "bottom" }, { "tab_label", "number-title" },
   { "status_bar", "on" }, { "keys", "leader-ctrl-b" }, { "copy_on_select", "on" }, { "divider", "line" },
+  { "ui_style", "flat" },
   { "inactive_dim", "off" }, { "focus_border", "on" }, { "cursor_blink", "off" }, { "scrollbar", "off" },
   { "line_height", "100" }, { NULL, NULL } };
 static const Pair p_agents[] = {

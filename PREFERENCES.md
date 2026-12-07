@@ -27,7 +27,8 @@ For each: **choice**, **how much it matters** (must / nice / skip), **why**.
 | Question | Choice | Matters | Why / notes |
 | --- | --- | --- | --- |
 | Tabs at all? Where? Hidden with one tab? | | | |
-| Line between the tabs and the terminal | yes, a thin one | | |
+| Line between the tabs and the terminal | yes, a thin one, all the way down (or `card`?) | | |
+| Rounded and raised (`soft`) or plain (`flat`) | not flat | | flat felt unnecessarily plain; Linear, Tiimo, Ghostty as references |
 | Splits at all, or leave that to the window manager or tmux? | | | |
 | How to tell which pane has focus (dim / border / nothing) | | | |
 | Status bar | | | |

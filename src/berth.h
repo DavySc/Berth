@@ -115,6 +115,7 @@ typedef struct {
   bool scripted;      /* automation: no dialogs, no real window */
   bool dirty;         /* the picture is out of date */
   bool modal;         /* Windows runs its own loop (resizing, a menu) */
+  POINT hover;        /* the mouse in client pixels, (-1, -1) when away */
 } App;
 
 extern App app;
@@ -131,6 +132,7 @@ void app_change_setting(int i, int dir);
 Box app_pane_area(void);
 Box app_tabbar_box(void);         /* w == 0 when hidden */
 Box app_statusbar_box(void);
+Box app_card_box(void);           /* the outline around the terminal, w == 0 without */
 int app_scale(int px);            /* DPI scaling */
 
 /* ------------------------------------------------------------------ actions */
@@ -188,7 +190,12 @@ RenderStats render_stats(bool reset);
 int render_tab_at(int x, int y);              /* tab index, ntabs for "+", or -1 */
 int render_tab_close_at(int x, int y);        /* tab whose close button this is, or -1 */
 bool render_settings_hint_at(int x, int y);   /* the status bar's "settings" */
+int render_hover_at(int x, int y);            /* changes when the highlight should */
 void draw_fill(int x, int y, int w, int h, COLORREF c);
+void draw_round(Box b, int radius, COLORREF c);
+void draw_panel(Box b, int radius, COLORREF fill, COLORREF edge);
+void draw_shadow(Box b, int radius, int blur, COLORREF bg); /* under a raised panel */
+int draw_keycap(int right, int mid_y, const wchar_t *keys, COLORREF base, COLORREF fg); /* width */
 void draw_label(Box r, const wchar_t *s, bool bold, COLORREF c, Align align);
 
 /* ------------------------------------------------------------------ palette.c */

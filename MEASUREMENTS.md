@@ -23,6 +23,20 @@ For scale: one refresh is 16.7 ms at 60 Hz and 2.8 ms at 360 Hz.
 First sight of a glyph costs more: a screen of about 1000 new CJK characters
 took roughly 300 ms the first time and 55 ms with GDI's own font cache warm.
 
+## Frame cost of the rounded look
+`bench 500`, hidden window, one cmd pane showing a directory listing, 107 columns,
+before and after the change on the same day. D3D11 total, including the GPU.
+
+| View | Flat only (before) | `soft` (default) |
+| --- | --- | --- |
+| Terminal | 1.02 to 1.11 ms | 1.04 to 1.15 ms |
+| Settings panel open | 1.24 to 1.26 ms | 1.30 to 1.31 ms |
+| CPU p50, terminal | 0.10 to 0.12 ms | 0.10 to 0.11 ms |
+
+First batch of each run left out (warm-up). The absolute numbers are higher than
+in the table above, which was taken in another session; compare within a table.
+The `soft` grid has one row less because its tab bar is taller.
+
 ## Visible window, **taken with the screen locked**
 No compositor was running, so presents were not paced to a display. Redo with
 `check-screen.bat`.

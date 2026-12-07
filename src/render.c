@@ -21,6 +21,22 @@ static COLORREF mix(COLORREF a, COLORREF b, int t) {
 /* ------------------------------------------------------------------ canvas */
 void draw_fill(int x, int y, int w, int h, COLORREF c) { gpu_quad(x, y, w, h, GPU_SOLID, 0, c); }
 
+static int hairline(void) { return app_scale(1) > 0 ? app_scale(1) : 1; }
+
+void draw_round(Box b, int radius, COLORREF c) { gpu_round(b.x, b.y, b.w, b.h, radius, 0, c, 255); }
+
+void draw_panel(Box b, int radius, COLORREF fill, COLORREF edge) {
+  int t = hairline();
+  draw_round(b, radius, edge);
+  draw_round((Box){ b.x + t, b.y + t, b.w - 2 * t, b.h - 2 * t }, radius - t, fill);
+}
+
+void draw_shadow(Box b, int radius, int blur, COLORREF bg) {
+  /* a light theme needs much less to read as depth */
+  int alpha = GetRValue(bg) + GetGValue(bg) + GetBValue(bg) > 384 ? 45 : 130;
+  gpu_round(b.x, b.y + blur / 3, b.w, b.h, radius, blur, RGB(0, 0, 0), alpha);
+}
+
 static void draw_frame(Box b, int t, COLORREF c) {
   draw_fill(b.x, b.y, b.w, t, c);
   draw_fill(b.x, b.y + b.h - t, b.w, t, c);
@@ -71,6 +87,14 @@ void draw_label(Box r, const wchar_t *s, bool bold, COLORREF c, Align align) {
     if (w < r.w) x += align == ALIGN_RIGHT ? r.w - w : (r.w - w) / 2;
   }
   draw_text(x, r.y + (r.h - glyph_ui_height()) / 2, r.w, s, bold, c);
+}
+
+int draw_keycap(int right, int mid_y, const wchar_t *keys, COLORREF base, COLORREF fg) {
+  int w = text_width(keys, false) + app_scale(12), h = glyph_ui_height() + app_scale(2);
+  Box b = { right - w, mid_y - h / 2, w, h };
+  draw_panel(b, app_scale(5), mix(base, fg, 8), mix(base, fg, 18));
+  draw_label(b, keys, false, mix(fg, base, 25), ALIGN_CENTER);
+  return w;
 }
 
 /* ------------------------------------------------------------------ pane */
@@ -312,7 +336,7 @@ static int ntab_rects;
 static Box close_rects[MAX_TABS]; /* w == 0: that tab has no button */
 static Box settings_hint;
 
-static void tab_title(int i, wchar_t *out, int cap) {
+static void tab_name(int i, wchar_t *out, int cap) {
   wchar_t title[256] = L"";
   Pane *p = pane_by_id(app.tab[i].focus);
   if (p) {
@@ -326,9 +350,7 @@ static void tab_title(int i, wchar_t *out, int cap) {
   if (!name[0]) name = L"shell";
   size_t len = wcslen(name);
   if (len > 4 && _wcsicmp(name + len - 4, L".exe") == 0) title[(name - title) + len - 4] = 0;
-  if (app.set.tab_label == LABEL_NUMBER) _snwprintf_s(out, (size_t)cap, _TRUNCATE, L"%d", i + 1);
-  else if (app.set.tab_label == LABEL_NUMBER_TITLE) _snwprintf_s(out, (size_t)cap, _TRUNCATE, L"%d  %ls", i + 1, name);
-  else _snwprintf_s(out, (size_t)cap, _TRUNCATE, L"%ls", name);
+  _snwprintf_s(out, (size_t)cap, _TRUNCATE, L"%ls", name);
 }
 
 /* The tab and status bars: the terminal's own color unless asked otherwise. */
@@ -336,93 +358,208 @@ static COLORREF chrome_color(const Theme *th) {
   return app.set.chrome == CHROME_SHADED ? mix(cref(th->bg), cref(th->fg), 7) : cref(th->bg);
 }
 
+static bool box_has(Box r, int x, int y) { return x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h; }
+
+/* The colors of one tab bar frame. */
+typedef struct { COLORREF base, fg, muted, raised, edge, hover, press; } Ink;
+
+static Ink chrome_ink(const Theme *th) {
+  COLORREF base = chrome_color(th), fg = cref(th->fg);
+  Ink k = { base, fg, mix(fg, base, 38), mix(base, fg, 10), mix(base, fg, 17), mix(base, fg, 5), mix(base, fg, 20) };
+  return k;
+}
+
+/* Where tab i is, the "+" being i == ntabs. The whole cell takes clicks. */
+static Box tab_cell(Box bar, int i) {
+  bool soft = app.set.ui_style == STYLE_SOFT;
+  int pad = soft ? app_scale(6) : 0;
+  if (app.set.tab_bar == TABS_LEFT) {
+    bool two_lines = app.set.status_style == SSTYLE_WORD;
+    int row = app_scale(soft ? (two_lines ? 52 : 36) : (two_lines ? 46 : 30));
+    return (Box){ bar.x, bar.y + pad + i * row, bar.w, row };
+  }
+  int plus = app_scale(32);
+  int width = (bar.w - plus - 2 * pad) / (app.ntabs > 0 ? app.ntabs : 1);
+  if (width > app_scale(220)) width = app_scale(220);
+  if (width < 1) width = 1;
+  return (Box){ bar.x + pad + i * width, bar.y, i == app.ntabs ? plus : width, bar.h };
+}
+
+/* The rounded shape drawn inside a cell. */
+static Box tab_pill(Box r) {
+  if (app.set.tab_bar == TABS_LEFT)
+    return (Box){ r.x + app_scale(8), r.y + app_scale(2), r.w - app_scale(16), r.h - app_scale(4) };
+  return (Box){ r.x + app_scale(2), r.y + app_scale(5), r.w - app_scale(4), r.h - app_scale(10) };
+}
+
+static void draw_tab_soft(const Theme *th, const Ink *k, int i, Box r) {
+  bool vertical = app.set.tab_bar == TABS_LEFT;
+  bool active = i == app.cur;
+  bool over = !app.palette.open && box_has(r, app.hover.x, app.hover.y);
+  Box pill = tab_pill(r);
+  int radius = app_scale(7);
+  if (active) {
+    draw_shadow(pill, radius, app_scale(5), k->base);
+    draw_panel(pill, radius, k->raised, k->edge);
+  } else if (over) {
+    draw_round(pill, radius, k->hover);
+  }
+  COLORREF under = active ? k->raised : over ? k->hover : k->base;
+
+  Summary s = tab_summary(&app.tab[i]);
+  bool two_lines = vertical && app.set.status_style == SSTYLE_WORD;
+  Box top = pill; /* the title's share of the tab */
+  if (two_lines && s.state != ST_NONE) top.h = pill.h / 2 + app_scale(3);
+  int x = pill.x + app_scale(8), right = pill.x + pill.w - app_scale(6);
+
+  if (app.set.tab_label != LABEL_TITLE) {
+    int d = app_scale(18);
+    Box badge = { x, top.y + (top.h - d) / 2, d, d };
+    wchar_t number[8];
+    _snwprintf_s(number, 8, _TRUNCATE, L"%d", i + 1);
+    draw_round(badge, app_scale(5), active ? cref(th->accent) : mix(under, k->fg, 11));
+    draw_label(badge, number, true, active ? cref(th->bg) : k->muted, ALIGN_CENTER);
+    x += d + app_scale(8);
+  }
+
+  /* the button keeps its room when hidden, so nothing moves under the mouse */
+  int close = app.set.tab_close && r.w >= app_scale(64) ? app_scale(20) : 0;
+  if (close && (active || over)) {
+    Box b = { right - close, top.y + (top.h - close) / 2, close, close };
+    close_rects[i] = b;
+    bool on = box_has(b, app.hover.x, app.hover.y);
+    if (on) draw_round(b, app_scale(5), k->press);
+    draw_label(b, L"\x00D7", false, on ? k->fg : k->muted, ALIGN_CENTER);
+  }
+  right -= close;
+
+  if (two_lines && s.state != ST_NONE) {
+    wchar_t word[48];
+    state_word(&s, word, 48);
+    draw_text(x, pill.y + top.h - app_scale(3), pill.x + pill.w - x - app_scale(6), word, false,
+              state_color(th, s.state));
+  } else {
+    int used = draw_indicator(th, &s, right - app_scale(2), top.y + top.h / 2);
+    if (used) right -= used + app_scale(8);
+  }
+  if (app.set.tab_label != LABEL_NUMBER) {
+    wchar_t name[256];
+    tab_name(i, name, 256);
+    draw_label((Box){ x, top.y, right - x, top.h }, name, active || s.unseen,
+               active || over ? k->fg : k->muted, ALIGN_LEFT);
+  }
+}
+
+static void draw_plus_soft(const Ink *k, Box r) {
+  bool vertical = app.set.tab_bar == TABS_LEFT;
+  bool over = !app.palette.open && box_has(r, app.hover.x, app.hover.y);
+  Box pill = tab_pill(r);
+  if (over) draw_round(pill, app_scale(7), k->hover);
+  COLORREF c = over ? k->fg : k->muted;
+  if (!vertical) {
+    draw_label(pill, L"+", false, c, ALIGN_CENTER);
+    return;
+  }
+  /* lined up with the badges and titles above it */
+  Box sign = { pill.x + app_scale(8), pill.y, app_scale(18), pill.h };
+  draw_label(sign, L"+", false, c, ALIGN_CENTER);
+  int x = sign.x + sign.w + app_scale(8);
+  draw_label((Box){ x, pill.y, pill.x + pill.w - x, pill.h }, L"New tab", false, c, ALIGN_LEFT);
+}
+
+static void draw_tab_flat(const Theme *th, int i, Box r) {
+  COLORREF bg = cref(th->bg), fg = cref(th->fg), muted = mix(fg, bg, 35);
+  bool vertical = app.set.tab_bar == TABS_LEFT;
+  bool two_lines = vertical && app.set.status_style == SSTYLE_WORD;
+  bool active = i == app.cur;
+  if (active) {
+    draw_fill(r.x, r.y, r.w, r.h, bg);
+    int t = app_scale(2);
+    if (vertical) draw_fill(r.x, r.y, t, r.h, cref(th->accent));
+    else if (app.set.tab_bar == TABS_TOP) draw_fill(r.x, r.y, r.w, t, cref(th->accent));
+    else draw_fill(r.x, r.y + r.h - t, r.w, t, cref(th->accent));
+  }
+  Summary s = tab_summary(&app.tab[i]);
+  int used = 0;
+  Box top = r; /* the title's share of the tab */
+  /* a very narrow tab keeps its whole width for clicking on */
+  int close = app.set.tab_close && r.w >= app_scale(64) ? app_scale(20) : 0;
+  if (two_lines && s.state != ST_NONE) {
+    wchar_t word[48];
+    state_word(&s, word, 48);
+    top.h = r.h / 2 + app_scale(3);
+    draw_text(r.x + app_scale(12), r.y + top.h - app_scale(2), r.w - app_scale(16), word, false,
+              state_color(th, s.state));
+  } else {
+    used = draw_indicator(th, &s, r.x + r.w - app_scale(10) - close, r.y + r.h / 2);
+  }
+  if (close) {
+    Box x = { r.x + r.w - close - app_scale(4), top.y, close, top.h };
+    close_rects[i] = x;
+    draw_label(x, L"\x00D7", false, muted, ALIGN_CENTER);
+    used += close;
+  }
+  wchar_t name[256], title[280];
+  tab_name(i, name, 256);
+  if (app.set.tab_label == LABEL_NUMBER) _snwprintf_s(title, 280, _TRUNCATE, L"%d", i + 1);
+  else if (app.set.tab_label == LABEL_NUMBER_TITLE) _snwprintf_s(title, 280, _TRUNCATE, L"%d  %ls", i + 1, name);
+  else wcscpy_s(title, 280, name);
+  draw_label((Box){ r.x + app_scale(12), top.y, r.w - app_scale(28) - used, top.h }, title,
+             active || s.unseen, active ? fg : muted, ALIGN_LEFT);
+}
+
 static void draw_tabbar(const Theme *th) {
   Box bar = app_tabbar_box();
   ntab_rects = 0;
   if (bar.w <= 0 || bar.h <= 0) return;
-  COLORREF bg = cref(th->bg), fg = cref(th->fg), muted = mix(fg, bg, 35);
-  draw_fill(bar.x, bar.y, bar.w, bar.h, chrome_color(th));
-
+  Ink k = chrome_ink(th);
+  draw_fill(bar.x, bar.y, bar.w, bar.h, k.base);
+  bool soft = app.set.ui_style == STYLE_SOFT;
   bool vertical = app.set.tab_bar == TABS_LEFT;
-  int plus = app_scale(32);
-  bool two_lines = vertical && app.set.status_style == SSTYLE_WORD;
-  int row = app_scale(two_lines ? 46 : 30);
-  int width = vertical ? bar.w : (bar.w - plus) / (app.ntabs > 0 ? app.ntabs : 1);
-  if (!vertical && width > app_scale(220)) width = app_scale(220);
-  if (!vertical && width < 1) width = 1;
 
   for (int i = 0; i <= app.ntabs; i++) {
-    Box r;
-    if (vertical) r = (Box){ bar.x, bar.y + i * row, bar.w, row };
-    else r = (Box){ bar.x + i * width, bar.y, i == app.ntabs ? plus : width, bar.h };
+    Box r = tab_cell(bar, i);
     tab_rects[ntab_rects++] = r;
     if (i < MAX_TABS) close_rects[i] = (Box){ 0 };
-    if (i == app.ntabs) {
-      draw_label((Box){ r.x, r.y, vertical ? plus : r.w, r.h }, L"+", false, muted, ALIGN_CENTER);
-      break;
-    }
-    bool active = i == app.cur;
-    if (active) {
-      draw_fill(r.x, r.y, r.w, r.h, bg);
-      int t = app_scale(2);
-      if (vertical) draw_fill(r.x, r.y, t, r.h, cref(th->accent));
-      else if (app.set.tab_bar == TABS_TOP) draw_fill(r.x, r.y, r.w, t, cref(th->accent));
-      else draw_fill(r.x, r.y + r.h - t, r.w, t, cref(th->accent));
-    }
-    Summary s = tab_summary(&app.tab[i]);
-    int used = 0;
-    Box top = r; /* the title's share of the tab */
-    /* a very narrow tab keeps its whole width for clicking on */
-    int close = app.set.tab_close && r.w >= app_scale(64) ? app_scale(20) : 0;
-    if (two_lines && s.state != ST_NONE) {
-      wchar_t word[48];
-      state_word(&s, word, 48);
-      top.h = r.h / 2 + app_scale(3);
-      draw_text(r.x + app_scale(12), r.y + top.h - app_scale(2), r.w - app_scale(16), word, false,
-                state_color(th, s.state));
+    if (i < app.ntabs) {
+      if (soft) draw_tab_soft(th, &k, i, r);
+      else draw_tab_flat(th, i, r);
+    } else if (soft) {
+      draw_plus_soft(&k, r);
     } else {
-      used = draw_indicator(th, &s, r.x + r.w - app_scale(10) - close, r.y + r.h / 2);
+      if (vertical) r.w = app_scale(32);
+      draw_label(r, L"+", false, mix(cref(th->fg), cref(th->bg), 35), ALIGN_CENTER);
     }
-    if (close) {
-      Box x = { r.x + r.w - close - app_scale(4), top.y, close, top.h };
-      close_rects[i] = x;
-      draw_label(x, L"\x00D7", false, muted, ALIGN_CENTER);
-      used += close;
-    }
-    wchar_t title[256];
-    tab_title(i, title, 256);
-    draw_label((Box){ r.x + app_scale(12), top.y, r.w - app_scale(28) - used, top.h }, title,
-               active || s.unseen, active ? fg : muted, ALIGN_LEFT);
   }
 
   /* a hairline on the side of the tab bar that faces the terminal */
-  if (app.set.tab_line) {
-    int t = app_scale(1) > 0 ? app_scale(1) : 1;
-    COLORREF line = mix(bg, fg, 22);
+  if (app.set.tab_line == LINE_ON) {
+    int t = hairline();
+    COLORREF line = mix(cref(th->bg), cref(th->fg), soft ? 15 : 22);
     if (vertical) draw_fill(bar.x + bar.w - t, bar.y, t, bar.h, line);
     else draw_fill(bar.x, app.set.tab_bar == TABS_TOP ? bar.y + bar.h - t : bar.y, bar.w, t, line);
   }
 }
 
 int render_tab_at(int x, int y) {
-  for (int i = 0; i < ntab_rects; i++) {
-    Box r = tab_rects[i];
-    if (x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h) return i;
-  }
+  for (int i = 0; i < ntab_rects; i++)
+    if (box_has(tab_rects[i], x, y)) return i;
   return -1;
 }
 
 int render_tab_close_at(int x, int y) {
-  for (int i = 0; i + 1 < ntab_rects && i < MAX_TABS; i++) {
-    Box r = close_rects[i];
-    if (x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h) return i;
-  }
+  for (int i = 0; i + 1 < ntab_rects && i < MAX_TABS; i++)
+    if (box_has(close_rects[i], x, y)) return i;
   return -1;
 }
 
-bool render_settings_hint_at(int x, int y) {
-  Box r = settings_hint;
-  return x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h;
+bool render_settings_hint_at(int x, int y) { return box_has(settings_hint, x, y); }
+
+int render_hover_at(int x, int y) {
+  if (app.set.ui_style != STYLE_SOFT) return -1;
+  if (render_settings_hint_at(x, y)) return -2;
+  int tab = render_tab_at(x, y);
+  return tab < 0 ? -1 : tab * 2 + (render_tab_close_at(x, y) == tab);
 }
 
 static void draw_statusbar(const Theme *th) {
@@ -430,9 +567,11 @@ static void draw_statusbar(const Theme *th) {
   settings_hint = (Box){ 0 };
   if (b.h <= 0) return;
   COLORREF bg = cref(th->bg), fg = cref(th->fg);
-  draw_fill(b.x, b.y, b.w, b.h, chrome_color(th));
+  bool soft = app.set.ui_style == STYLE_SOFT;
+  Ink k = chrome_ink(th);
+  draw_fill(b.x, b.y, b.w, b.h, k.base);
 
-  wchar_t right[200] = L"";
+  wchar_t info[200] = L"";
   Pane *p = focused_pane();
   if (p) {
     GhosttyTerminalScrollbar sb = { 0 };
@@ -442,16 +581,35 @@ static void draw_statusbar(const Theme *th) {
     unsigned long long below = sb.total > sb.offset + sb.len ? sb.total - sb.offset - sb.len : 0;
     wchar_t scrolled[64] = L"";
     if (below) _snwprintf_s(scrolled, 64, _TRUNCATE, L"\x2191%llu lines    ", below);
-    _snwprintf_s(right, 200, _TRUNCATE, L"%ls%ls%d\x00D7%d    Ctrl+Shift+P  settings",
-                 scrolled, cur_tab()->zoomed ? L"zoomed    " : L"", p->cols, p->rows);
+    _snwprintf_s(info, 200, _TRUNCATE, L"%ls%ls%d\x00D7%d", scrolled, cur_tab()->zoomed ? L"zoomed    " : L"",
+                 p->cols, p->rows);
   }
   Box r = { b.x + app_scale(10), b.y, b.w - app_scale(20), b.h };
-  draw_label(r, right, false, mix(fg, bg, 30), ALIGN_RIGHT);
-  if (p) {
+  int taken = 0; /* by the right hand side */
+  if (p && soft) {
+    /* [Ctrl+Shift+P] settings, as one thing to click */
+    const wchar_t *keys = L"Ctrl+Shift+P", *word = L"settings";
+    int ww = text_width(word, false), kw = text_width(keys, false) + app_scale(12);
+    int pad = app_scale(6), w = kw + pad + ww;
+    settings_hint = (Box){ r.x + r.w - w - pad, b.y, w + 2 * pad, b.h };
+    bool over = !app.palette.open && box_has(settings_hint, app.hover.x, app.hover.y);
+    if (over)
+      draw_round((Box){ settings_hint.x, b.y + app_scale(2), settings_hint.w, b.h - app_scale(4) }, app_scale(6),
+                 k.hover);
+    draw_label((Box){ r.x + r.w - ww, b.y, ww, b.h }, word, false, over ? k.fg : k.muted, ALIGN_LEFT);
+    draw_keycap(r.x + r.w - ww - pad, b.y + b.h / 2, keys, over ? k.hover : k.base, k.fg);
+    Box left_of = { r.x, b.y, r.w - w - app_scale(20), b.h };
+    draw_label(left_of, info, false, k.muted, ALIGN_RIGHT);
+    taken = w + app_scale(20) + text_width(info, false);
+  } else if (p) {
+    wchar_t right[256];
+    _snwprintf_s(right, 256, _TRUNCATE, L"%ls    Ctrl+Shift+P  settings", info);
+    draw_label(r, right, false, mix(fg, bg, 30), ALIGN_RIGHT);
     int hint = text_width(L"Ctrl+Shift+P  settings", false);
     settings_hint = (Box){ r.x + r.w - hint, b.y, hint, b.h };
+    taken = text_width(right, false);
   }
-  r.w -= text_width(right, false) + app_scale(20);
+  r.w -= taken + app_scale(20);
 
   wchar_t left[512] = L"";
   COLORREF color = mix(fg, bg, 15);
@@ -519,9 +677,14 @@ static void draw_pane(const Theme *th, Pane *p, bool focused, bool several) {
     wchar_t msg[96];
     if (p->lost) wcscpy_s(msg, 96, L"  disconnected from the session host - Enter closes the pane  ");
     else _snwprintf_s(msg, 96, _TRUNCATE, L"  process exited (code %lu) - Enter closes the pane  ", p->exit_code);
-    Box note = { p->box.x + app_scale(8), p->box.y + p->box.h - app_scale(24), text_width(msg, true),
-                 glyph_ui_height() };
-    draw_fill(note.x, note.y, note.w, note.h, mix(bg, fg, 18));
+    Box note = { p->box.x + app_scale(8), p->box.y + p->box.h - app_scale(28), text_width(msg, true),
+                 glyph_ui_height() + app_scale(6) };
+    if (app.set.ui_style == STYLE_SOFT) {
+      draw_shadow(note, app_scale(7), app_scale(8), bg);
+      draw_panel(note, app_scale(7), mix(bg, fg, 10), mix(bg, fg, 20));
+    } else {
+      draw_fill(note.x, note.y, note.w, note.h, mix(bg, fg, 18));
+    }
     draw_label(note, msg, true, fg, ALIGN_LEFT);
   }
 
@@ -533,7 +696,8 @@ static void draw_pane(const Theme *th, Pane *p, bool focused, bool several) {
     if (h < app_scale(16)) h = app_scale(16);
     double span = (double)(sb.total - sb.len);
     int y = p->box.y + (int)((double)(p->box.h - h) * ((double)sb.offset / span));
-    draw_fill(p->box.x + p->box.w - w - 1, y, w, h, mix(bg, fg, 40));
+    draw_round((Box){ p->box.x + p->box.w - w - 1, y, w, h }, app.set.ui_style == STYLE_SOFT ? w / 2 : 0,
+               mix(bg, fg, 40));
   }
 
   int t = app_scale(1) > 0 ? app_scale(1) : 1;
@@ -566,6 +730,8 @@ static void build(int w, int h) {
   COLORREF divider = mix(cref(th->bg), cref(th->fg), app.set.divider == DIVIDER_GAP ? 7 : 22);
   Box area = app_pane_area();
   draw_fill(0, 0, w, h, cref(th->bg));
+  Box card = app_card_box();
+  if (card.w) draw_panel(card, app_scale(10), cref(th->bg), mix(cref(th->bg), cref(th->fg), 15));
   draw_fill(area.x, area.y, area.w, area.h, divider);
 
   if (app.ntabs) {
@@ -580,7 +746,7 @@ static void build(int w, int h) {
   }
   draw_tabbar(th);
   draw_statusbar(th);
-  if (app.palette.open) palette_paint(w, h, app_scale(24));
+  if (app.palette.open) palette_paint(w, h, app_scale(app.set.ui_style == STYLE_SOFT ? 28 : 24));
 }
 
 bool render_frame(bool present, const wchar_t *capture) {

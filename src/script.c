@@ -6,6 +6,7 @@
  *   set NAME VALUE          shot FILE.bmp        dump FILE.txt
  *   size W H                click X Y            drag X1 Y1 X2 Y2
  *   wheel NOTCHES           info                 quit
+ *   hover X Y (-1 -1: the mouse left)
  *   show (a real window)    stats (since last)   bench FRAMES
  *   latency KEYS            devicelost           fps FRAMES */
 #include "berth.h"
@@ -199,6 +200,10 @@ static void run_line(char *line) {
     paint_now();
     mouse(WM_LBUTTONDOWN, a, b);
     mouse(WM_LBUTTONUP, a, b);
+  } else if (!strcmp(line, "hover") && sscanf_s(arg, "%d %d", &a, &b) == 2) {
+    paint_now();
+    if (a < 0) mouse(WM_MOUSELEAVE, 0, 0);
+    else mouse(WM_MOUSEMOVE, a, b);
   } else if (!strcmp(line, "drag") && sscanf_s(arg, "%d %d %d %d", &a, &b, &c, &d) == 4) {
     paint_now();
     mouse(WM_LBUTTONDOWN, a, b);

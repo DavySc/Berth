@@ -52,6 +52,13 @@ window that started it.
    updates a running berth. A preset replaces your settings (not font or shell),
    so save before trying one if you want to get back.
 
+### Look of the tabs and panels
+
+| Setting | Choices | What changes |
+| --- | --- | --- |
+| `ui_style` (Tabs and panels) | `soft`, `flat` | rounded raised tabs, number badges, hover highlights and a floating settings panel; or the plain rectangles |
+| `tab_line` (Line between tabs and terminal) | `off`, `on`, `card` | `card` puts the terminal in a rounded outline |
+
 ## Keys
 
 | Action | Direct style | Leader style (tmux-like) |

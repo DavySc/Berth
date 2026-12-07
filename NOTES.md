@@ -19,6 +19,18 @@
 - One lock per terminal. Input and terminal replies go through queues so nothing
   blocks on a pty or on the other process.
 
+## Look
+- The brief was "less flat", looking at Linear, Tiimo and Ghostty. Taken from
+  Linear: depth from a few surface shades, a soft pill for the selected item and
+  no accent bars, shortcuts as key caps, the optional card around the content.
+  From Tiimo: rounder shapes and a colored number badge. Ghostty draws its tabs
+  with the platform's own toolkit (libadwaita, AppKit); there is none to borrow in
+  plain Win32, so only the habit of showing close buttons on hover came over. Only
+  the websites were looked at, none of the three apps was run.
+- The bars keep the terminal's color; depth comes from the shapes on them.
+- Rounded shapes and shadows are one more case in the cell shader, computed from
+  the distance to the box. No new draw calls, textures or instance fields.
+
 ## Sessions (host and window)
 - **The same exe twice.** `berth.exe --host` has no window and owns each ConPTY,
   its job and the real terminal. A window keeps a copy of each terminal: a
@@ -79,7 +91,14 @@ live session, host killed under a window, junk on the pipe, pipe permissions, an
 incompatible old host, a command that does not start. `/analyze`, ASan on host and
 window, 90 s of fuzzing on the message and layout parsers.
 
+Look: scripted screenshots of all three tab positions, `soft` and `flat`, the
+card, a dark and a light theme, the shaded bars, a 420x300 window; scripted hover
+and clicks on the close button, "New tab" and the settings hint; `/analyze`, ASan.
+
 ## NOT tested: try these first
+- **The look with a real mouse and display**: hover while moving (it was scripted),
+  the pointer leaving the window, scaling other than the one the screenshots were
+  taken at, how the faint shadows read on your screen
 - **Sessions in daily use**: sleep and resume, hours or days detached, a real
   full-screen editor across a reattach (only a scripted imitation was)
 - Sessions when elevated, with another user signed in, or started from a tool that

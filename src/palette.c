@@ -195,10 +195,12 @@ void palette_paint(int w, int h, int row_h) {
   row_height = row_h > 0 ? row_h : 24;
 
   /* docked to the right, so the terminal stays visible while you try things */
+  bool soft = app.set.ui_style == STYLE_SOFT;
+  if (soft) panel = mix(bg, fg, 6);
   int width = app_scale(460);
   if (width > w - 2 * pad) width = w - 2 * pad;
-  int x = w - width - pad, y = app_scale(40);
-  int header = row_height + pad, footer = row_height;
+  int x = w - width - pad, y = app_scale(soft ? 46 : 40);
+  int header = row_height + pad, footer = row_height + (soft ? app_scale(4) : 0);
   visible_rows = (h - y - pad - header - footer) / row_height;
   if (visible_rows < 1) visible_rows = 1;
   if (visible_rows > nitems && nitems) visible_rows = nitems;
@@ -209,20 +211,31 @@ void palette_paint(int w, int h, int row_h) {
   if (app.palette.top > nitems - visible_rows) app.palette.top = nitems - visible_rows;
   if (app.palette.top < 0) app.palette.top = 0;
 
-  draw_fill(x - 1, y - 1, width + 2, height + 2, mix(bg, accent, 55));
-  draw_fill(x, y, width, height, panel);
+  Box frame = { x - 1, y - 1, width + 2, height + 2 };
+  if (soft) {
+    draw_shadow(frame, app_scale(12), app_scale(24), bg);
+    draw_panel(frame, app_scale(12), panel, mix(bg, fg, 20));
+  } else {
+    draw_fill(frame.x, frame.y, frame.w, frame.h, mix(bg, accent, 55));
+    draw_fill(x, y, width, height, panel);
+  }
   wchar_t query[96];
   _snwprintf_s(query, 96, _TRUNCATE, L"%ls\x2502", app.palette.qlen ? app.palette.query : L"");
   text(x + pad, y + pad / 2, width - 2 * pad, row_height, query, fg, ALIGN_LEFT);
   if (!app.palette.qlen) text(x + pad * 2, y + pad / 2, width - 3 * pad, row_height, L"type to filter", muted, ALIGN_LEFT);
-  draw_fill(x, y + header - 1, width, 1, mix(bg, fg, 20));
+  draw_fill(x, y + header - 1, width, 1, mix(bg, fg, soft ? 14 : 20));
 
   list_box = (Box){ x, y + header, width, visible_rows * row_height };
   for (int i = 0; i < visible_rows && app.palette.top + i < nitems; i++) {
     const Item *it = &items[app.palette.top + i];
     int ry = list_box.y + i * row_height;
     bool selected = app.palette.top + i == app.palette.sel;
-    if (selected) {
+    COLORREF under = panel;
+    if (selected && soft) {
+      under = mix(panel, fg, 10);
+      draw_round((Box){ x + app_scale(5), ry + app_scale(1), width - app_scale(10), row_height - app_scale(2) },
+                 app_scale(7), under);
+    } else if (selected) {
       draw_fill(x, ry, width, row_height, mix(panel, accent, 22));
       draw_fill(x, ry, app_scale(3), row_height, accent);
     }
@@ -237,11 +250,14 @@ void palette_paint(int w, int h, int row_h) {
     } else {
       wcsncpy_s(value, 128, palette_hint(it->act), _TRUNCATE);
     }
-    text(x + pad, ry, app_scale(58), row_height, it->group, muted, ALIGN_LEFT);
-    int name_x = x + pad + app_scale(62);
+    text(x + pad, ry, app_scale(66), row_height, it->group, muted, ALIGN_LEFT);
+    int name_x = x + pad + app_scale(72);
     text(name_x, ry, width - (name_x - x) - (value[0] ? app_scale(140) : pad), row_height, it->name, fg, ALIGN_LEFT);
-    text(x + width - app_scale(140), ry, app_scale(140) - pad, row_height, value,
-         it->setting >= 0 ? accent : muted, ALIGN_RIGHT);
+    if (soft && it->setting < 0 && value[0])
+      draw_keycap(x + width - pad, ry + row_height / 2, value, under, fg);
+    else
+      text(x + width - app_scale(140), ry, app_scale(140) - pad, row_height, value,
+           it->setting >= 0 ? accent : muted, ALIGN_RIGHT);
   }
   text(x + pad, y + height - footer, width - 2 * pad, footer,
        L"\x2191\x2193 pick    \x2190\x2192 change    Ctrl+Shift+B flip    Ctrl+Shift+S save    Esc close", muted, ALIGN_LEFT);

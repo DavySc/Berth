@@ -12,7 +12,7 @@
 typedef struct {
   /* look */
   int theme, font, font_size, line_height, letter_spacing, antialias, bold_style, box_drawing;
-  int padding, opacity, titlebar, chrome;
+  int padding, opacity, titlebar, chrome, ui_style;
   /* cursor */
   int cursor_style, cursor_blink;
   /* layout */
@@ -32,9 +32,11 @@ enum { BOLD_FONT, BOLD_BRIGHT, BOLD_BOTH };
 enum { BOX_BUILTIN, BOX_FONT };
 enum { TITLE_THEME, TITLE_DARK, TITLE_SYSTEM };
 enum { CHROME_UNIFORM, CHROME_SHADED };
+enum { STYLE_SOFT, STYLE_FLAT };
 enum { CUR_BLOCK, CUR_BAR, CUR_UNDERLINE, CUR_HOLLOW };
 enum { TABS_TOP, TABS_BOTTOM, TABS_LEFT };
 enum { SINGLE_SHOW, SINGLE_HIDE };
+enum { LINE_OFF, LINE_ON, LINE_CARD };
 enum { LABEL_TITLE, LABEL_NUMBER_TITLE, LABEL_NUMBER };
 enum { DIVIDER_LINE, DIVIDER_THICK, DIVIDER_GAP };
 enum { DIM_OFF, DIM_SUBTLE, DIM_STRONG };
