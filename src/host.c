@@ -245,7 +245,8 @@ static bool new_pane(const WireMsg *m) {
     term_apply_settings(p->term, &host.set, true);
     p->streaming = view_attached();
     host.pane[slot] = p;
-    ok = pty_start(&p->pty, cmd, p->cols, p->rows, (PtyEvents){ on_output, on_exited, p });
+    ok = pty_start(&p->pty, cmd, p->cols, p->rows, host.set.conpty == CONPTY_BUNDLED,
+                   (PtyEvents){ on_output, on_exited, p });
   }
   if (!ok) { remove_pane(slot); return false; }
   if (p->id >= host.next_id) host.next_id = p->id + 1;

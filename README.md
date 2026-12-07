@@ -80,7 +80,8 @@ select inside programs that use the mouse.
 
 | File | What it teaches |
 | --- | --- |
-| `src/pty.c` | ConPTY, job object, the reader and writer threads, teardown |
+| `src/pty.c` | ConPTY (bundled or the one in Windows), job object, reader and writer threads, teardown |
+| `vendor/conpty` | Microsoft's newer console host, copied next to `berth.exe`; `conpty = system` turns it off |
 | `src/host.c` | the session host: owns terminals, snapshot on attach, then live output |
 | `src/client.c`, `src/pane.c` | the window's side: attaching, mirroring each terminal |
 | `src/wire.c`, `src/link.c` | message format; the named pipe, who may open it |
@@ -96,7 +97,7 @@ select inside programs that use the mouse.
 
 ## Not here (on purpose)
 
-A bundled ConPTY, restoring sessions after a reboot,
+Restoring sessions after a reboot,
 OSC 7577 resume, a scripting pipe, ligatures, color emoji, inline IME
 composition, search in scrollback, screen reader support. See
 [NOTES.md](NOTES.md) for what has and has not been tested.

@@ -4,7 +4,18 @@
 
 #define INPUT_QUEUE_MAX (64u * 1024u * 1024u)
 
+/* Which ConPTY: the one in Windows, or Microsoft's newer conpty.dll with its
+ * OpenConsole.exe beside berth.exe (vendor\conpty). The newer one moves output
+ * about five to ten times faster here (MEASUREMENTS.md). */
+typedef struct ConApi {
+  HRESULT (WINAPI *create)(COORD, HANDLE, HANDLE, DWORD, HPCON *);
+  HRESULT (WINAPI *resize)(HPCON, COORD);
+  void (WINAPI *close)(HPCON);
+} ConApi;
+
+
 struct Pty {
+  const struct ConApi *api; /* the one that made pc */
   HPCON pc;
   HANDLE in_w, out_r, proc, job, reader, writer, exit_wait;
   PtyEvents ev;
@@ -76,6 +87,37 @@ static void CALLBACK on_process_exit(PVOID arg, BOOLEAN timed_out) {
   p->ev.exited(p->ev.ctx, code);
 }
 
+static ConApi system_api, bundled_api;
+static INIT_ONCE api_once = INIT_ONCE_STATIC_INIT;
+
+static BOOL CALLBACK load_apis(PINIT_ONCE once, PVOID arg, PVOID *ctx) {
+  (void)once; (void)arg; (void)ctx;
+  system_api.create = CreatePseudoConsole;
+  system_api.resize = ResizePseudoConsole;
+  system_api.close = ClosePseudoConsole;
+  bundled_api = system_api; /* used when the files are not there */
+
+  /* By full path, from the exe's own folder only: never a search. */
+  wchar_t path[MAX_PATH];
+  DWORD n = GetModuleFileNameW(NULL, path, MAX_PATH);
+  if (!n || n >= MAX_PATH) return TRUE;
+  wchar_t *name = wcsrchr(path, L'\\');
+  if (!name) return TRUE;
+  name++;
+  if (wcscpy_s(name, (size_t)(path + MAX_PATH - name), L"OpenConsole.exe")) return TRUE;
+  if (GetFileAttributesW(path) == INVALID_FILE_ATTRIBUTES) return TRUE;
+  if (wcscpy_s(name, (size_t)(path + MAX_PATH - name), L"conpty.dll")) return TRUE;
+  HMODULE m = LoadLibraryExW(path, NULL, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32);
+  if (!m) return TRUE;
+
+  ConApi a;
+  a.create = (HRESULT (WINAPI *)(COORD, HANDLE, HANDLE, DWORD, HPCON *))GetProcAddress(m, "ConptyCreatePseudoConsole");
+  a.resize = (HRESULT (WINAPI *)(HPCON, COORD))GetProcAddress(m, "ConptyResizePseudoConsole");
+  a.close = (void (WINAPI *)(HPCON))GetProcAddress(m, "ConptyClosePseudoConsole");
+  if (a.create && a.resize && a.close) bundled_api = a;
+  return TRUE;
+}
+
 static bool spawn(Pty *p, const wchar_t *cmdline, int cols, int rows) {
   HANDLE in_r = NULL, out_w = NULL;
   LPPROC_THREAD_ATTRIBUTE_LIST attrs = NULL;
@@ -85,7 +127,7 @@ static bool spawn(Pty *p, const wchar_t *cmdline, int cols, int rows) {
   if (!CreatePipe(&in_r, &p->in_w, NULL, 0)) goto cleanup;
   if (!CreatePipe(&p->out_r, &out_w, NULL, 1u << 20)) goto cleanup; /* default is only 4 kB */
   COORD size = { (SHORT)cols, (SHORT)rows };
-  if (FAILED(CreatePseudoConsole(size, in_r, out_w, 0, &p->pc))) { p->pc = NULL; goto cleanup; }
+  if (FAILED(p->api->create(size, in_r, out_w, 0, &p->pc))) { p->pc = NULL; goto cleanup; }
 
   SIZE_T n = 0;
   InitializeProcThreadAttributeList(NULL, 1, 0, &n);
@@ -130,11 +172,13 @@ cleanup:
   return ok;
 }
 
-bool pty_start(Pty **out, const wchar_t *cmdline, int cols, int rows, PtyEvents events) {
+bool pty_start(Pty **out, const wchar_t *cmdline, int cols, int rows, bool bundled, PtyEvents events) {
   Pty *p = calloc(1, sizeof *p);
   *out = p;
   if (!p) return false;
   p->ev = events;
+  InitOnceExecuteOnce(&api_once, load_apis, NULL, NULL);
+  p->api = bundled ? &bundled_api : &system_api;
   InitializeCriticalSection(&p->qlock);
   InitializeConditionVariable(&p->qcv);
   if (!spawn(p, cmdline, cols, rows)) goto fail;
@@ -153,7 +197,7 @@ fail:
 void pty_resize(Pty *p, int cols, int rows) {
   if (!p || !p->pc) return;
   COORD size = { (SHORT)cols, (SHORT)rows };
-  ResizePseudoConsole(p->pc, size);
+  p->api->resize(p->pc, size);
 }
 
 bool pty_busy(Pty *p) {
@@ -176,7 +220,7 @@ void pty_close(Pty *p) {
 
   if (p->job) CloseHandle(p->job); /* kills the tree */
   /* The reader keeps draining while the pseudo console closes, then sees EOF. */
-  if (p->pc) ClosePseudoConsole(p->pc);
+  if (p->pc) p->api->close(p->pc);
   if (p->reader) {
     while (WaitForSingleObject(p->reader, 50) == WAIT_TIMEOUT) CancelSynchronousIo(p->reader);
     CloseHandle(p->reader);

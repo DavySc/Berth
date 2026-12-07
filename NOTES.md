@@ -67,7 +67,19 @@
   `SetConsoleCtrlHandler(NULL, FALSE)`, Ctrl+C did nothing when berth was started
   from an automation tool.
 - OSC 7501 passes through the in-box ConPTY on Windows 10.0.26100.
-- The in-box ConPTY is the throughput bottleneck (see MEASUREMENTS.md).
+- The in-box ConPTY was the throughput bottleneck. Shipping `conpty.dll` and
+  `OpenConsole.exe` (`vendor/conpty`) made output 4 to 10 times faster here
+  (MEASUREMENTS.md). The brief asked for this in M2 and the first build left it out.
+- With the bundled one, more reaches the terminal: berth now answers DA1 itself,
+  answers the background color query, and sees Kitty graphics (APC) queries.
+  libghostty-vt would answer "supported" to those, so image storage is set to 0.
+- The bundled files are loaded by full path from the exe's folder only. Without
+  them berth silently uses the ConPTY in Windows.
+- "100000 lines" of scrollback stops near 72,000 lines at 107 columns: the 64 MB
+  cap comes first.
+- Not tried with the bundled ConPTY: WSL, full-screen programs such as vim being
+  resized, Windows versions other than 26100.
+- Open: occasional 0.5 to 1 s stalls when presenting (MEASUREMENTS.md).
 - A snapshot taken inside an escape sequence needs
   `CONTINUATION_MAX_BYTES` set before the bytes are written.
 - Output keeps arriving while an attach is still sending other panes. The first

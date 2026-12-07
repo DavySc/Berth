@@ -2,6 +2,8 @@ build*/
 *.obj
 *.pdb
 *.exe
+# Microsoft's console host, vendored (vendor/conpty/README.md)
+!vendor/conpty/OpenConsole.exe
 # 13 MB and not linked; berth uses the DLL and its import library
 vendor/ghostty-vt/lib/ghostty-vt-static.lib
 *.log

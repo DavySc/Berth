@@ -9,6 +9,10 @@ void term_apply_settings(GhosttyTerminal t, const Settings *s, bool cursor_too) 
   const Theme *th = theme_get(s->theme);
   GhosttyColorRgb fg = rgb_of(th->fg), bg = rgb_of(th->bg), cur = rgb_of(th->cursor);
   GhosttyColorRgb pal[256];
+  /* berth draws no images, so it must not tell programs that it can: with the
+   * bundled ConPTY their Kitty graphics queries now reach the terminal. */
+  uint64_t no_images = 0;
+  ghostty_terminal_set(t, GHOSTTY_TERMINAL_OPT_KITTY_IMAGE_STORAGE_LIMIT, &no_images);
   ghostty_color_palette_default(pal);
   for (int i = 0; i < 16; i++) pal[i] = rgb_of(th->ansi[i]);
   GhosttyCursorStyle style = s->cursor_style == CUR_BAR ? GHOSTTY_CURSOR_STYLE_BAR

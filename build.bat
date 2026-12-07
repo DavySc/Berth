@@ -39,8 +39,10 @@ cl %CFLAGS% src\main.c src\pane.c src\client.c src\host.c src\link.c src\pty.c s
    /Fe%OUT%\berth.exe /link /SUBSYSTEM:WINDOWS user32.lib gdi32.lib dwmapi.lib shell32.lib advapi32.lib d3d11.lib dxguid.lib ^
    vendor\ghostty-vt\lib\ghostty-vt.lib || exit /b 1
 cl %CFLAGS% src\demo_agent.c /Fe%OUT%\demo-agent.exe || exit /b 1
-rem the DLL is in use while berth runs: copy it only when it differs
-fc /b vendor\ghostty-vt\bin\ghostty-vt.dll %OUT%\ghostty-vt.dll >nul 2>nul || copy /Y vendor\ghostty-vt\bin\ghostty-vt.dll %OUT%\ >nul
+rem DLLs and the console host are in use while berth runs: copy only what differs
+for %%f in (vendor\ghostty-vt\bin\ghostty-vt.dll vendor\conpty\conpty.dll vendor\conpty\OpenConsole.exe) do (
+  fc /b %%f %OUT%\%%~nxf >nul 2>nul || copy /Y %%f %OUT%\ >nul || exit /b 1
+)
 
 if "%1"=="test" (
   cl %CFLAGS% tests\test_core.c src\settings.c src\theme.c src\layout.c src\status.c src\wire.c src\workspace.c /Fe%OUT%\test_core.exe || exit /b 1

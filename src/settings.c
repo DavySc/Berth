@@ -28,6 +28,7 @@ LIST(c_shell, "pwsh", "powershell", "cmd", "wsl");
 LIST(c_exit, "close-pane", "keep-open");
 LIST(c_close, "keep-running", "end-programs");
 LIST(c_scrollback, "1000", "10000", "100000", "off");
+LIST(c_conpty, "bundled", "system");
 LIST(c_sstyle, "dot", "glyph", "word");
 LIST(c_swhere, "tab", "tab+border", "tab+statusbar", "everywhere");
 LIST(c_flash, "on-blocked", "on-blocked+done", "off");
@@ -86,6 +87,7 @@ static SettingDef defs[] = {
   CH(on_exit, "Shell", "When the shell exits", c_exit, EXIT_CLOSE),
   CH(on_close, "Shell", "When the window closes", c_close, CLOSE_KEEP),
   CH(scrollback, "Shell", "Scrollback lines (new panes)", c_scrollback, 1),
+  CH(conpty, "Shell", "Console host (new panes)", c_conpty, CONPTY_BUNDLED),
 
   CH(status_style, "Agents", "Agent status looks like", c_sstyle, SSTYLE_DOT),
   CH(status_where, "Agents", "Agent status shows in", c_swhere, SWHERE_ALL),

@@ -71,8 +71,38 @@ Measured with the GDI build and a hidden window, so painting is not in it.
 | berth, 4 KB output pipe | 18.8 s to 20.3 s (4 runs) |
 | berth, 1 MB output pipe | 17.4 s to 18.8 s (3 runs) |
 
-ConPTY delivered about 78 bytes per read. A bundled, newer ConPTY is the obvious
-thing to try; not tested.
+ConPTY delivered about 78 bytes per read. The next section is what a newer one
+changed.
+
+## Bundled ConPTY 1.25.261109001 against the one in Windows
+The same berth build with `conpty = bundled` and `conpty = system`, runs
+alternated, visible window. The machine was in use at the time.
+
+| What (median of 3 runs) | In Windows | Bundled |
+| --- | --- | --- |
+| Output, plain text, 40 MB | 11.1 MB/s | 108.5 MB/s |
+| Output, colored text, 30 MB | 7.0 MB/s | 38.1 MB/s |
+| Output, box, CJK and symbols, 15 MB | 12.6 MB/s | 53.7 MB/s |
+| Key to present, cmd, median of 100 keys | 0.97 to 1.03 ms | 1.14 to 1.21 ms |
+| Same, 90th percentile | 12.8 to 15.5 ms | 15.6 to 20.7 ms |
+| Idle memory, one pane (working set / private) | 86 / 76 MB | 89 / 76 MB |
+| After 40,000 lines | 107 / 94 MB | 111 / 95 MB |
+
+Windows Terminal in the same batch: 95.2, 30.8 and 44.5 MB/s (at 133x33; berth
+at 120x29).
+
+Launch until a command typed at the first prompt has run (10 launches each, a
+scratch build without the script's start delay): cmd median 0.78 to 0.81 s in
+Windows, 0.27 to 0.56 s bundled; PowerShell 1.12 and 1.05 s. All of these jump
+between about 0.25 and 1.1 s from run to run (cmd) with either host, so the
+medians do not show a difference.
+
+## Stalls when presenting: open
+In the latency script, a few keys in every hundred take 0.5 or 1.0 s, with either
+ConPTY. The echo is there within 1 ms; the time goes into one draw-and-present
+call, or into waiting for the swap chain to be ready. Seen with an automated
+window that does not have the focus; **whether it happens while you type is not
+known**. Cause not found.
 
 ## Sessions: before and after moving the programs into a host process
 Screen locked, same caveat as above. "Before" is the build right before the host.
@@ -93,5 +123,5 @@ the window used 31 ms of CPU and the host 16 ms; the host alone used none.
 The worse maximum latency is one key in 200 and was not investigated.
 
 ## Not measured
-Ghostty itself (no native Windows build), Windows Terminal, true key-to-pixel
-latency, GPU load and power draw, startup time.
+Ghostty itself (no native Windows build), true key-to-pixel
+latency, GPU load and power draw.
