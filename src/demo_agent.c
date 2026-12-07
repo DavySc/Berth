@@ -58,7 +58,7 @@ static void sampler(void) {
       "  ╰──────┴──────╯   ┗━━━┛\r\n\r\n"
       "  Ambiguous glyphs: 0O 1lI| {}[]() -> => != <= >= :: ;; `'\"\r\n"
       "  Wide and symbols: 你好 テキスト \U0001F680 ✓ ✗ → é é\r\n"
-      "  \x1b]8;;https://ghostty.org\x1b\\Ctrl+click this hyperlink\x1b]8;;\x1b\\\r\n\r\n"
+      "  \x1b]8;;https://ghostty.org\x1b\\Middle-click this hyperlink\x1b]8;;\x1b\\\r\n\r\n"
       "  Press any key to close.\r\n");
   int key = _getch();
   (void)key;

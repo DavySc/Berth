@@ -15,7 +15,7 @@
 bool mouse_init(void);
 bool mouse_message(HWND h, UINT m, WPARAM wp, LPARAM lp);
 void mouse_tick(void);                        /* focus-follows-mouse, autoscroll */
-bool mouse_over_link(int x, int y);           /* a web address Ctrl+click would open */
+bool mouse_over_link(int x, int y);           /* a web address a middle click would open */
 const wchar_t *mouse_last_url(void);          /* scripted runs open nothing */
 int mouse_link_spans(Pane *p, Span *out, int cap);
 

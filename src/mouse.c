@@ -112,7 +112,7 @@ static void scroll(Pane *p, intptr_t rows) {
   pane_unlock(p);
 }
 
-/* A program that follows the mouse gets Ctrl+click itself, unless Shift is
+/* A program that follows the mouse gets the middle click itself, unless Shift is
  * held. Pane lock held. */
 static bool clicks_are_ours(Pane *p) {
   bool on = false;
@@ -126,11 +126,11 @@ static bool over_grid(const Pane *p, int x, int y) {
          y < p->grid.y + p->rows * app.cell_h;
 }
 
-/* Underlines the address under the mouse while Ctrl is held. */
+/* Underlines the address under the mouse. */
 int mouse_link_spans(Pane *p, Span *out, int cap) {
   static wchar_t url[URL_UNITS];
   int n = 0;
-  if (!app.set.plain_links || GetKeyState(VK_CONTROL) >= 0 || app.palette.open ||
+  if (!app.set.plain_links || app.palette.open ||
       !over_grid(p, app.hover.x, app.hover.y) || !clicks_are_ours(p))
     return 0;
   GhosttyPoint pt = cell_at(p, app.hover.x, app.hover.y);
@@ -140,7 +140,7 @@ int mouse_link_spans(Pane *p, Span *out, int cap) {
 
 bool mouse_over_link(int x, int y) {
   Pane *p = app.ntabs && !app.palette.open ? pane_at(x, y) : NULL;
-  if (!p || GetKeyState(VK_CONTROL) >= 0 || !over_grid(p, x, y)) return false;
+  if (!p || !over_grid(p, x, y)) return false;
   GhosttyPoint pt = cell_at(p, x, y);
   pane_lock(p);
   bool yes = clicks_are_ours(p) && url_under(p->term, pt, app.set.plain_links);
@@ -152,9 +152,10 @@ static wchar_t last_url[URL_UNITS];
 
 const wchar_t *mouse_last_url(void) { return last_url; }
 
-/* Ctrl+click on a link. False: there was none. */
+/* Middle click on a link. False: there was none. */
 static bool open_link(Pane *p, int x, int y) {
   static wchar_t url[URL_UNITS];
+  if (!over_grid(p, x, y)) return false; /* cell_at would pick the nearest cell */
   GhosttyPoint pt = cell_at(p, x, y);
   pane_lock(p);
   UrlDo what = url_click(p->term, pt, app.set.plain_links, url);
@@ -250,13 +251,13 @@ static void button_down(HWND h, GhosttyMouseButton button, int x, int y) {
   if (!p) return;
   bool was_focused = cur_tab()->focus == p->id;
   focus_pane(p);
-  /* the mouse takes over from the keyboard modes (Ctrl+click only opens) */
-  if (!(GetKeyState(VK_CONTROL) < 0)) {
-    copy_end(false);
-    find_close();
-  }
+  bool theirs = tracking(p);
+  /* opening a link leaves selection, search and copy mode as they are */
+  if (button == GHOSTTY_MOUSE_BUTTON_MIDDLE && !theirs && open_link(p, x, y)) return;
+  copy_end(false); /* otherwise the mouse takes over from the keyboard modes */
+  find_close();
 
-  if (tracking(p)) {
+  if (theirs) {
     drag = DRAG_REPORT;
     drag_pane = p->id;
     down = (Buttons){ 0 };
@@ -266,7 +267,6 @@ static void button_down(HWND h, GhosttyMouseButton button, int x, int y) {
     return;
   }
   if (button == GHOSTTY_MOUSE_BUTTON_LEFT) {
-    if ((GetKeyState(VK_CONTROL) < 0) && open_link(p, x, y)) return;
     select_start(p, x, y, pointer_click(&clicks, x, y, GetTickCount64(), GetDoubleClickTime(),
                                         app.cell_w, app.cell_h));
     drag = DRAG_SELECT;
@@ -320,10 +320,14 @@ static void capture_lost(void) {
 
 /* Redraws when the mouse moves onto or off something that lights up. */
 static void hover(int x, int y) {
+  static bool on_link;
   int before = render_hover_at(app.hover.x, app.hover.y);
   app.hover.x = x;
   app.hover.y = y;
-  if (render_hover_at(x, y) != before) app_redraw();
+  bool link = mouse_over_link(x, y);
+  /* on a link every move redraws: the underline follows from one to the next */
+  if (link || on_link || render_hover_at(x, y) != before) app_redraw();
+  on_link = link;
 }
 
 static void moved(int x, int y) {
@@ -331,10 +335,6 @@ static void moved(int x, int y) {
   last_pos.y = y;
   if (app.palette.open) return;
   hover(x, y);
-  static bool lit;
-  bool ctrl = GetKeyState(VK_CONTROL) < 0;
-  if (ctrl || lit) app_redraw(); /* the underline follows the mouse */
-  lit = ctrl;
   if (drag == DRAG_DIVIDER) {
     /* another tab, or a pane came or went: the node index means something else */
     if (app.cur != drag_tab || layout_count(&cur_tab()->layout) != drag_panes) return;

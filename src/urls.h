@@ -27,7 +27,7 @@ typedef enum {
   URL_REFUSED, /* a link to something else: say so, open nothing */
 } UrlDo;
 
-/* What a Ctrl+click on a viewport cell asks for. An OSC 8 link goes before an
+/* What a middle click on a viewport cell asks for. An OSC 8 link goes before an
  * address in the text; plain: look for those too. */
 UrlDo url_click(GhosttyTerminal t, GhosttyPoint cell, bool plain, wchar_t *url);
 /* Whether there is something to click, for the pointer's shape. */

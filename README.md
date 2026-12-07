@@ -106,7 +106,7 @@ select inside programs that use the mouse.
 | --- | --- |
 | Search the scrollback | **Ctrl+Shift+F** (leader /), type. Enter or Up goes older, Shift+Enter or Down newer, Esc closes. Upper and lower case ASCII match each other |
 | Select with the keyboard | **Ctrl+Shift+X** (leader [) |
-| Open a web address | **Ctrl+click** it (hold Shift too inside programs that use the mouse). http and https only |
+| Open a web address | **Middle-click** it (hold Shift too inside programs that use the mouse). http and https only. A middle click anywhere else still pastes |
 | A new tab or split where you are | Just open one: cmd and PowerShell panes start in the focused pane's folder |
 
 Copy mode:
@@ -126,7 +126,7 @@ Copy mode:
 To learn its folder, berth wraps the prompt of the cmd and PowerShell panes it
 starts, so they report it (the sequence Windows Terminal reads, OSC 9;9). The
 prompt looks the same. **New tabs and splits open in** (`new_dir = home`) turns
-this off. WSL panes start in the home folder. **Ctrl+click opens addresses in
+this off. WSL panes start in the home folder. **Middle click opens addresses in
 text** (`plain_links`) turns plain addresses off.
 
 ## Code map, in a sensible reading order

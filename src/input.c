@@ -269,7 +269,6 @@ bool input_message(HWND h, UINT m, WPARAM wp, LPARAM lp) {
       }
       pending_high = 0;
       if (app.set.hide_mouse && !keymap_is_modifier(key_of(k.vk))) SetCursor(NULL);
-      if (k.vk == VK_CONTROL) app_redraw(); /* the address under the mouse lights up */
       input_key(&k);
       return true;
     }
@@ -280,7 +279,6 @@ bool input_message(HWND h, UINT m, WPARAM wp, LPARAM lp) {
       k.mods = input_mods();
       k.release = true;
       input_key(&k);
-      if (k.vk == VK_CONTROL) app_redraw();
       return m == WM_KEYUP; /* DefWindowProc still needs Alt releases */
     }
     case WM_CHAR: { /* no key press behind it: IME result, emoji panel, ... */
@@ -382,14 +380,16 @@ static bool bracketed(Pane *p) {
 
 void input_paste(Pane *p) {
   if (copy_pane() == p->id) copy_end(false);
-  if (p->exited || !OpenClipboard(app.hwnd)) return;
+  /* a scripted window never touches the real clipboard: it pastes what it copied */
+  bool real = !app.scripted;
+  if (p->exited || (real && !OpenClipboard(app.hwnd))) return;
   char *text = NULL;
   uint8_t *out = NULL;
   size_t len = 0;
-  HANDLE h = GetClipboardData(CF_UNICODETEXT);
-  const wchar_t *w = h ? GlobalLock(h) : NULL;
+  HANDLE h = real ? GetClipboardData(CF_UNICODETEXT) : NULL;
+  const wchar_t *w = !real ? last_copy : h ? GlobalLock(h) : NULL;
   if (w) {
-    size_t max = GlobalSize(h) / sizeof *w, wn = 0;
+    size_t max = real ? GlobalSize(h) / sizeof *w : _countof(last_copy), wn = 0;
     while (wn < max && w[wn]) wn++;
     if (wn && wn < 8 * 1024 * 1024) {
       int n = WideCharToMultiByte(CP_UTF8, 0, w, (int)wn, NULL, 0, NULL, NULL);
@@ -402,9 +402,9 @@ void input_paste(Pane *p) {
         }
       }
     }
-    GlobalUnlock(h);
+    if (real) GlobalUnlock(h);
   }
-  CloseClipboard();
+  if (real) CloseClipboard();
   if (!text || !len) goto cleanup;
 
   /* with bracketed paste the shell will not run anything by itself */

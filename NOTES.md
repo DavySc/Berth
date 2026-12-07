@@ -168,7 +168,7 @@ character (looked at once, magnified), display scaling above 100%.
 - Full-screen programs (vim, less, lazygit), mouse reporting, Kitty keyboard
 - WSL, PowerShell 7 (not installed here)
 - Moving between monitors with different DPI
-- Ctrl+click links, taskbar flashing, bell, close confirmation
+- Middle-click links, taskbar flashing, bell, close confirmation
 - Whether Claude Code or Codex actually send OSC 7501
 
 ## Search, copy mode, current folder, plain links
@@ -195,7 +195,7 @@ the window and against the previous build's host, `$?` in a wrapped prompt, plai
 bracketed, wrapped and OSC 8 links, `/analyze`, 90 s of fuzzing on `src/text.c`.
 
 **Not tested:** anything with a real keyboard or mouse, the hand cursor over a
-link, whether Ctrl+click actually opens your browser (scripted runs only record
+link, whether a middle click actually opens your browser (scripted runs only record
 the address), writing to the real clipboard from copy mode (the screen was locked,
 which blocks it), PowerShell 7, a custom prompt such as oh-my-posh or Starship,
 WSL.
@@ -315,6 +315,6 @@ messages `mouse.c` sends for a divider drag or a click on a tab.
   It searches the window's copy of the scrollback.
 - A search with very many hits is slow to update: every look at new output or a
   new scroll position costs 14 ms at 72,000 hits and 40 ms at 216,000.
-- Ctrl+click on an address stops at spaces and at box-drawing characters, so an
+- A middle click on an address stops at spaces and at box-drawing characters, so an
   address that a full-screen program broke over two lines itself opens only in part.
 - A preset overwrites unsaved settings (font and shell are kept).

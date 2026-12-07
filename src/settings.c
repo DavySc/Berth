@@ -76,7 +76,7 @@ static SettingDef defs[] = {
   CH(copy_on_select, "Input", "Copy on select", c_onoff, 0),
   CH(right_click, "Input", "Right click", c_rclick, RCLICK_COPY_PASTE),
   CH(ctrl_c, "Input", "Ctrl+C copies a selection", c_onoff, 1),
-  CH(plain_links, "Input", "Ctrl+click opens addresses in text", c_onoff, 1),
+  CH(plain_links, "Input", "Middle click opens addresses in text", c_onoff, 1),
   CH(ctrl_v, "Input", "Ctrl+V pastes", c_onoff, 1),
   CH(paste_warn, "Input", "Confirm risky paste", c_pwarn, PASTE_WARN_UNSAFE),
   NUM(scroll_lines, "Input", "Lines per wheel notch", 1, 15, 1, 3),

@@ -1,40 +1,42 @@
-# Ctrl+click opens a link: written out in the text (without the punctuation
+# Middle click opens a link: written out in the text (without the punctuation
 # around it, also across a wrapped line), or named by the program with OSC 8.
 # Scripted windows record what they would open instead of opening it.
 wait 800
 type cls & echo see (https://example.com/a_(b)). or http://two.example/x, ok\r
 wait 600
-ctrl 1
 hover @12 0
-click @12 0
+down middle @12 0
+up middle @12 0
 wait 700
 openedis https://example.com/a_(b)
-click @44 0
+down middle @44 0
+up middle @44 0
 wait 700
 openedis http://two.example/x
-# not on a link, then without Ctrl: nothing new is opened
-click @58 0
+# not on a link, then a left click on one: nothing new is opened
+down middle @58 0
+up middle @58 0
 wait 700
 openedis http://two.example/x
-ctrl 0
 click @12 0
+ctrl 1
+click @12 0
+ctrl 0
 wait 700
 openedis http://two.example/x
 type cls & echo https://long.example/pppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppp/end?q=1\r
 wait 600
-ctrl 1
-click @20 1
+down middle @20 1
+up middle @20 1
 wait 700
 openedis https://long.example/pppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppp/end?q=1
-ctrl 0
 set plain_links off
 type cls & echo http://off.example/\r
 wait 600
-ctrl 1
-click @4 0
+down middle @4 0
+up middle @4 0
 wait 700
 openedis https://long.example/pppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppp/end?q=1
-ctrl 0
 set plain_links on
 set shell powershell
 key Ctrl+Shift+T
@@ -42,8 +44,31 @@ expect PS C:
 type cls; Write-Host "$([char]27)]8;;https://osc8.example/target$([char]27)\\label$([char]27)]8;;$([char]27)\\"; 'LINK' + 'ED'\r
 expect LINKED
 wait 300
-ctrl 1
-click @2 0
+down middle @2 0
+up middle @2 0
 wait 700
 openedis https://osc8.example/target
-ctrl 0
+# a middle click that is not on a link pastes, here what the script copied
+set shell cmd
+key Ctrl+Shift+T
+expect >
+type cls & echo PASTE-ME\r
+wait 600
+click @0 0
+click @0 0
+key Ctrl+Shift+C
+wait 300
+down middle @40 5
+up middle @40 5
+expect >PASTE-ME
+# a program that follows the mouse gets the middle click itself
+type \e
+wait 300
+type cls & echo http://theirs.example/\r
+wait 600
+feed \e[?1000h\e[?1006h
+down middle @4 0
+up middle @4 0
+wait 700
+openedis https://osc8.example/target
+feed \e[?1000l
