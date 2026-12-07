@@ -59,7 +59,7 @@ static DWORD WINAPI reader_main(LPVOID arg) {
   while (link_recv(link, &type, &buf, &cap, &len, WIRE_MAX_TO_VIEW, INFINITE)) {
     if (!wire_parse(type, buf, len, &m)) break;
     switch (m.type) {
-      case MSG_DATA: pane_feed((int)m.id, m.data, m.len); break;
+      case MSG_DATA: pane_apply(&m); break;
       case MSG_EXITED: pane_report_exit((int)m.id, m.value); break;
       case MSG_FAILED: PostMessageW(window, WM_APP_FAILED, (WPARAM)m.id, 0); break;
       case MSG_BUSY_REPLY:
@@ -109,7 +109,7 @@ static int try_attach(HANDLE pipe, HWND hwnd, const Settings *s, Attached *out) 
       if (p) pane_restore(p, m.data, m.len, s);
     } else if (m.type == MSG_DATA) {
       /* a pane sent earlier keeps producing output while the rest arrives */
-      pane_feed((int)m.id, m.data, m.len);
+      pane_apply(&m);
     } else if (m.type == MSG_EXITED) {
       pane_report_exit((int)m.id, m.value);
     } else if (m.type == MSG_LAYOUT && m.len <= sizeof out->layout) {

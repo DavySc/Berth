@@ -15,7 +15,33 @@ struct Link {
   HANDLE read_event, write_event;
   HANDLE writer;
   Queue out;               /* frames for the writer; stopped: the link is broken */
+  SRWLOCK note;            /* guards the three below */
+  void (*fn)(void *ctx);
+  void *ctx;
+  uint64_t mark;
 };
+
+static void fire_if_written(Link *l) {
+  void (*fn)(void *) = NULL;
+  void *ctx = NULL;
+  AcquireSRWLockExclusive(&l->note);
+  if (l->fn && queue_finished(&l->out) >= l->mark) {
+    fn = l->fn;
+    ctx = l->ctx;
+    l->fn = NULL;
+  }
+  ReleaseSRWLockExclusive(&l->note);
+  if (fn) fn(ctx);
+}
+
+void link_when_written(Link *l, void (*fn)(void *ctx), void *ctx) {
+  AcquireSRWLockExclusive(&l->note);
+  l->fn = fn;
+  l->ctx = ctx;
+  l->mark = queue_pushed(&l->out);
+  ReleaseSRWLockExclusive(&l->note);
+  fire_if_written(l);
+}
 
 /* One overlapped read or write that also gives up when the link is broken. */
 static bool transfer(Link *l, bool write, void *buf, DWORD n, DWORD *done, DWORD timeout) {
@@ -46,6 +72,7 @@ static DWORD WINAPI writer_main(LPVOID arg) {
       }
       off += done;
       queue_done(&l->out, done);
+      fire_if_written(l);
     }
   }
   return 0;
@@ -56,6 +83,7 @@ Link *link_new(HANDLE pipe) {
   if (!l) { CloseHandle(pipe); return NULL; }
   l->pipe = pipe;
   queue_init(&l->out, QUEUE_MAX);
+  InitializeSRWLock(&l->note);
   l->stop = CreateEventW(NULL, TRUE, FALSE, NULL);
   l->read_event = CreateEventW(NULL, TRUE, FALSE, NULL);
   l->write_event = CreateEventW(NULL, TRUE, FALSE, NULL);

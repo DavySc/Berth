@@ -29,7 +29,7 @@ for example `.\build.bat check unit ui`.
 | Stage | What it does | Code |
 | --- | --- | --- |
 | `vendor` | the checked-in binaries are the ones recorded | `vendor/SHA256SUMS` |
-| `unit` | pure logic, release and AddressSanitizer | `tests/test_core.c` |
+| `unit` | pure logic, and the session through random histories; release and AddressSanitizer | `tests/test_core.c`, `tests/sim.c` |
 | `analyze` | MSVC static analysis | |
 | `fuzz` | the settings, message and text parsers | `tests/fuzz_*.c`, `tests/corpus` |
 | `ui` | scripted hidden windows, release and AddressSanitizer | `tests/ui/*.txt`; commands at the top of `src/script.c` |
@@ -133,9 +133,13 @@ text** (`plain_links`) turns plain addresses off.
 | --- | --- |
 | `src/pty.c` | ConPTY (bundled or the one in Windows), job object, reader and writer threads, teardown |
 | `vendor/conpty` | Microsoft's newer console host, copied next to `berth.exe`; `conpty = system` turns it off |
-| `src/host.c` | the session host: owns terminals, snapshot on attach, then live output |
+| `src/session.c` | every rule of the session host: panes, attaching, what is sent when. No Windows in it |
+| `src/mirror.c` | the rules for the window's copy of a terminal |
+| `tests/sim.c` | plays pipe, windows and programs around those two, and checks that the copies stay true |
+| `src/host.c` | threads and handles around `session.c`: everything arrives in one inbox |
 | `src/client.c`, `src/pane.c` | the window's side: attaching, mirroring each terminal |
 | `src/wire.c`, `src/link.c` | message format; the named pipe, who may open it |
+| `src/queue.c` | the byte queue between threads |
 | `src/term.c` | what host and window both do with a libghostty terminal |
 | `src/render.c` | walking the render state into rectangles and glyphs; tabs, status bar |
 | `src/glyph.c` | fonts, rasterizing once, the atlas cache, box characters |

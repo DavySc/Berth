@@ -21,6 +21,10 @@ bool link_send(Link *l, const WireMsg *m, const void *data, size_t len);
 int link_recv(Link *l, uint8_t *type, uint8_t **buf, size_t *cap, uint32_t *len,
               uint32_t max, DWORD timeout);
 size_t link_pending(Link *l);          /* bytes queued but not yet written */
+/* Calls fn once, from the writer thread or this one, when everything queued so
+ * far has been written. Never, if the link breaks first. One at a time: a later
+ * call replaces an earlier one that has not fired. */
+void link_when_written(Link *l, void (*fn)(void *ctx), void *ctx);
 bool link_flush(Link *l, DWORD timeout);
 void link_break(Link *l);              /* wakes every waiter; safe to repeat */
 void link_free(Link *l);               /* nobody may be inside link_* anymore */

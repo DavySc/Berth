@@ -1,0 +1,77 @@
+/* session.h - what the session host does, as one state machine.
+ *
+ * Pure: no Windows, no threads, no clock. Whatever happens is a call below;
+ * whatever the session wants done is a call on SessionIo. The same calls in the
+ * same order always do the same things, which is what lets tests/sim.c try
+ * hundreds of thousands of orders. host.c is the other half: threads and handles.
+ *
+ * Thread: one at a time. Locks: none.
+ * Owns: the panes and their terminals, the settings, the saved layout.
+ *
+ * A connection is a number the caller never reuses. At most one of them is the
+ * window (the "view"); it gets every pane once, oldest first, and from then on
+ * whatever happens to it, in order.
+ *
+ * Invariants:
+ *   - a pane the window has been sent gets every later change sent too, and one
+ *     it has not been sent gets nothing: so no output is lost or sent twice
+ *   - pane ids are unique, and next_id is above every id ever used
+ *   - programs that ended well are removed while there is no window */
+#ifndef BERTH_SESSION_H
+#define BERTH_SESSION_H
+
+#include <ghostty/vt.h>
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <wchar.h>
+
+#include "wire.h"
+
+typedef struct Session Session;
+
+typedef struct {
+  int pane;
+  const wchar_t *cmdline;
+  const char *folder;  /* UTF-8, "" for the home folder; a request, unchecked */
+  int cols, rows;
+  bool bundled;        /* use the ConPTY beside the exe */
+} SessionSpawn;
+
+/* What the session asks of the world. None of these may call back into it. */
+typedef struct {
+  void *ctx;
+  /* Queues a message for a connection. A failure shows up as session_closed. */
+  void (*send)(void *ctx, int conn, const WireMsg *m, const void *data, size_t len);
+  /* Call session_sent once everything queued for conn so far has left. */
+  void (*when_sent)(void *ctx, int conn);
+  /* Close conn once what is queued has left; session_closed follows. */
+  void (*hangup)(void *ctx, int conn);
+  bool (*spawn)(void *ctx, const SessionSpawn *what); /* false: nothing started */
+  void (*input)(void *ctx, int pane, const void *data, size_t len);
+  void (*resize)(void *ctx, int pane, int cols, int rows);
+  void (*end)(void *ctx, int pane); /* kill it; nothing more may be heard of it */
+  bool (*busy)(void *ctx, int pane); /* it has programs of its own running */
+} SessionIo;
+
+Session *session_new(const SessionIo *io);
+void session_free(Session *s); /* ends every program */
+
+/* From a connection: one frame, the news that it is all sent, its end. */
+void session_frame(Session *s, int conn, uint8_t type, const uint8_t *payload, size_t len);
+void session_sent(Session *s, int conn);
+void session_closed(Session *s, int conn);
+/* From a program. Unknown panes are ignored: news can outlive them. */
+void session_output(Session *s, int pane, const uint8_t *data, size_t len);
+void session_exited(Session *s, int pane, uint32_t code);
+
+int session_view(const Session *s);      /* the window's connection, or 0 */
+bool session_quit(const Session *s);     /* a window asked the host to stop */
+bool session_empty(const Session *s);    /* no panes and no window */
+bool session_had_view(const Session *s); /* a window has been here */
+
+/* For the simulator, which compares them with a window's copies. */
+GhosttyTerminal session_terminal(const Session *s, int pane); /* or NULL */
+int session_panes(const Session *s, int *ids, int cap);
+
+#endif

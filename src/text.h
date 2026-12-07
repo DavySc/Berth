@@ -25,4 +25,9 @@ int text_word(const uint32_t *cells, int n, int x, WordMove move);
  * computer's name. Writes UTF-8 with backslashes. */
 bool text_folder(const char *report, size_t len, const char *host, char *out, size_t cap);
 
+/* UTF-8 to UTF-16, always terminated, cut before a character that does not fit.
+ * A byte that is not part of a valid sequence becomes U+FFFD. cap >= 1.
+ * Returns the number of units written, without the terminator. */
+int text_utf16(const uint8_t *s, size_t len, uint16_t *out, int cap);
+
 #endif

@@ -61,6 +61,15 @@
 - Bump `WIRE_PROTOCOL` when a message changes or libghostty-vt is updated (the
   snapshot format has its own version).
 
+- **The host is a state machine** (`session.c`, no Windows) behind a thin shell
+  (`host.c`): every thread only puts events into one inbox, and one thread hands
+  them to the session. So any ordering can be replayed in a test.
+- **`tests/sim.c` is that test.** A seed picks what happens next among windows,
+  pipe and programs, with real terminals on both sides. Three things must hold:
+  a window shows only states the host has been in; with nothing in flight they
+  agree; a window opened after the last one is gone gets the session. A failure
+  prints its seed, and `sim.exe 1 SEED -v` replays it.
+
 ## Surprises (things to remember when you write it yourself)
 - libghostty-vt keeps only 10 kB of scrollback unless you raise the limit.
 - A ConPTY output pipe does not close when the shell exits. Wait on the process
@@ -219,14 +228,18 @@ Invariants are written at the top of the modules that have them and checked by
 `ASSERT` (`src/check.h`), which stays in release builds: lock ownership, queue
 bounds, the split tree (`layout_check`), atlas bounds.
 
+Fixed, found by the simulator (it had been listed as suspected): changing the
+cursor setting wrote `ESC[0 q` into the terminal even in the middle of a
+program's sequence, cutting it in half so the rest printed as text. It is now
+only written between sequences.
+
 Found in review and **not fixed**:
 - The start folder travels as a side channel of the settings message.
 - A new window can be told a session is taken while the host is still reading the
   closed window's connection, and goes to another session. Found with a model
   (`design/attach_model.py`), not reproduced.
 - Suspected, not reproduced: a low-integrity program creating the pipe name first
-  could deny a session; `ESC[0 q` added to the stream at attach could land inside
-  an unfinished sequence.
+  could deny a session.
 - Under synchronized output (mode 2026) highlights can be drawn over an older
   picture, and a program that never ends it is released by a 100 ms timer.
 - A snapshot that fails to encode or decode, and input dropped on a full pty

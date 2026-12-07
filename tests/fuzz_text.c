@@ -29,5 +29,18 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
     if (len + 1 > cap || len < 3 || exact[1] != ':' || exact[2] != '\\' || strchr(exact, '"')) abort();
   }
   free(exact);
+
+  int room = 1 + data[1] % 32; /* exactly sized, so an overrun is seen */
+  uint16_t *wide = malloc((size_t)room * sizeof *wide);
+  if (!wide) return 0;
+  int units = text_utf16(data + 2, size - 2, wide, room);
+  if (units < 0 || units >= room || wide[units]) abort();
+  /* never half a surrogate pair, whatever the bytes were */
+  for (int i = 0; i < units; i++) {
+    bool high = wide[i] >= 0xD800 && wide[i] <= 0xDBFF, low = wide[i] >= 0xDC00 && wide[i] <= 0xDFFF;
+    if (low || (high && (i + 1 >= units || wide[i + 1] < 0xDC00 || wide[i + 1] > 0xDFFF))) abort();
+    if (high) i++;
+  }
+  free(wide);
   return 0;
 }

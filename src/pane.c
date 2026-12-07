@@ -4,6 +4,7 @@
 #include "berth.h"
 #include "check.h"
 #include "client.h"
+#include "mirror.h"
 #include "script.h"
 #include "term.h"
 #include <stdlib.h>
@@ -143,15 +144,15 @@ static void on_render_hold(GhosttyTerminal t, void *ud, bool held) {
 
 /* ------------------------------------------------------------------ from the program
  * Called on the link's reader thread. */
-void pane_feed(int id, const uint8_t *data, size_t len) {
+void pane_apply(const WireMsg *m) {
   AcquireSRWLockShared(&table);
-  Pane *p = pane_by_id(id);
-  if (p && len) {
+  Pane *p = pane_by_id((int)m->id);
+  if (p) {
     /* SRW locks are not fair: step aside so a flood cannot starve painting. */
     while (InterlockedCompareExchange(&p->ui_waiting, 0, 0)) SwitchToThread();
     AcquireSRWLockExclusive(&p->lock);
     p->owner = GetCurrentThreadId();
-    ghostty_terminal_vt_write(p->term, data, len);
+    mirror_frame(p->term, m);
     InterlockedIncrement(&p->output_seq);
     pane_unlock(p);
     post_once(&p->output_posted, WM_APP_OUTPUT, p->id);
@@ -266,12 +267,8 @@ void pane_adopt(HWND hwnd, int id, int cols, int rows, const Settings *s,
 /* Replaces the blank terminal with the host's. Only used while attaching,
  * before the reader thread exists. */
 void pane_restore(Pane *p, const uint8_t *snapshot, size_t len, const Settings *s) {
-  GhosttySnapshotDecoder decoder = NULL;
   GhosttyTerminal term = NULL;
-  if (!len || ghostty_snapshot_decoder_new_buf(NULL, &decoder, snapshot, len) != GHOSTTY_SUCCESS) return;
-  if (ghostty_snapshot_decoder_decode(decoder, &term) != GHOSTTY_SUCCESS) term = NULL;
-  ghostty_snapshot_decoder_free(decoder);
-  if (!term) return;
+  if (!mirror_decode(snapshot, len, &term)) return;
   if (!hook(p, term, s)) { ghostty_terminal_free(term); return; }
   term_apply_settings(term, s, false); /* the parser may be mid-sequence */
   uint16_t cols = 0, rows = 0;
@@ -323,16 +320,14 @@ void pane_resize(Pane *p, int cols, int rows, int cell_w, int cell_h) {
   if (cols > 1000) cols = 1000;
   if (rows > 500) rows = 500;
   bool changed = cols != p->cols || rows != p->rows || cell_w != p->cell_w || cell_h != p->cell_h;
+  WireMsg m = { .type = MSG_RESIZE, .id = (uint32_t)p->id, .cols = (uint16_t)cols, .rows = (uint16_t)rows,
+                .cell_w = (uint16_t)cell_w, .cell_h = (uint16_t)cell_h };
   pane_lock(p);
-  ghostty_terminal_resize(p->term, (uint16_t)cols, (uint16_t)rows, (uint32_t)cell_w, (uint32_t)cell_h);
+  mirror_resize_wanted(p->term, &m);
   pane_unlock(p);
   p->cols = cols;
   p->rows = rows;
   p->cell_w = cell_w;
   p->cell_h = cell_h;
-  if (changed) {
-    WireMsg m = { .type = MSG_RESIZE, .id = (uint32_t)p->id, .cols = (uint16_t)cols, .rows = (uint16_t)rows,
-                  .cell_w = (uint16_t)cell_w, .cell_h = (uint16_t)cell_h };
-    client_send(&m, NULL, 0);
-  }
+  if (changed) client_send(&m, NULL, 0);
 }

@@ -1,4 +1,5 @@
 #include "term.h"
+#include "text.h"
 #include "theme.h"
 
 static GhosttyColorRgb rgb_of(uint32_t c) {
@@ -26,8 +27,13 @@ void term_apply_settings(GhosttyTerminal t, const Settings *s, bool cursor_too) 
   ghostty_terminal_set(t, GHOSTTY_TERMINAL_OPT_COLOR_PALETTE, pal);
   ghostty_terminal_set(t, GHOSTTY_TERMINAL_OPT_DEFAULT_CURSOR_STYLE, &style);
   ghostty_terminal_set(t, GHOSTTY_TERMINAL_OPT_DEFAULT_CURSOR_BLINK, &blink);
-  /* DECSCUSR 0 re-applies the new default to the live cursor */
-  if (cursor_too) ghostty_terminal_vt_write(t, (const uint8_t *)"\x1b[0 q", 5);
+  /* DECSCUSR 0 re-applies the new default to the live cursor. It goes into the
+   * same stream as the program's output, so only between two of its sequences:
+   * anywhere else it would cut one in half and the rest would print as text.
+   * A terminal caught mid-sequence takes the new cursor at its next reset. */
+  bool ground = false;
+  if (cursor_too && ghostty_terminal_get(t, GHOSTTY_TERMINAL_DATA_VT_GROUND, &ground) == GHOSTTY_SUCCESS && ground)
+    ghostty_terminal_vt_write(t, (const uint8_t *)"\x1b[0 q", 5);
 }
 
 void term_apply_scrollback(GhosttyTerminal t, const Settings *s) {
@@ -103,14 +109,7 @@ void term_program_title(const wchar_t *cmdline, wchar_t *out, int cap) {
 void term_title(GhosttyTerminal t, wchar_t *out, int cap) {
   GhosttyString s = { 0 };
   if (ghostty_terminal_get(t, GHOSTTY_TERMINAL_DATA_TITLE, &s) != GHOSTTY_SUCCESS) return;
-  size_t len = s.len > 4096 ? 4096 : s.len;
-  /* shorten until it fits; a title does not need to be exact */
-  while (len) {
-    int n = MultiByteToWideChar(CP_UTF8, 0, (const char *)s.ptr, (int)len, out, cap - 1);
-    if (n > 0) { out[n] = 0; return; }
-    len /= 2;
-  }
-  out[0] = 0;
+  text_utf16(s.ptr, s.len, (uint16_t *)out, cap);
 }
 
 int term_progress(const GhosttyTerminalProgressReport *r) {

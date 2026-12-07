@@ -5,7 +5,7 @@ the compiler this needs.
     build.bat check unit ui      only these
 
 Stages: vendor (the checked-in binaries against vendor/SHA256SUMS), unit
-(release and ASan), analyze (MSVC /analyze), fuzz (every target,
+(unit tests and the session simulator, release and ASan), analyze (MSVC /analyze), fuzz (every target,
 from the corpus in tests\corpus, a fixed number of inputs and a fixed seed), ui
 (tests\ui\*.txt, release and ASan), lines (pixel check), sessions (reattaching,
 the pipe; release). Windows are hidden and use private sessions; sessions of your

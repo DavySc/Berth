@@ -385,7 +385,26 @@ static void test_queue(void) {
   queue_free(&q);
 }
 
+static bool utf16_is(const char *in, size_t len, int cap, const wchar_t *want) {
+  uint16_t out[16];
+  int n = text_utf16((const uint8_t *)in, len, out, cap);
+  return n == (int)wcslen(want) && !memcmp(out, want, ((size_t)n + 1) * sizeof *out);
+}
+
+static void test_utf16(void) {
+  CHECK(utf16_is("a\xC3\xA9\xE4\xB8\xAD", 6, 16, L"a\u00E9\u4E2D"));
+  CHECK(utf16_is("\xF0\x9F\x98\x80", 4, 16, L"\xD83D\xDE00"));
+  CHECK(utf16_is("ab\xF0\x9F\x98\x80", 6, 4, L"ab"));      /* a pair is not split */
+  CHECK(utf16_is("abc", 3, 3, L"ab"));
+  CHECK(utf16_is("abc", 3, 1, L""));
+  CHECK(utf16_is("\x80z", 2, 16, L"\xFFFDz"));                /* a stray byte */
+  CHECK(utf16_is("\xC0\xAF", 2, 16, L"\xFFFD\xFFFD"));        /* overlong */
+  CHECK(utf16_is("\xED\xA0\x80", 3, 16, L"\xFFFD\xFFFD\xFFFD")); /* a surrogate */
+  CHECK(utf16_is("\xE4\xB8", 2, 16, L"\xFFFD\xFFFD"));        /* cut off */
+}
+
 int main(void) {
+  test_utf16();
   test_queue();
   test_layout_check();
   test_status();

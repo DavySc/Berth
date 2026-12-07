@@ -1,6 +1,7 @@
 # Restructuring berth: a proposal
 
-Nothing here is built. It is for you to read, argue with and change.
+Steps 1 and 2 of the order of work are built (branch `restructure`). The text
+below is the proposal as it was written, before any of it.
 
 ## What is wrong with the shape today
 

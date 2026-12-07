@@ -77,7 +77,7 @@ void pane_adopt(HWND hwnd, int id, int cols, int rows, const Settings *s,
                 const PaneState *state, bool exited, DWORD exit_code);
 void pane_restore(Pane *p, const uint8_t *snapshot, size_t len, const Settings *s);
 /* from the link's reader thread */
-void pane_feed(int id, const uint8_t *data, size_t len);
+void pane_apply(const WireMsg *m); /* output for one pane */
 void pane_report_exit(int id, DWORD code);
 void pane_write(Pane *p, const void *data, size_t len); /* never blocks */
 void pane_resize(Pane *p, int cols, int rows, int cell_w, int cell_h);

@@ -146,3 +146,37 @@ bool text_folder(const char *report, size_t len, const char *host, char *out, si
   /* a second colon would name a stream or a device, never a folder */
   return !memchr(out + 2, ':', n - 2);
 }
+
+/* The codepoint starting at s, and how many bytes it takes; U+FFFD and 1 for
+ * anything that is not the shortest form of a scalar value. */
+static size_t decode(const uint8_t *s, size_t len, uint32_t *cp) {
+  static const uint32_t least[5] = { 0, 0, 0x80, 0x800, 0x10000 };
+  uint8_t b = s[0];
+  size_t n = b < 0x80 ? 1 : (b & 0xE0) == 0xC0 ? 2 : (b & 0xF0) == 0xE0 ? 3 : (b & 0xF8) == 0xF0 ? 4 : 0;
+  uint32_t v = n == 1 ? b : b & (0x7Fu >> n);
+  bool ok = n && n <= len;
+  for (size_t i = 1; ok && i < n; i++) {
+    ok = (s[i] & 0xC0) == 0x80;
+    v = (v << 6) | (s[i] & 0x3F);
+  }
+  ok = ok && v >= least[n] && v <= 0x10FFFF && (v < 0xD800 || v > 0xDFFF);
+  *cp = ok ? v : 0xFFFD;
+  return ok ? n : 1;
+}
+
+int text_utf16(const uint8_t *s, size_t len, uint16_t *out, int cap) {
+  int n = 0;
+  for (size_t at = 0; at < len;) {
+    uint32_t cp;
+    at += decode(s + at, len - at, &cp);
+    int units = cp > 0xFFFF ? 2 : 1;
+    if (n + units >= cap) break;
+    if (units == 1) out[n++] = (uint16_t)cp;
+    else {
+      out[n++] = (uint16_t)(0xD800 + ((cp - 0x10000) >> 10));
+      out[n++] = (uint16_t)(0xDC00 + ((cp - 0x10000) & 0x3FF));
+    }
+  }
+  out[n] = 0;
+  return n;
+}

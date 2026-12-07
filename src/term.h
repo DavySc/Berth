@@ -3,14 +3,17 @@
 #ifndef BERTH_TERM_H
 #define BERTH_TERM_H
 
-#include "win.h"
 #include <ghostty/vt.h>
 #include <stdbool.h>
+#include <assert.h>
+#include <wchar.h>
 
 #include "settings.h"
 #include "status.h"
 
 /* A tracked unfinished escape sequence, so a snapshot can be taken mid-stream. */
+/* Pure, as the session host's core and its simulator need it to be. */
+static_assert(sizeof(wchar_t) == 2, "titles are UTF-16");
 #define TERM_CONTINUATION_MAX ((size_t)1024 * 1024)
 
 /* Colors; cursor_too also re-applies the default cursor, which writes to the
