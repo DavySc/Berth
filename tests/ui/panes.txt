@@ -1,11 +1,11 @@
 # Ctrl+W then h j k l moves between split panes, vim style.
 wait 800
 expect >
-type cls & echo LEFT-PANE
+type cls & echo LEFT-PANE\r
 expect LEFT-PANE
 key Ctrl+Shift+D
 expect >
-type cls & echo RIGHT-PANE
+type cls & echo RIGHT-PANE\r
 expect RIGHT-PANE
 forget
 key Ctrl+w
@@ -19,7 +19,7 @@ sent \e[O\e[I\e[O\e[I
 # above and below
 key Ctrl+Shift+E
 expect >
-type cls & echo LOWER-PANE
+type cls & echo LOWER-PANE\r
 expect LOWER-PANE
 forget
 key Ctrl+w
