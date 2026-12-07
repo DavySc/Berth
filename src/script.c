@@ -7,7 +7,7 @@
  *   size W H                click X Y            drag X1 Y1 X2 Y2
  *   wheel NOTCHES           info                 quit
  *   show (a real window)    stats (since last)   bench FRAMES
- *   latency KEYS            devicelost */
+ *   latency KEYS            devicelost           fps FRAMES */
 #include "berth.h"
 #include "gpu.h"
 #include "script.h"
@@ -245,7 +245,28 @@ static void run_line(char *line) {
     note("stats %u frames: cpu p50 %.3f p99 %.3f max %.3f ms (%s)", s.frames, s.p50, s.p99, s.max, gpu_name());
   } else if (!strcmp(line, "show")) {
     ShowWindow(app.hwnd, SW_SHOWNOACTIVATE);
+    SetWindowPos(app.hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
     app_redraw();
+  } else if (!strcmp(line, "fps")) {
+    /* how fast do back to back presents go? the refresh rate, if paced */
+    int count = atoi(arg) > 0 ? atoi(arg) : 300;
+    double waited = 0, presented = 0, t0 = now_ms();
+    for (int i = 0; i < count; i++) {
+      double before = now_ms();
+      DWORD r = WaitForSingleObject(gpu_waitable(), 1000);
+      double after = now_ms();
+      if (r != WAIT_OBJECT_0) { note("FAIL fps wait"); failures++; break; }
+      render_frame(true, NULL);
+      waited += after - before;
+      presented += now_ms() - after;
+    }
+    double took = now_ms() - t0;
+    DEVMODEW dm = { .dmSize = sizeof dm };
+    MONITORINFOEXW mi = { .cbSize = sizeof mi };
+    GetMonitorInfoW(MonitorFromWindow(app.hwnd, MONITOR_DEFAULTTONEAREST), (MONITORINFO *)&mi);
+    EnumDisplaySettingsW(mi.szDevice, ENUM_CURRENT_SETTINGS, &dm);
+    note("fps %.0f over %d frames (monitor %lu Hz): wait %.3f ms, frame+present %.3f ms",
+         count * 1000.0 / took, count, dm.dmDisplayFrequency, waited / count, presented / count);
   } else if (!strcmp(line, "latency")) {
     latency(atoi(arg) > 0 ? atoi(arg) : 50);
   } else if (!strcmp(line, "devicelost")) {
@@ -256,6 +277,8 @@ static void run_line(char *line) {
 }
 
 bool script_tick(void) {
+  static bool running; /* latency pumps messages, which brings the timer back */
+  if (running) return true;
   if (!source) return false;
   if (expecting[0]) {
     if (screen_contains(expecting)) note("ok   expect %s", expecting);
@@ -276,6 +299,8 @@ bool script_tick(void) {
   memcpy(line, cursor, copy);
   line[copy] = 0;
   cursor += n;
+  running = true;
   if (line[0] && line[0] != '#') run_line(line);
+  running = false;
   return true;
 }
