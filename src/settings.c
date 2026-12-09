@@ -24,7 +24,7 @@ LIST(c_keys, "direct", "leader-ctrl-b", "leader-ctrl-a", "leader-ctrl-space");
 LIST(c_rclick, "paste", "copy-or-paste", "menu");
 LIST(c_pwarn, "when-unsafe", "never");
 LIST(c_sbar, "when-scrolled", "always", "off");
-LIST(c_shell, "pwsh", "powershell", "cmd", "wsl");
+LIST(c_shell, "pwsh", "powershell", "cmd", "wsl", "nu");
 LIST(c_exit, "close-pane", "keep-open");
 LIST(c_close, "keep-running", "end-programs");
 LIST(c_scrollback, "1000", "10000", "100000", "off");

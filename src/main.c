@@ -226,6 +226,12 @@ static void shell_command(wchar_t *out, size_t cap) {
   switch (app.set.shell) {
     case SHELL_CMD: wcscpy_s(out, cap, L"cmd.exe"); break;
     case SHELL_WSL: wcscpy_s(out, cap, L"wsl.exe"); break;
+    case SHELL_NU:
+      if (SearchPathW(NULL, L"nu.exe", NULL, MAX_PATH, found, NULL)) { wcscpy_s(out, cap, L"nu.exe"); break; }
+      /* not installed: say so, and still give a shell */
+      app_toast(L"nu.exe not found on PATH: using PowerShell");
+      wcscpy_s(out, cap, L"powershell.exe -NoLogo");
+      break;
     case SHELL_PWSH:
       if (SearchPathW(NULL, L"pwsh.exe", NULL, MAX_PATH, found, NULL)) { wcscpy_s(out, cap, L"pwsh.exe -NoLogo"); break; }
       /* PowerShell 7 not installed */
@@ -237,9 +243,10 @@ static void shell_command(wchar_t *out, size_t cap) {
 
 /* cmd and PowerShell do not say which folder they are in unless asked to, so
  * their prompt is wrapped to report it (OSC 9;9, as Windows Terminal reads). The
- * prompt you see is unchanged. WSL shells are left alone. */
+ * prompt you see is unchanged. WSL and nu are left alone: nu reports its folder
+ * itself (OSC 7). That is untested here, nu is not installed on this machine. */
 static void report_folder(wchar_t *cmd, size_t cap) {
-  if (app.set.shell == SHELL_WSL) return;
+  if (app.set.shell == SHELL_WSL || app.set.shell == SHELL_NU) return;
   if (app.set.shell == SHELL_CMD) {
     wchar_t own[400];
     DWORD n = GetEnvironmentVariableW(L"PROMPT", own, 400);

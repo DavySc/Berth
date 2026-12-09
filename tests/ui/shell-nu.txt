@@ -1,0 +1,8 @@
+# The shell setting accepts nu: a new tab opens whether nu.exe is installed or not
+# (when it is missing, PowerShell starts instead and a toast says so). That nu
+# itself works is not tested here.
+wait 800
+set shell nu
+key Ctrl+Shift+T
+wait 1500
+check tabs=2

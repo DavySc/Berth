@@ -167,6 +167,8 @@ character (looked at once, magnified), display scaling above 100%.
   (US-International), IME input
 - Full-screen programs (vim, less, lazygit), mouse reporting, Kitty keyboard
 - WSL, PowerShell 7 (not installed here)
+- Nushell (`shell = nu`): only the not-installed fallback has been run; nu itself,
+  and whether it reports its folder for new tabs (OSC 7), are untested
 - Moving between monitors with different DPI
 - Middle-click links, taskbar flashing, bell, close confirmation
 - Whether Claude Code or Codex actually send OSC 7501

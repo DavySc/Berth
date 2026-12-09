@@ -130,7 +130,9 @@ Copy mode:
 To learn its folder, berth wraps the prompt of the cmd and PowerShell panes it
 starts, so they report it (the sequence Windows Terminal reads, OSC 9;9). The
 prompt looks the same. **New tabs and splits open in** (`new_dir = home`) turns
-this off. WSL panes start in the home folder. **Middle click opens addresses in
+this off. WSL panes start in the home folder. **Shell for new panes** (`shell`) can
+be `pwsh`, `powershell`, `cmd`, `wsl` or `nu` (Nushell; if `nu.exe` is not on the
+PATH, berth says so and starts PowerShell). Nu reports its own folder (OSC 7). **Middle click opens addresses in
 text** (`plain_links`) turns plain addresses off.
 
 ## Code map, in a sensible reading order
