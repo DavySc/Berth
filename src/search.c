@@ -8,6 +8,7 @@
  * has a selection of its own, but in 1.0.3 it jumps to the newest match when the
  * selected one scrolls from the screen into history. */
 #include "search.h"
+#include <assert.h> /* static_assert */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>

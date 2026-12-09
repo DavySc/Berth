@@ -175,7 +175,14 @@ typedef struct {
   bool elevated;
 } Who;
 
+#ifdef BERTH_TESTING
+bool link_test_fail_identity; /* tests only: make who_am_i fail, as a broken token would */
+#endif
+
 static bool who_am_i(Who *w) {
+#ifdef BERTH_TESTING
+  if (link_test_fail_identity) return false;
+#endif
   HANDLE token = NULL;
   TOKEN_ELEVATION el = { 0 };
   DWORD n = 0;
@@ -217,7 +224,7 @@ HANDLE link_listen(const wchar_t *name, bool first) {
   PSECURITY_DESCRIPTOR sd = NULL;
   HANDLE pipe = INVALID_HANDLE_VALUE;
   if (!who_am_i(&w) || !ConvertSidToStringSidW(((TOKEN_USER *)w.user)->User.Sid, &sid))
-    return INVALID_HANDLE_VALUE;
+    return NULL; /* the same answer as every other failure: callers test for NULL */
   /* owner = me; full access for me and nobody else; high integrity if elevated */
   _snwprintf_s(sddl, 400, _TRUNCATE, L"O:%lsD:P(A;;GA;;;%ls)%ls", sid, sid,
                w.elevated ? L"S:(ML;;NWNR;;;HI)" : L"");

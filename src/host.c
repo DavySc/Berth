@@ -154,6 +154,13 @@ static DWORD WINAPI accept_main(LPVOID arg) {
         if (!connected) CancelIoEx(pipe, &ov);
         connected = GetOverlappedResult(pipe, &ov, &n, TRUE) && connected;
       }
+      if (!connected && err == ERROR_INVALID_HANDLE) {
+        /* not a client coming and going: this instance is unusable. Drop it and
+         * make a new one, slowly, rather than spinning at 1 ms forever. */
+        pipe = NULL;
+        WaitForSingleObject(host.quit, 250);
+        continue;
+      }
       if (!connected) { /* quitting, or a client came and went already */
         DisconnectNamedPipe(pipe);
         Sleep(1);

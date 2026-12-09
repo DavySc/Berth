@@ -135,12 +135,14 @@ static bool set_callbacks(Pane *p) {
   return ok && ghostty_terminal_set(p->term, GHOSTTY_TERMINAL_OPT_CONTINUATION_MAX_BYTES, &keep) == GHOSTTY_SUCCESS;
 }
 
-/* The caller has checked that no pane has this id. */
+/* The caller has checked that no pane has this id. An id below next_id was used
+ * before, by a pane that has since gone, and may still have events in flight to
+ * the window; it is refused so those can never reach a new pane (session.h). */
 static bool new_pane(Session *s, const WireMsg *m) {
   int slot = -1;
   for (int i = 0; i < MAX_PANES; i++)
     if (!s->pane[i]) { slot = i; break; }
-  if (slot < 0 || !m->id || m->id > PANE_ID_MAX) return false;
+  if (slot < 0 || !m->id || m->id > PANE_ID_MAX || m->id < (uint32_t)s->next_id) return false;
   /* wire_parse has checked both lengths */
   char folder[WIRE_MAX_FOLDER + 1] = { 0 };
   if (m->folder_len) memcpy(folder, m->data, m->folder_len);
