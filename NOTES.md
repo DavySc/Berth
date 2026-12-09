@@ -230,7 +230,11 @@ Fixed, each with a script in `tests/ui` that failed before the fix: mouse motion
 reported for every pixel instead of every cell; no focus reports (mode 1004); a
 selection drag carried across a switch to the alternate screen; the wheel
 ignoring mode 1007; characters beyond U+FFFF skipping the font and the glyph
-cache rebuilding every frame when full.
+cache rebuilding every frame when its atlas was full. That last fix covers the
+atlas area only. The lookup table has 16,384 slots and counts as full at 12,288
+(glyph.c SLOTS), and growing the atlas does not make room in it: a screen with
+more distinct glyphs than that still rebuilds, twice or more, every frame. Known,
+not fixed, and not covered by a script.
 
 Fixed, shown by making the failure happen with temporary code: the session host
 crashing when a pane could not be set up, and ending every program when the next
@@ -330,3 +334,24 @@ messages `mouse.c` sends for a divider drag or a click on a tab.
 - A middle click on an address stops at spaces and at box-drawing characters, so an
   address that a full-screen program broke over two lines itself opens only in part.
 - A preset overwrites unsaved settings (font and shell are kept).
+
+## Changes made without running them (9 December 2026)
+
+A review found the items below; they were fixed from a machine that cannot run
+Windows programs. Each compiles (`tools/zigcheck.sh`, clang through zig, compile
+only) and none has been run. Run `build.bat check` before trusting any of them.
+
+- `search.c` used `static_assert` without `<assert.h>`: it built only under MSVC.
+  Seen failing under clang, then compiling.
+- `link_listen` returned `INVALID_HANDLE_VALUE` on one failure path and NULL on the
+  rest, and callers test for NULL, so the host's accept loop would retry a dead
+  handle every millisecond. Now NULL everywhere, and the accept loop backs off for
+  250 ms on `ERROR_INVALID_HANDLE`. New `tests/test_link.c` (built with
+  `BERTH_TESTING`, last unit stage in `build.bat`) has not been run, so it has not
+  been seen failing first.
+- `new_pane` now refuses an id below `next_id`, as `session.h` says it must. No
+  test yet: the simulator never reuses an id, so it does not exercise this, and it
+  has not been re-run with the change.
+- Documents: the glyph-cache entry above, `settings.h`'s thread note and
+  `COMPARISON.md` were stating more than the code or the measurements support.
+

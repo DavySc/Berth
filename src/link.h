@@ -39,8 +39,12 @@ void link_free(Link *l);               /* nobody may be inside link_* anymore */
 /* Names and connections. A session name is 1-32 of [A-Za-z0-9_-]. */
 bool link_session_ok(const wchar_t *session);
 bool link_pipe_name(const wchar_t *session, wchar_t *out, size_t cap);
-/* A server end only the current user can open. first: fail if one exists. */
+/* A server end only the current user can open. first: fail if one exists.
+ * Returns NULL on every failure, never INVALID_HANDLE_VALUE. */
 HANDLE link_listen(const wchar_t *name, bool first);
+#ifdef BERTH_TESTING
+extern bool link_test_fail_identity; /* tests only: link_listen then fails as a broken token would */
+#endif
 /* INVALID_HANDLE_VALUE; GetLastError is ERROR_FILE_NOT_FOUND if no host. */
 HANDLE link_connect(const wchar_t *name);
 
