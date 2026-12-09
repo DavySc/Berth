@@ -169,12 +169,33 @@ reverse; `tests/layering.py` holds the two lists and checks it.
 | `src/layout.c`, `src/status.c`, `src/workspace.c` | pure logic: split tree, OSC 7501 records, saved layout |
 | `src/check.h`, `src/limits.h` | `ASSERT`: what must never happen, checked in every build; sizes modules share |
 
-## Not here (on purpose)
+## Not here yet
 
-Restoring sessions after a reboot,
-OSC 7577 resume, a scripting pipe, ligatures, color emoji, inline IME
-composition, regular expressions in search. See [NOTES.md](NOTES.md) for what has
-and has not been tested, and for the decisions about which of these come next.
+Restoring sessions after a reboot, a scripting pipe, ligatures, color emoji,
+regular expressions in search. See [NOTES.md](NOTES.md) for what has and has not
+been tested.
 
-**Known limitation: screen readers.** berth does not expose its text to
-assistive technology (no UI Automation). A screen reader cannot read it.
+Planned (the target is a terminal that holds up to a high engineering standard):
+
+- OSC 7577 signed resume.
+- Inline IME composition through IMM32.
+
+## Known limitations
+
+- **No screen reader support.** UI Automation is not implemented, so Narrator,
+  NVDA and JAWS see nothing in the terminal. It is left out for now because it
+  adds a large, threaded COM surface; the screen state is meant to stay cheap to
+  snapshot so it can be added later.
+- **IME:** only IMM32 is planned, not the Text Services Framework. Voice typing
+  and handwriting input may work only partly.
+- **Windows 10 or 11, x64 only.** No ARM64, no Linux.
+- **`vendor/ghostty-vt` is a checked-in binary.** Its source commit and Zig
+  version are recorded in `vendor/ghostty-vt/SOURCE.txt`, but it cannot yet be
+  rebuilt from this repository.
+- **Most checks have only been run by the author, on one machine.** There is
+  no hosted CI yet.
+
+## License
+
+[MIT](LICENSE). Bundled third-party software and its licences are listed in
+[THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
