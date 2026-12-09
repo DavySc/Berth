@@ -308,6 +308,24 @@ anything that reaches outside it (copy, open, close, redraw). `modes.c`,
 are kept, as the only check of the window's side. Not covered by either: which
 messages `mouse.c` sends for a divider drag or a click on a tab.
 
+## Decisions about what comes next
+Made by the project's owner on 9 December 2026. None of this is built yet.
+
+- **Target: Tier 1.**
+- **OSC 7577 (signed resume) stays**, and is held to the standard of everything
+  else that reads bytes a program chose: its signature and trust checks are not
+  weakened for convenience, and it gets a fuzz target and tests.
+- **IME through IMM32**: `WM_IME_STARTCOMPOSITION`, `WM_IME_COMPOSITION`,
+  `WM_IME_ENDCOMPOSITION` and `ImmSetCompositionWindow`. TSF is deferred and not
+  part of the plan. Expected limitation: voice typing and handwriting may work
+  only in part. Today a finished IME result arrives as characters, and nothing is
+  drawn while composing.
+- **UI Automation is out of scope**, so there is no screen reader support. To
+  leave the door open, what is on the screen should stay cheap to copy as a
+  snapshot under the pane lock, as `read_visible` does for drawing.
+- The repository is to become public, for free hosted CI, after an audit; the
+  owner changes that setting.
+
 ## Known limits
 - Sessions end at sign-out or reboot; nothing is saved to disk. Resume after a
   restart (OSC 7577) is not built.

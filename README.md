@@ -173,5 +173,8 @@ reverse; `tests/layering.py` holds the two lists and checks it.
 
 Restoring sessions after a reboot,
 OSC 7577 resume, a scripting pipe, ligatures, color emoji, inline IME
-composition, regular expressions in search, screen reader support. See
-[NOTES.md](NOTES.md) for what has and has not been tested.
+composition, regular expressions in search. See [NOTES.md](NOTES.md) for what has
+and has not been tested, and for the decisions about which of these come next.
+
+**Known limitation: screen readers.** berth does not expose its text to
+assistive technology (no UI Automation). A screen reader cannot read it.
