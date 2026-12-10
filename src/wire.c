@@ -90,11 +90,11 @@ size_t wire_fixed(const WireMsg *m, uint8_t out[WIRE_MAX_PAYLOAD_FIXED]) {
  * the enumerations do not name. */
 static bool control_ok(const WireMsg *m) {
   switch (m->type) {
-    case MSG_CTL_CAPTURE: return m->kind <= CAP_VT && !(m->flags & ~(CAPF_TRIM | CAPF_SCROLLBACK));
+    case MSG_CTL_CAPTURE: return m->kind <= CTLCAP_VT && !(m->flags & ~(CTLCAPF_TRIM | CTLCAPF_SCROLLBACK));
     case MSG_CTL_KEY:
-      return m->kind <= KEY_RELEASE && !(m->flags & ~(KMOD_SHIFT | KMOD_ALT | KMOD_CTRL | KMOD_SUPER));
+      return m->kind <= CTLKEY_RELEASE && !(m->flags & ~(CTLMOD_SHIFT | CTLMOD_ALT | CTLMOD_CTRL | CTLMOD_SUPER));
     case MSG_CTL_WATCH: return !(m->arg & ~((1u << CTLEV_COUNT) - 1));
-    case MSG_CTL_WAITED: return m->kind <= WAIT_GONE && (m->kind == WAIT_EXITED || !m->value);
+    case MSG_CTL_WAITED: return m->kind <= CTLWAIT_GONE && (m->kind == CTLWAIT_EXITED || !m->value);
     case MSG_CTL_EVENT: return m->revision >= 1 && m->kind < CTLEV_COUNT;
     case MSG_CTL_RESULT: return m->kind < CTL_STATUS_COUNT;
     default: return true;

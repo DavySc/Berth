@@ -280,9 +280,9 @@ static void test_wire_control(void) {
   static const uint8_t bytes[] = "hello";
   const WireMsg all[] = {
     { .type = MSG_CTL_LIST, .tag = 1 },
-    { .type = MSG_CTL_CAPTURE, .tag = 2, .id = 3, .kind = CAP_VT, .flags = CAPF_TRIM | CAPF_SCROLLBACK, .arg = 500 },
+    { .type = MSG_CTL_CAPTURE, .tag = 2, .id = 3, .kind = CTLCAP_VT, .flags = CTLCAPF_TRIM | CTLCAPF_SCROLLBACK, .arg = 500 },
     { .type = MSG_CTL_SEND, .tag = 0xFFFFFFFFu, .id = 4, .data = bytes, .len = 5 },
-    { .type = MSG_CTL_KEY, .tag = 5, .id = 6, .arg = 0x1F600, .kind = KEY_RELEASE, .flags = KMOD_CTRL | KMOD_SUPER },
+    { .type = MSG_CTL_KEY, .tag = 5, .id = 6, .arg = 0x1F600, .kind = CTLKEY_RELEASE, .flags = CTLMOD_CTRL | CTLMOD_SUPER },
     { .type = MSG_CTL_PASTE, .tag = 7, .id = 8, .data = bytes, .len = 5 },
     { .type = MSG_CTL_WAIT, .tag = 9, .id = 10, .arg = 30000 },
     { .type = MSG_CTL_KILL, .tag = 11, .id = 12 },
@@ -290,8 +290,8 @@ static void test_wire_control(void) {
     { .type = MSG_CTL_UNWATCH, .tag = 14 },
     { .type = MSG_CTL_DATA, .tag = 15, .data = bytes, .len = 5 },
     { .type = MSG_CTL_DATA_END, .tag = 16, .arg = 64u << 20 },
-    { .type = MSG_CTL_WAITED, .tag = 17, .id = 18, .kind = WAIT_EXITED, .value = 0xC000013Au },
-    { .type = MSG_CTL_WAITED, .tag = 17, .id = 18, .kind = WAIT_TIMEOUT },
+    { .type = MSG_CTL_WAITED, .tag = 17, .id = 18, .kind = CTLWAIT_EXITED, .value = 0xC000013Au },
+    { .type = MSG_CTL_WAITED, .tag = 17, .id = 18, .kind = CTLWAIT_TIMEOUT },
     { .type = MSG_CTL_EVENT, .revision = 0x0102030405060708ull, .kind = CTLEV_STATUS, .id = 19, .value = 20 },
     { .type = MSG_CTL_RESULT, .tag = 21, .kind = CTL_UNSUPPORTED },
   };
@@ -313,13 +313,13 @@ static void test_wire_control(void) {
 
   /* values the enumerations do not name */
   WireMsg bad[] = {
-    { .type = MSG_CTL_CAPTURE, .kind = CAP_VT + 1 },
+    { .type = MSG_CTL_CAPTURE, .kind = CTLCAP_VT + 1 },
     { .type = MSG_CTL_CAPTURE, .flags = 4 },
-    { .type = MSG_CTL_KEY, .kind = KEY_RELEASE + 1 },
+    { .type = MSG_CTL_KEY, .kind = CTLKEY_RELEASE + 1 },
     { .type = MSG_CTL_KEY, .flags = 16 },
     { .type = MSG_CTL_WATCH, .arg = 1u << CTLEV_COUNT },
-    { .type = MSG_CTL_WAITED, .kind = WAIT_GONE + 1 },
-    { .type = MSG_CTL_WAITED, .kind = WAIT_TIMEOUT, .value = 1 }, /* an exit code with no exit */
+    { .type = MSG_CTL_WAITED, .kind = CTLWAIT_GONE + 1 },
+    { .type = MSG_CTL_WAITED, .kind = CTLWAIT_TIMEOUT, .value = 1 }, /* an exit code with no exit */
     { .type = MSG_CTL_EVENT, .revision = 0, .kind = CTLEV_ADDED },
     { .type = MSG_CTL_EVENT, .revision = 1, .kind = CTLEV_COUNT },
     { .type = MSG_CTL_RESULT, .kind = CTL_STATUS_COUNT },

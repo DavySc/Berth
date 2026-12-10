@@ -109,9 +109,9 @@ bool wire_state(const uint8_t *p, size_t n, PaneMeta *out);
 enum {
   /* control -> host */
   MSG_CTL_LIST = 'l',    /* tag */
-  MSG_CTL_CAPTURE = 'c', /* tag, id, kind: CAP_*, flags: CAPF_*, arg: most lines (0: all) */
+  MSG_CTL_CAPTURE = 'c', /* tag, id, kind: CTLCAP_*, flags: CTLCAPF_*, arg: most lines (0: all) */
   MSG_CTL_SEND = 's',    /* tag, id; data: bytes for the program, 1..WIRE_CTL_SEND_MAX */
-  MSG_CTL_KEY = 'y',     /* tag, id, arg: key code, flags: KMOD_*, kind: KEY_* */
+  MSG_CTL_KEY = 'y',     /* tag, id, arg: key code, flags: CTLMOD_*, kind: CTLKEY_* */
   MSG_CTL_PASTE = 'p',   /* tag, id; data: text, bracketed or not as the pane's modes say */
   MSG_CTL_WAIT = 'w',    /* tag, id, arg: timeout in ms (0: no limit) */
   MSG_CTL_KILL = 'k',    /* tag, id */
@@ -121,16 +121,16 @@ enum {
   MSG_CTL_LISTED = 'm',  /* tag, revision; data: panes, see wire_ctl_panes_put */
   MSG_CTL_DATA = 'd',    /* tag; data: 1..WIRE_CTL_CHUNK bytes of a capture */
   MSG_CTL_DATA_END = 'e',/* tag, arg: bytes in all */
-  MSG_CTL_WAITED = 'x',  /* tag, id, kind: WAIT_*, value: exit code (WAIT_EXITED only) */
+  MSG_CTL_WAITED = 'x',  /* tag, id, kind: CTLWAIT_*, value: exit code (CTLWAIT_EXITED only) */
   MSG_CTL_EVENT = 'j',   /* revision (1 or more), kind: CTLEV_*, id, value */
   MSG_CTL_RESULT = 'r'   /* tag, kind: CTL_* */
 };
 
-enum { CAP_TEXT, CAP_VT };
-enum { CAPF_TRIM = 1, CAPF_SCROLLBACK = 2 }; /* drop trailing blanks; include what scrolled off */
-enum { KEY_PRESS, KEY_REPEAT, KEY_RELEASE };
-enum { KMOD_SHIFT = 1, KMOD_ALT = 2, KMOD_CTRL = 4, KMOD_SUPER = 8 };
-enum { WAIT_EXITED, WAIT_TIMEOUT, WAIT_GONE };
+enum { CTLCAP_TEXT, CTLCAP_VT };
+enum { CTLCAPF_TRIM = 1, CTLCAPF_SCROLLBACK = 2 }; /* drop trailing blanks; include what scrolled off */
+enum { CTLKEY_PRESS, CTLKEY_REPEAT, CTLKEY_RELEASE };
+enum { CTLMOD_SHIFT = 1, CTLMOD_ALT = 2, CTLMOD_CTRL = 4, CTLMOD_SUPER = 8 };
+enum { CTLWAIT_EXITED, CTLWAIT_TIMEOUT, CTLWAIT_GONE };
 /* The numbers are on the wire: add at the end only. */
 enum { CTLEV_ADDED, CTLEV_REMOVED, CTLEV_EXITED, CTLEV_TITLE, CTLEV_STATUS, CTLEV_COUNT };
 enum {
