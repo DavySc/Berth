@@ -8,6 +8,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+/* a frame as it crosses the pipe, header included */
 static void frame(const uint8_t *data, size_t size) {
   uint8_t type, again[WIRE_MAX_PAYLOAD_FIXED];
   uint32_t len;
@@ -19,6 +20,17 @@ static void frame(const uint8_t *data, size_t size) {
   size_t fixed = wire_fixed(&m, again);
   if (fixed + m.len != size - WIRE_HEADER) abort();
   if (m.len && m.data != data + WIRE_HEADER + fixed) abort();
+  if (!wire_is_control(type)) return;
+  /* a control message is stricter: the very same bytes, and a list of panes
+   * that writes out as it came in */
+  if (memcmp(again, data + WIRE_HEADER, fixed)) abort();
+  if (type == MSG_CTL_LISTED) {
+    static CtlPane panes[MAX_PANES];
+    static uint8_t put[WIRE_MAX_CTL_LIST];
+    size_t count;
+    if (!wire_ctl_panes(m.data, m.len, panes, MAX_PANES, &count)) abort();
+    if (wire_ctl_panes_put(panes, count, put) != m.len || memcmp(put, m.data, m.len)) abort();
+  }
 }
 
 static void state(const uint8_t *data, size_t size) {

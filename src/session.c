@@ -348,8 +348,9 @@ void session_frame(Session *s, int conn, uint8_t type, const uint8_t *payload, s
   ASSERT(conn > 0);
   WireMsg m;
   bool parsed = wire_parse(type, payload, len, &m);
-  /* not our protocol, or talking before saying hello: drop it */
-  if (!parsed || (conn != s->view && m.type != MSG_HELLO)) {
+  /* not our protocol, or talking before saying hello: drop it. The control
+   * messages parse, but nothing here accepts them yet. */
+  if (!parsed || wire_is_control(type) || (conn != s->view && m.type != MSG_HELLO)) {
     if (conn == s->waiting) s->waiting = 0;
     if (conn == s->view) detach(s);
     s->io.hangup(s->io.ctx, conn);

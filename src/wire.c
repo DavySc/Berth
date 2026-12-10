@@ -4,6 +4,7 @@
 /* One table drives both directions: the fixed fields each type carries.
  *   i id   p protocol   v value (u32)   b value (u8)   n next id
  *   s cols rows cell_w cell_h           e exited      o folder length
+ *   control: t tag (u32)  r revision (u64)  a arg (u32)  k kind (u8)  g flags (u8)
  * and whether free-form data may follow. */
 typedef struct {
   uint8_t type;
@@ -18,6 +19,12 @@ static const Shape shapes[] = {
   { MSG_WELCOME, "pbn", false },{ MSG_PANE, "isev", true },     { MSG_SNAPSHOT, "i", true },
   { MSG_END, "", false },       { MSG_DATA, "i", true },        { MSG_EXITED, "iv", false },
   { MSG_FAILED, "i", false },   { MSG_BUSY_REPLY, "v", false }, { MSG_RESIZED, "is", false },
+  /* control */
+  { MSG_CTL_LIST, "t", false },       { MSG_CTL_CAPTURE, "tikga", false }, { MSG_CTL_SEND, "ti", true },
+  { MSG_CTL_KEY, "tiakg", false },    { MSG_CTL_PASTE, "ti", true },       { MSG_CTL_WAIT, "tia", false },
+  { MSG_CTL_KILL, "ti", false },      { MSG_CTL_WATCH, "ta", false },      { MSG_CTL_UNWATCH, "t", false },
+  { MSG_CTL_LISTED, "tr", true },     { MSG_CTL_DATA, "t", true },         { MSG_CTL_DATA_END, "ta", false },
+  { MSG_CTL_WAITED, "tikv", false },  { MSG_CTL_EVENT, "rkiv", false },    { MSG_CTL_RESULT, "tk", false },
 };
 
 static const Shape *shape_of(uint8_t type) {
@@ -26,10 +33,22 @@ static const Shape *shape_of(uint8_t type) {
   return NULL;
 }
 
+bool wire_is_control(uint8_t type) {
+  switch (type) {
+    case MSG_CTL_LIST: case MSG_CTL_CAPTURE: case MSG_CTL_SEND: case MSG_CTL_KEY: case MSG_CTL_PASTE:
+    case MSG_CTL_WAIT: case MSG_CTL_KILL: case MSG_CTL_WATCH: case MSG_CTL_UNWATCH: case MSG_CTL_LISTED:
+    case MSG_CTL_DATA: case MSG_CTL_DATA_END: case MSG_CTL_WAITED: case MSG_CTL_EVENT: case MSG_CTL_RESULT:
+      return true;
+    default: return false;
+  }
+}
+
 static uint8_t *put16(uint8_t *p, uint16_t v) { p[0] = (uint8_t)(v >> 8); p[1] = (uint8_t)v; return p + 2; }
 static uint8_t *put32(uint8_t *p, uint32_t v) { return put16(put16(p, (uint16_t)(v >> 16)), (uint16_t)v); }
+static uint8_t *put64(uint8_t *p, uint64_t v) { return put32(put32(p, (uint32_t)(v >> 32)), (uint32_t)v); }
 static uint16_t get16(const uint8_t *p) { return (uint16_t)((p[0] << 8) | p[1]); }
 static uint32_t get32(const uint8_t *p) { return ((uint32_t)get16(p) << 16) | get16(p + 2); }
+static uint64_t get64(const uint8_t *p) { return ((uint64_t)get32(p) << 32) | get32(p + 4); }
 
 void wire_header(uint8_t out[WIRE_HEADER], uint8_t type, uint32_t len) {
   out[0] = type;
@@ -53,12 +72,43 @@ size_t wire_fixed(const WireMsg *m, uint8_t out[WIRE_MAX_PAYLOAD_FIXED]) {
       case 'n': p = put32(p, m->next_id); break;
       case 'e': *p++ = m->exited ? 1 : 0; break;
       case 'o': p = put16(p, m->folder_len); break;
+      case 't': p = put32(p, m->tag); break;
+      case 'r': p = put64(p, m->revision); break;
+      case 'a': p = put32(p, m->arg); break;
+      case 'k': *p++ = m->kind; break;
+      case 'g': *p++ = m->flags; break;
       case 's':
         p = put16(put16(put16(put16(p, m->cols), m->rows), m->cell_w), m->cell_h);
         break;
     }
   }
   return (size_t)(p - out);
+}
+
+/* What a control message may hold. Anything else is refused here, so that what
+ * parses always encodes back to the same bytes and the host never sees a value
+ * the enumerations do not name. */
+static bool control_ok(const WireMsg *m) {
+  switch (m->type) {
+    case MSG_CTL_CAPTURE: return m->kind <= CAP_VT && !(m->flags & ~(CAPF_TRIM | CAPF_SCROLLBACK));
+    case MSG_CTL_KEY:
+      return m->kind <= KEY_RELEASE && !(m->flags & ~(KMOD_SHIFT | KMOD_ALT | KMOD_CTRL | KMOD_SUPER));
+    case MSG_CTL_WATCH: return !(m->arg & ~((1u << CTLEV_COUNT) - 1));
+    case MSG_CTL_WAITED: return m->kind <= WAIT_GONE && (m->kind == WAIT_EXITED || !m->value);
+    case MSG_CTL_EVENT: return m->revision >= 1 && m->kind < CTLEV_COUNT;
+    case MSG_CTL_RESULT: return m->kind < CTL_STATUS_COUNT;
+    default: return true;
+  }
+}
+
+static bool control_data_ok(const WireMsg *m) {
+  switch (m->type) {
+    case MSG_CTL_SEND:
+    case MSG_CTL_PASTE: return m->len >= 1 && m->len <= WIRE_CTL_SEND_MAX;
+    case MSG_CTL_DATA: return m->len >= 1 && m->len <= WIRE_CTL_CHUNK;
+    case MSG_CTL_LISTED: return wire_ctl_panes(m->data, m->len, NULL, 0, &(size_t){ 0 });
+    default: return true;
+  }
 }
 
 bool wire_parse(uint8_t type, const uint8_t *p, size_t n, WireMsg *m) {
@@ -68,7 +118,7 @@ bool wire_parse(uint8_t type, const uint8_t *p, size_t n, WireMsg *m) {
   m->type = type;
   size_t at = 0;
   for (const char *f = s->fields; *f; f++) {
-    size_t need = *f == 'b' || *f == 'e' ? 1 : *f == 'o' ? 2 : *f == 's' ? 8 : 4;
+    size_t need = *f == 'b' || *f == 'e' || *f == 'k' || *f == 'g' ? 1 : *f == 'o' ? 2 : *f == 's' || *f == 'r' ? 8 : 4;
     if (n - at < need) return false;
     const uint8_t *q = p + at;
     switch (*f) {
@@ -79,6 +129,11 @@ bool wire_parse(uint8_t type, const uint8_t *p, size_t n, WireMsg *m) {
       case 'n': m->next_id = get32(q); break;
       case 'e': m->exited = q[0] != 0; break;
       case 'o': m->folder_len = get16(q); break;
+      case 't': m->tag = get32(q); break;
+      case 'r': m->revision = get64(q); break;
+      case 'a': m->arg = get32(q); break;
+      case 'k': m->kind = q[0]; break;
+      case 'g': m->flags = q[0]; break;
       case 's':
         m->cols = get16(q);
         m->rows = get16(q + 2);
@@ -92,9 +147,10 @@ bool wire_parse(uint8_t type, const uint8_t *p, size_t n, WireMsg *m) {
     }
     at += need;
   }
-  if (!s->data) return at == n;
+  if (!s->data) return at == n && (!wire_is_control(type) || control_ok(m));
   m->len = n - at;
   m->data = m->len ? p + at : NULL;
+  if (wire_is_control(type)) return control_ok(m) && control_data_ok(m);
   if (type == MSG_NEW) {
     if (m->folder_len > WIRE_MAX_FOLDER || m->folder_len > m->len) return false;
     if (m->folder_len && memchr(m->data, 0, m->folder_len)) return false;
@@ -145,10 +201,10 @@ typedef struct {
 } Reader;
 
 static const uint8_t *take(Reader *r, size_t n) {
-  static const uint8_t zeros[2] = { 0 };
+  static const uint8_t zeros[4] = { 0 };
   if (!r->ok || n > r->left) {
     r->ok = false;
-    return zeros; /* readable for the one or two bytes a number takes */
+    return zeros; /* readable for the up to four bytes a number takes */
   }
   const uint8_t *at = r->p;
   r->p += n;
@@ -193,4 +249,75 @@ bool wire_state(const uint8_t *p, size_t n, PaneMeta *out) {
     take_text(&r, rec->msg, sizeof rec->msg);
   }
   return r.ok && !r.left;
+}
+
+/* ------------------------------------------------------------ control panes
+ *   u16 count, then each: u32 id, u16 cols, u16 rows, u8 exited, u32 exit code,
+ *   u8 busy, u8 status, u16 title length, that many bytes of UTF-8 */
+/* Strict: no NUL, no overlong form, no surrogate, nothing above U+10FFFF. */
+static bool utf8_ok(const uint8_t *s, size_t n) {
+  for (size_t i = 0; i < n;) {
+    uint8_t b = s[i];
+    size_t len = b < 0x80 ? 1 : b >= 0xC2 && b <= 0xDF ? 2 : b >= 0xE0 && b <= 0xEF ? 3 : b >= 0xF0 && b <= 0xF4 ? 4 : 0;
+    if (!len || len > n - i || !b) return false;
+    for (size_t k = 1; k < len; k++)
+      if ((s[i + k] & 0xC0) != 0x80) return false;
+    if (b == 0xE0 && s[i + 1] < 0xA0) return false;
+    if (b == 0xED && s[i + 1] >= 0xA0) return false;
+    if (b == 0xF0 && s[i + 1] < 0x90) return false;
+    if (b == 0xF4 && s[i + 1] >= 0x90) return false;
+    i += len;
+  }
+  return true;
+}
+
+size_t wire_ctl_panes_put(const CtlPane *p, size_t count, uint8_t out[WIRE_MAX_CTL_LIST]) {
+  if (count > MAX_PANES) return 0;
+  uint8_t *o = put16(out, (uint16_t)count);
+  for (size_t i = 0; i < count; i++) {
+    size_t n = strnlen(p[i].title, sizeof p[i].title);
+    if (n > WIRE_CTL_TITLE_MAX || !utf8_ok((const uint8_t *)p[i].title, n)) return 0;
+    o = put32(o, p[i].id);
+    o = put16(put16(o, p[i].cols), p[i].rows);
+    *o++ = p[i].exited ? 1 : 0;
+    o = put32(o, p[i].exit_code);
+    *o++ = p[i].busy ? 1 : 0;
+    *o++ = p[i].status;
+    o = put16(o, (uint16_t)n);
+    memcpy(o, p[i].title, n);
+    o += n;
+  }
+  return (size_t)(o - out);
+}
+
+bool wire_ctl_panes(const uint8_t *p, size_t n, CtlPane *out, size_t cap, size_t *count) {
+  *count = 0;
+  Reader r = { p, n, p != NULL };
+  size_t want = get16(take(&r, 2));
+  if (!r.ok || want > MAX_PANES || (out && want > cap)) return false;
+  CtlPane scratch;
+  for (size_t i = 0; i < want; i++) {
+    CtlPane *c = out ? &out[i] : &scratch;
+    memset(c, 0, sizeof *c);
+    c->id = get32(take(&r, 4));
+    c->cols = get16(take(&r, 2));
+    c->rows = get16(take(&r, 2));
+    uint8_t exited = take8(&r);
+    c->exit_code = get32(take(&r, 4));
+    uint8_t busy = take8(&r);
+    c->status = take8(&r);
+    size_t tl = get16(take(&r, 2));
+    const uint8_t *t = take(&r, tl);
+    if (!r.ok || tl > WIRE_CTL_TITLE_MAX || exited > 1 || busy > 1 || c->status > ST_BLOCKED ||
+        c->cols < 1 || c->cols > TERM_MAX_COLS || c->rows < 1 || c->rows > TERM_MAX_ROWS ||
+        !utf8_ok(t, tl))
+      return false;
+    c->exited = exited != 0;
+    c->busy = busy != 0;
+    memcpy(c->title, t, tl);
+    c->title[tl] = 0;
+  }
+  if (!r.ok || r.left) return false;
+  *count = want;
+  return true;
 }
