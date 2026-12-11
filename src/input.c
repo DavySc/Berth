@@ -139,6 +139,14 @@ static bool has_selection(Pane *p) {
   return has;
 }
 
+static bool on_alternate_screen(Pane *p) {
+  GhosttyTerminalScreen screen = GHOSTTY_TERMINAL_SCREEN_PRIMARY;
+  pane_lock(p);
+  ghostty_terminal_get(p->term, GHOSTTY_TERMINAL_DATA_ACTIVE_SCREEN, &screen);
+  pane_unlock(p);
+  return screen == GHOSTTY_TERMINAL_SCREEN_ALTERNATE;
+}
+
 /* Search or copy mode has the keyboard: nothing goes to the program. */
 static bool in_mode(void) { return find_shown() || copy_pane(); }
 
@@ -149,6 +157,7 @@ static void to_program(Pane *p, const KeyPress *k) {
 /* A shortcut's action, unless it wanted a selection and there is none. */
 static bool act(const KeyRoute *r, Pane *p) {
   if (r->needs_selection && !(p && has_selection(p))) return false;
+  if (r->needs_primary && (!p || on_alternate_screen(p))) return false;
   action_run(r->action);
   return true;
 }

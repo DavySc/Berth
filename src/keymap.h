@@ -42,6 +42,8 @@ typedef struct {
   Action action;
   /* Ctrl+C: .action only when text is selected, else the key is the program's */
   bool needs_selection;
+  /* Ctrl+Shift+Up/Down: .action only on the main screen; a full-screen program gets the key */
+  bool needs_primary;
   /* KEY_PROGRAM: the program gets the held Ctrl+W (Keymap.window) first */
   bool held_first;
 } KeyRoute;

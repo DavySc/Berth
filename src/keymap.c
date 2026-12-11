@@ -88,7 +88,8 @@ KeyRoute keymap_shortcut(const Settings *s, const KeyPress *k, bool split) {
     if (k->key == GHOSTTY_KEY_V && s->ctrl_v) a = ACT_PASTE;
   }
   if (a == ACT_NONE && s->keys == KEYS_DIRECT) a = direct(k, ctrl, shift, alt, split);
-  return (KeyRoute){ .to = a == ACT_NONE ? KEY_DROP : KEY_ACTION, .action = a };
+  return (KeyRoute){ .to = a == ACT_NONE ? KEY_DROP : KEY_ACTION, .action = a,
+                     .needs_primary = a == ACT_PROMPT_PREV || a == ACT_PROMPT_NEXT };
 }
 
 static bool is_leader(const Settings *s, const KeyPress *k) {
