@@ -60,6 +60,10 @@ static Action direct(const KeyPress *k, bool ctrl, bool shift, bool alt, bool sp
     }
   }
   if (ctrl && !shift && !alt && key == GHOSTTY_KEY_TAB) return ACT_NEXT_TAB;
+  if (ctrl && alt && !shift) {
+    if (key == GHOSTTY_KEY_ARROW_LEFT) return ACT_FOCUS_BACK;
+    if (key == GHOSTTY_KEY_ARROW_RIGHT) return ACT_FOCUS_FORWARD;
+  }
   if (alt && !ctrl) {
     int a = arrow(key);
     if (split && a >= 0) { /* otherwise the shell gets Alt+arrows */
@@ -126,6 +130,8 @@ static Action after_leader(const KeyPress *k) {
     case L'z': return ACT_ZOOM;
     case L',': return ACT_RENAME_TAB;
     case L'a': return ACT_ATTENTION;
+    case L'<': return ACT_FOCUS_BACK;
+    case L'>': return ACT_FOCUS_FORWARD;
     case L':': return ACT_PALETTE;
     case L']': return ACT_PASTE;
     case L'[': return ACT_COPY_MODE;

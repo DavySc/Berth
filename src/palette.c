@@ -25,6 +25,8 @@ static const Command commands[] = {
   { ACT_RENAME_TAB, L"Rename tab", L"Ctrl+Shift+R", L"leader ," },
   { ACT_NEXT_TAB, L"Next tab", L"Ctrl+Tab", L"leader n" },
   { ACT_PREV_TAB, L"Previous tab", L"Ctrl+Shift+Tab", L"leader p" },
+  { ACT_FOCUS_BACK, L"Back to the previous pane", L"Ctrl+Alt+Left", L"leader <" },
+  { ACT_FOCUS_FORWARD, L"Forward to the next pane", L"Ctrl+Alt+Right", L"leader >" },
   { ACT_ATTENTION, L"Jump to pane that needs you", L"Ctrl+Shift+J", L"leader a" },
   { ACT_COPY, L"Copy", L"Ctrl+Shift+C", NULL },
   { ACT_PASTE, L"Paste", L"Ctrl+Shift+V", NULL },

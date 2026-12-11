@@ -180,6 +180,7 @@ static bool has_selection(Pane *p) {
 static void focus_pane(Pane *p) {
   if (cur_tab()->focus == p->id) return;
   cur_tab()->focus = p->id;
+  focushist_visit(&app.focus_hist, p->id);
   pane_lock(p);
   status_seen(&p->meta.status);
   pane_unlock(p);

@@ -10,6 +10,7 @@
 #include "win.h"
 #include <stdbool.h>
 
+#include "focushist.h"
 #include "keymap.h"
 #include "layout.h"
 #include "palette.h"
@@ -36,6 +37,7 @@ typedef struct {
   WINDOWPLACEMENT restore;
   wchar_t toast[200];
   ULONGLONG toast_until;
+  FocusHist focus_hist; /* panes you have been in; focushist_init at startup */
   int last_setting;   /* for "flip last change" */
   int last_value;
   bool scripted;      /* automation: no dialogs, no real window */

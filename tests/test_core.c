@@ -1,4 +1,5 @@
 /* test_core.c - unit tests for the parts with no Windows in them. */
+#include "../src/focushist.h"
 #include "../src/queue.h"
 #include "../src/layout.h"
 #include "../src/settings.h"
@@ -647,12 +648,52 @@ static void test_utf16(void) {
   CHECK(utf16_is("\xE4\xB8", 2, 16, L"\xFFFD\xFFFD"));        /* cut off */
 }
 
+static bool alive_odd(int pane, void *ctx) { (void)ctx; return pane % 2 == 1; }
+static bool alive_all(int pane, void *ctx) { (void)pane; (void)ctx; return true; }
+
+static void test_focushist(void) {
+  FocusHist h;
+  focushist_init(&h);
+  CHECK(focushist_step(&h, -1, alive_all, NULL) == 0);
+  focushist_visit(&h, 1); focushist_visit(&h, 1); focushist_visit(&h, 2); focushist_visit(&h, 3);
+  CHECK(h.n == 3);
+  CHECK(focushist_step(&h, 1, alive_all, NULL) == 0);
+  CHECK(focushist_step(&h, -1, alive_all, NULL) == 2);
+  CHECK(focushist_step(&h, -1, alive_all, NULL) == 1);
+  CHECK(focushist_step(&h, -1, alive_all, NULL) == 0);
+  CHECK(focushist_step(&h, 1, alive_all, NULL) == 2);
+  focushist_visit(&h, 2); /* focusing where we already are changes nothing */
+  CHECK(h.n == 3 && h.at == 1);
+  focushist_visit(&h, 7); /* a new visit drops what lay ahead */
+  CHECK(h.n == 3 && focushist_step(&h, 1, alive_all, NULL) == 0);
+  CHECK(focushist_step(&h, -1, alive_all, NULL) == 2);
+
+  /* closed panes are skipped and forgotten */
+  focushist_init(&h);
+  focushist_visit(&h, 1); focushist_visit(&h, 2); focushist_visit(&h, 4); focushist_visit(&h, 5);
+  CHECK(focushist_step(&h, -1, alive_odd, NULL) == 1); /* 4 and 2 are gone */
+  CHECK(h.n == 2 && h.at == 0);
+  CHECK(focushist_step(&h, 1, alive_odd, NULL) == 5);
+  /* a pane that died and then left the same id twice in a row collapses */
+  focushist_init(&h);
+  focushist_visit(&h, 1); focushist_visit(&h, 2); focushist_visit(&h, 1);
+  CHECK(focushist_step(&h, -1, alive_odd, NULL) == 0); /* 2 dead, then 1 is where we are */
+
+  /* a full ring forgets the oldest */
+  focushist_init(&h);
+  for (int i = 1; i <= FOCUSHIST_MAX + 5; i++) focushist_visit(&h, i);
+  CHECK(h.n == FOCUSHIST_MAX && h.id[0] == 6 && h.id[h.at] == FOCUSHIST_MAX + 5);
+  focushist_visit(&h, 0); focushist_visit(&h, -3); /* no such pane */
+  CHECK(h.n == FOCUSHIST_MAX);
+}
+
 int main(void) {
   test_utf16();
   test_queue();
   test_layout_check();
   test_status();
   test_text();
+  test_focushist();
   test_layout();
   test_settings();
   test_wire();
