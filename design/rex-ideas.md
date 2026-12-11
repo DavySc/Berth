@@ -111,10 +111,28 @@ Each is an independent live setting, fit for the preference lab; none needs wire
   Setting `quick_hotkey` empty by default.
 - **Confirm**: worth the second window (and its own session) for a prototype, or skip?
 
+## Addendum: Davy's behaviour comparison (11 Dec)
+Davy's own Rex-vs-Berth analysis (a Linux 1.2.0 snapshot) mostly confirms the above. What changes:
+- **Undo close (3) moves up.** Rex has an undo manager for window and block close, so the
+  feature is not just a macOS one. New order: 5, 2, 3, 1, 4 (done), 7, 8, 11, 9, 12.
+- **Capture formats.** Rex's `block capture` has three: text, HTML (keeps styling) and VT
+  (keeps control sequences). The control API's `capture` should reserve a format byte for
+  all three now, and ship text first. Large output comes in parts (Rex `max_bytes`, 960 KiB cap).
+- **Detached backlog.** Rex keeps a bounded backlog for a detached terminal and ends the
+  stream with an error ("backlog overflowed while no client was attached") if it overflows.
+  Berth's host instead keeps full terminal state, so it needs no backlog; the slow-reader
+  rule for an attached but stuck client is the case to test (see item 5).
+- **Reattach restores focus.** Rex tries to restore the destination focus after attach.
+  Berth restores the tab's focused pane already; keep that covered by a test.
+- **Correction to the comparison.** Rex does have scrollback search (the macOS app lists
+  "Find in Scrollback" and a vim-style copy mode with `/` search), so the "not confirmed" row can go.
+- **Out of scope, unchanged:** service install, SQLite store, Tailscale, SSH, Lua, harness
+  adapters beyond a skill guide.
+
 ## Left out on purpose
 `ports`/`ports_changed` (needs process-tree and socket-table walking on Windows;
 revisit if agents ask), Tailscale, SSH/SFTP/cp, tunnel block, Lua actions and prompts,
 onboarding block, iOS sync.
 
 ## Suggested order
-5 (with control API step 1), 2 (with `capture`), then 1, 4, 3, 7, 8, 11, 9, 12.
+5 (with control API step 1), 2 (with `capture`), then 3, 1, 4 (done, PR 6), 7, 8, 11, 9, 12.
