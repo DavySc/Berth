@@ -47,7 +47,8 @@ static DWORD WINAPI reader_main(LPVOID arg) {
   uint32_t len = 0;
   WireMsg m;
   while (link_recv(link, &type, &buf, &cap, &len, WIRE_MAX_TO_VIEW, INFINITE)) {
-    if (!wire_parse(type, buf, len, &m)) break;
+    /* control messages are for a control connection: a host sending one is not ours */
+    if (!wire_parse(type, buf, len, &m) || wire_is_control(type)) break;
     switch (m.type) {
       case MSG_DATA:
       case MSG_RESIZED: pane_apply(&m); break;
@@ -90,7 +91,7 @@ static int try_attach(HANDLE pipe, HWND hwnd, const Settings *s, Attached *out) 
 
   static PaneMeta state;
   while (link_recv(l, &type, &buf, &cap, &len, WIRE_MAX_TO_VIEW, ATTACH_MS) &&
-         wire_parse(type, buf, len, &m)) {
+         wire_parse(type, buf, len, &m) && !wire_is_control(type)) {
     if (m.type == MSG_END) { status = WELCOME_OK; break; }
     if (m.type == MSG_PANE) {
       if (!wire_state(m.data, m.len, &state)) break;

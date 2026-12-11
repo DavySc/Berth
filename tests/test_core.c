@@ -269,6 +269,152 @@ static void test_wire(void) {
   CHECK(wire_parse(MSG_RESIZED, buf, n, &out) && out.id == 3 && out.cols == 80 && out.rows == 24);
 }
 
+/* The control messages: each one makes the trip, and so does nothing it should not. */
+static bool same_control(const WireMsg *a, const WireMsg *b) {
+  return a->type == b->type && a->tag == b->tag && a->revision == b->revision && a->arg == b->arg &&
+         a->kind == b->kind && a->flags == b->flags && a->id == b->id && a->value == b->value &&
+         a->len == b->len;
+}
+
+static void test_wire_control(void) {
+  static const uint8_t bytes[] = "hello";
+  const WireMsg all[] = {
+    { .type = MSG_CTL_LIST, .tag = 1 },
+    { .type = MSG_CTL_CAPTURE, .tag = 2, .id = 3, .kind = CTLCAP_VT, .flags = CTLCAPF_TRIM | CTLCAPF_SCROLLBACK, .arg = 500 },
+    { .type = MSG_CTL_SEND, .tag = 0xFFFFFFFFu, .id = 4, .data = bytes, .len = 5 },
+    { .type = MSG_CTL_KEY, .tag = 5, .id = 6, .arg = 0x1F600, .kind = CTLKEY_RELEASE, .flags = CTLMOD_CTRL | CTLMOD_SUPER },
+    { .type = MSG_CTL_PASTE, .tag = 7, .id = 8, .data = bytes, .len = 5 },
+    { .type = MSG_CTL_WAIT, .tag = 9, .id = 10, .arg = 30000 },
+    { .type = MSG_CTL_KILL, .tag = 11, .id = 12 },
+    { .type = MSG_CTL_WATCH, .tag = 13, .arg = (1u << CTLEV_COUNT) - 1 },
+    { .type = MSG_CTL_UNWATCH, .tag = 14 },
+    { .type = MSG_CTL_DATA, .tag = 15, .data = bytes, .len = 5 },
+    { .type = MSG_CTL_DATA_END, .tag = 16, .arg = 64u << 20 },
+    { .type = MSG_CTL_WAITED, .tag = 17, .id = 18, .kind = CTLWAIT_EXITED, .value = 0xC000013Au },
+    { .type = MSG_CTL_WAITED, .tag = 17, .id = 18, .kind = CTLWAIT_TIMEOUT },
+    { .type = MSG_CTL_EVENT, .revision = 0x0102030405060708ull, .kind = CTLEV_STATUS, .id = 19, .value = 20 },
+    { .type = MSG_CTL_RESULT, .tag = 21, .kind = CTL_UNSUPPORTED },
+  };
+  uint8_t buf[WIRE_MAX_PAYLOAD_FIXED + 8];
+  WireMsg out;
+  for (size_t i = 0; i < sizeof all / sizeof all[0]; i++) {
+    const WireMsg *m = &all[i];
+    CHECK(wire_is_control(m->type));
+    size_t n = wire_fixed(m, buf);
+    memcpy(buf + n, m->data ? m->data : bytes, m->len);
+    CHECK(wire_parse(m->type, buf, n + m->len, &out) && same_control(m, &out));
+    CHECK(!wire_parse(m->type, buf, n + m->len + 1, &out) || m->len); /* one byte too many */
+    for (size_t cut = 0; cut < n; cut++) CHECK(!wire_parse(m->type, buf, cut, &out)); /* cut short */
+    if (!m->len) CHECK(!wire_parse(m->type, buf, n + 1, &out));
+  }
+  /* a message the window knows is not control, and the other way round */
+  CHECK(!wire_is_control(MSG_DATA) && !wire_is_control(MSG_KILL) && !wire_is_control('?'));
+  CHECK(wire_is_control(MSG_CTL_KILL) && (uint8_t)MSG_CTL_KILL != (uint8_t)MSG_KILL);
+
+  /* values the enumerations do not name */
+  WireMsg bad[] = {
+    { .type = MSG_CTL_CAPTURE, .kind = CTLCAP_VT + 1 },
+    { .type = MSG_CTL_CAPTURE, .flags = 4 },
+    { .type = MSG_CTL_KEY, .kind = CTLKEY_RELEASE + 1 },
+    { .type = MSG_CTL_KEY, .flags = 16 },
+    { .type = MSG_CTL_WATCH, .arg = 1u << CTLEV_COUNT },
+    { .type = MSG_CTL_WAITED, .kind = CTLWAIT_GONE + 1 },
+    { .type = MSG_CTL_WAITED, .kind = CTLWAIT_TIMEOUT, .value = 1 }, /* an exit code with no exit */
+    { .type = MSG_CTL_EVENT, .revision = 0, .kind = CTLEV_ADDED },
+    { .type = MSG_CTL_EVENT, .revision = 1, .kind = CTLEV_COUNT },
+    { .type = MSG_CTL_RESULT, .kind = CTL_STATUS_COUNT },
+  };
+  for (size_t i = 0; i < sizeof bad / sizeof bad[0]; i++) {
+    size_t n = wire_fixed(&bad[i], buf);
+    CHECK(!wire_parse(bad[i].type, buf, n, &out));
+  }
+
+  /* data: some, and not too much */
+  static uint8_t big[8 + WIRE_CTL_SEND_MAX + 1];
+  const uint8_t kinds[] = { MSG_CTL_SEND, MSG_CTL_PASTE };
+  for (size_t k = 0; k < sizeof kinds; k++) {
+    WireMsg s = { .type = kinds[k], .tag = 1, .id = 1 };
+    size_t n = wire_fixed(&s, buf);
+    CHECK(n == 8);
+    memcpy(big, buf, n);
+    CHECK(!wire_parse(s.type, big, n, &out)); /* nothing to send */
+    CHECK(wire_parse(s.type, big, n + WIRE_CTL_SEND_MAX, &out) && out.len == WIRE_CTL_SEND_MAX);
+    CHECK(!wire_parse(s.type, big, n + WIRE_CTL_SEND_MAX + 1, &out)); /* one byte too many */
+    CHECK(n + WIRE_CTL_SEND_MAX == WIRE_MAX_TO_HOST); /* the largest request fits the host's limit exactly */
+  }
+  WireMsg d = { .type = MSG_CTL_DATA, .tag = 1 };
+  size_t dn = wire_fixed(&d, big);
+  CHECK(!wire_parse(MSG_CTL_DATA, big, dn, &out)); /* an empty chunk */
+  CHECK(wire_parse(MSG_CTL_DATA, big, dn + WIRE_CTL_CHUNK, &out) && out.len == WIRE_CTL_CHUNK);
+  CHECK(!wire_parse(MSG_CTL_DATA, big, dn + WIRE_CTL_CHUNK + 1, &out));
+}
+
+static void test_wire_panes(void) {
+  static CtlPane in[MAX_PANES], out[MAX_PANES];
+  static uint8_t wire[WIRE_MAX_CTL_LIST];
+  size_t count = 99;
+  CHECK(wire_ctl_panes_put(in, 0, wire) == 2 && wire_ctl_panes(wire, 2, out, MAX_PANES, &count) && count == 0);
+
+  in[0] = (CtlPane){ .id = 1, .cols = 80, .rows = 24, .status = ST_WORKING };
+  strcpy(in[0].title, "plain");
+  in[1] = (CtlPane){ .id = 0xFFFFFFFFu, .cols = TERM_MAX_COLS, .rows = TERM_MAX_ROWS, .exited = true,
+                     .busy = true, .exit_code = 0xC000013Au, .status = ST_BLOCKED };
+  strcpy(in[1].title, "\xE4\xB8\xAD\xE6\x96\x87 \xF0\x9F\x98\x80"); /* two kanji and an emoji */
+  in[2] = (CtlPane){ .id = 3, .cols = 2, .rows = 1 };
+  memset(in[2].title, 'x', WIRE_CTL_TITLE_MAX); /* the longest title */
+  size_t n = wire_ctl_panes_put(in, 3, wire);
+  CHECK(n > 0 && wire_ctl_panes(wire, n, out, MAX_PANES, &count) && count == 3);
+  CHECK(out[0].id == 1 && !strcmp(out[0].title, "plain") && out[0].status == ST_WORKING);
+  CHECK(out[1].id == 0xFFFFFFFFu && out[1].exited && out[1].busy && out[1].exit_code == 0xC000013Au &&
+        !strcmp(out[1].title, in[1].title));
+  CHECK(strlen(out[2].title) == WIRE_CTL_TITLE_MAX);
+  CHECK(!wire_ctl_panes(wire, n, out, 2, &count) && count == 0); /* more than the caller has room for */
+  CHECK(wire_ctl_panes(wire, n, NULL, 0, &count) && count == 3);  /* checking alone needs no room */
+  for (size_t cut = 0; cut < n; cut++) CHECK(!wire_ctl_panes(wire, cut, out, MAX_PANES, &count));
+  CHECK(!wire_ctl_panes(wire, n + 1, out, MAX_PANES, &count));
+  CHECK(!wire_ctl_panes(NULL, 0, out, MAX_PANES, &count));
+
+  /* a list the parser would not accept is not written either */
+  strcpy(in[0].title, "a\xC0\xAF");           /* overlong */
+  CHECK(wire_ctl_panes_put(in, 1, wire) == 0);
+  strcpy(in[0].title, "\xED\xA0\x80");        /* a surrogate */
+  CHECK(wire_ctl_panes_put(in, 1, wire) == 0);
+  strcpy(in[0].title, "\xF4\x90\x80\x80");    /* above U+10FFFF */
+  CHECK(wire_ctl_panes_put(in, 1, wire) == 0);
+  strcpy(in[0].title, "\xE4\xB8");            /* cut off */
+  CHECK(wire_ctl_panes_put(in, 1, wire) == 0);
+  strcpy(in[0].title, "ok");
+  CHECK(wire_ctl_panes_put(in, MAX_PANES + 1, wire) == 0);
+  in[0].cols = 0;
+  CHECK(wire_ctl_panes_put(in, 1, wire) == 0); /* a size the parser refuses */
+  in[0].cols = 80;
+  in[0].rows = TERM_MAX_ROWS + 1;
+  CHECK(wire_ctl_panes_put(in, 1, wire) == 0);
+  in[0].rows = 24;
+  in[0].status = ST_BLOCKED + 1;
+  CHECK(wire_ctl_panes_put(in, 1, wire) == 0); /* a state that does not exist */
+  in[0].status = ST_NONE;
+
+  /* single bytes of a good record made wrong */
+  n = wire_ctl_panes_put(in, 1, wire);
+  CHECK(n > 0 && wire_ctl_panes(wire, n, out, 1, &count));
+  /* offsets: count 0, id 2, cols 6, rows 8, exited 10, exit code 11, busy 15, status 16, title length 17 */
+  const struct { size_t at; uint8_t to; } flip[] = {
+    { 0, 1 },                /* 257 panes */
+    { 7, 0 }, { 9, 0 },      /* no columns, no rows */
+    { 10, 2 }, { 15, 2 },    /* exited and busy are 0 or 1 */
+    { 16, 6 },               /* a state that does not exist */
+    { 18, 9 },               /* a title longer than what is there */
+    { 19, 0 },               /* a NUL in the title */
+  };
+  for (size_t i = 0; i < sizeof flip / sizeof flip[0]; i++) {
+    static uint8_t copy[WIRE_MAX_CTL_LIST];
+    memcpy(copy, wire, n);
+    copy[flip[i].at] = flip[i].to;
+    CHECK(!wire_ctl_panes(copy, n, out, MAX_PANES, &count));
+  }
+}
+
 static void test_pane_state(void) {
   static PaneMeta s, back;
   static uint8_t wire[WIRE_MAX_STATE];
@@ -510,6 +656,8 @@ int main(void) {
   test_layout();
   test_settings();
   test_wire();
+  test_wire_control();
+  test_wire_panes();
   test_pane_state();
   test_dropped();
   test_workspace();

@@ -266,7 +266,9 @@ static void hello(Session *s, int conn, const WireMsg *m) {
     s->quit = true;
     return; /* the connection stays open until the host is gone */
   }
-  if (m->protocol != WIRE_PROTOCOL) refuse(s, conn, WELCOME_WRONG_VERSION);
+  /* a purpose this host does not know (HELLO_CONTROL is for a later step) is not an attach */
+  if (m->value != HELLO_ATTACH) s->io.hangup(s->io.ctx, conn);
+  else if (m->protocol != WIRE_PROTOCOL) refuse(s, conn, WELCOME_WRONG_VERSION);
   else if (!s->view) attach(s, conn);
   /* The window we have is gone and we have not heard yet: its last messages are
    * still on their way. Answer when they are in, in detach(). */
@@ -348,8 +350,9 @@ void session_frame(Session *s, int conn, uint8_t type, const uint8_t *payload, s
   ASSERT(conn > 0);
   WireMsg m;
   bool parsed = wire_parse(type, payload, len, &m);
-  /* not our protocol, or talking before saying hello: drop it */
-  if (!parsed || (conn != s->view && m.type != MSG_HELLO)) {
+  /* not our protocol, or talking before saying hello: drop it. The control
+   * messages parse, but nothing here accepts them yet. */
+  if (!parsed || wire_is_control(type) || (conn != s->view && m.type != MSG_HELLO)) {
     if (conn == s->waiting) s->waiting = 0;
     if (conn == s->view) detach(s);
     s->io.hangup(s->io.ctx, conn);
