@@ -277,6 +277,9 @@ size_t wire_ctl_panes_put(const CtlPane *p, size_t count, uint8_t out[WIRE_MAX_C
   for (size_t i = 0; i < count; i++) {
     size_t n = strnlen(p[i].title, sizeof p[i].title);
     if (n > WIRE_CTL_TITLE_MAX || !utf8_ok((const uint8_t *)p[i].title, n)) return 0;
+    if (p[i].cols < 1 || p[i].cols > TERM_MAX_COLS || p[i].rows < 1 || p[i].rows > TERM_MAX_ROWS ||
+        p[i].status > ST_BLOCKED)
+      return 0;
     o = put32(o, p[i].id);
     o = put16(put16(o, p[i].cols), p[i].rows);
     *o++ = p[i].exited ? 1 : 0;

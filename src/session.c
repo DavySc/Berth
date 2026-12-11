@@ -266,7 +266,9 @@ static void hello(Session *s, int conn, const WireMsg *m) {
     s->quit = true;
     return; /* the connection stays open until the host is gone */
   }
-  if (m->protocol != WIRE_PROTOCOL) refuse(s, conn, WELCOME_WRONG_VERSION);
+  /* a purpose this host does not know (HELLO_CONTROL is for a later step) is not an attach */
+  if (m->value != HELLO_ATTACH) s->io.hangup(s->io.ctx, conn);
+  else if (m->protocol != WIRE_PROTOCOL) refuse(s, conn, WELCOME_WRONG_VERSION);
   else if (!s->view) attach(s, conn);
   /* The window we have is gone and we have not heard yet: its last messages are
    * still on their way. Answer when they are in, in detach(). */

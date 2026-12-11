@@ -330,17 +330,23 @@ static void test_wire_control(void) {
   }
 
   /* data: some, and not too much */
-  static uint8_t big[WIRE_CTL_SEND_MAX + 1];
-  WireMsg s = { .type = MSG_CTL_SEND, .tag = 1, .id = 1 };
-  size_t n = wire_fixed(&s, buf);
-  CHECK(!wire_parse(MSG_CTL_SEND, buf, n, &out)); /* nothing to send */
-  memcpy(big, buf, n);
-  CHECK(wire_parse(MSG_CTL_SEND, big, n + WIRE_CTL_SEND_MAX, &out) && out.len == WIRE_CTL_SEND_MAX);
-  CHECK(!wire_parse(MSG_CTL_SEND, big, n + WIRE_CTL_SEND_MAX + 1, &out) || n + WIRE_CTL_SEND_MAX + 1 > sizeof big);
-  CHECK(n + WIRE_CTL_SEND_MAX == WIRE_MAX_TO_HOST); /* the largest request fits the host's limit exactly */
+  static uint8_t big[8 + WIRE_CTL_SEND_MAX + 1];
+  const uint8_t kinds[] = { MSG_CTL_SEND, MSG_CTL_PASTE };
+  for (size_t k = 0; k < sizeof kinds; k++) {
+    WireMsg s = { .type = kinds[k], .tag = 1, .id = 1 };
+    size_t n = wire_fixed(&s, buf);
+    CHECK(n == 8);
+    memcpy(big, buf, n);
+    CHECK(!wire_parse(s.type, big, n, &out)); /* nothing to send */
+    CHECK(wire_parse(s.type, big, n + WIRE_CTL_SEND_MAX, &out) && out.len == WIRE_CTL_SEND_MAX);
+    CHECK(!wire_parse(s.type, big, n + WIRE_CTL_SEND_MAX + 1, &out)); /* one byte too many */
+    CHECK(n + WIRE_CTL_SEND_MAX == WIRE_MAX_TO_HOST); /* the largest request fits the host's limit exactly */
+  }
   WireMsg d = { .type = MSG_CTL_DATA, .tag = 1 };
-  n = wire_fixed(&d, buf);
-  CHECK(!wire_parse(MSG_CTL_DATA, buf, n, &out)); /* an empty chunk */
+  size_t dn = wire_fixed(&d, big);
+  CHECK(!wire_parse(MSG_CTL_DATA, big, dn, &out)); /* an empty chunk */
+  CHECK(wire_parse(MSG_CTL_DATA, big, dn + WIRE_CTL_CHUNK, &out) && out.len == WIRE_CTL_CHUNK);
+  CHECK(!wire_parse(MSG_CTL_DATA, big, dn + WIRE_CTL_CHUNK + 1, &out));
 }
 
 static void test_wire_panes(void) {
@@ -379,6 +385,15 @@ static void test_wire_panes(void) {
   CHECK(wire_ctl_panes_put(in, 1, wire) == 0);
   strcpy(in[0].title, "ok");
   CHECK(wire_ctl_panes_put(in, MAX_PANES + 1, wire) == 0);
+  in[0].cols = 0;
+  CHECK(wire_ctl_panes_put(in, 1, wire) == 0); /* a size the parser refuses */
+  in[0].cols = 80;
+  in[0].rows = TERM_MAX_ROWS + 1;
+  CHECK(wire_ctl_panes_put(in, 1, wire) == 0);
+  in[0].rows = 24;
+  in[0].status = ST_BLOCKED + 1;
+  CHECK(wire_ctl_panes_put(in, 1, wire) == 0); /* a state that does not exist */
+  in[0].status = ST_NONE;
 
   /* single bytes of a good record made wrong */
   n = wire_ctl_panes_put(in, 1, wire);

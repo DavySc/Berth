@@ -100,7 +100,8 @@ bool wire_state(const uint8_t *p, size_t n, PaneMeta *out);
  * What a program other than the window may ask of the host (design/rex-lessons.md,
  * design/control-plan.md). A control connection says MSG_HELLO with purpose
  * HELLO_CONTROL; the version it speaks and whether the host accepts it are the host's
- * business, not decided here. This file only says what the messages look like.
+ * business, not decided here. A host built before this treats an unknown purpose as an
+ * attach, so a control client needs a way to tell such a host apart (step 2). This file only says what the messages look like.
  *
  * Every request carries a tag the reply echoes, so replies and events can
  * interleave. A host built before these existed hangs up on them (they do not
@@ -158,7 +159,8 @@ typedef struct {
 /* True for the messages above: only a control connection may send them. */
 bool wire_is_control(uint8_t type);
 /* The data of a MSG_CTL_LISTED: u16 count, then each pane field by field. Returns
- * the length, or 0 if there are too many panes or a title is too long or not UTF-8. */
+ * the length, or 0 if there are too many panes, a title is too long or not UTF-8,
+ * a size is out of range or a status does not exist: nothing is written that the parser refuses. */
 size_t wire_ctl_panes_put(const CtlPane *p, size_t count, uint8_t out[WIRE_MAX_CTL_LIST]);
 /* False unless exactly that: at most `cap` panes and nothing left over. */
 bool wire_ctl_panes(const uint8_t *p, size_t n, CtlPane *out, size_t cap, size_t *count);
