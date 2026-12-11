@@ -393,7 +393,7 @@ static void test_wire_panes(void) {
     { 19, 0 },               /* a NUL in the title */
   };
   for (size_t i = 0; i < sizeof flip / sizeof flip[0]; i++) {
-    uint8_t copy[WIRE_MAX_CTL_LIST];
+    static uint8_t copy[WIRE_MAX_CTL_LIST];
     memcpy(copy, wire, n);
     copy[flip[i].at] = flip[i].to;
     CHECK(!wire_ctl_panes(copy, n, out, MAX_PANES, &count));
