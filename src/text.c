@@ -181,6 +181,39 @@ int text_utf16(const uint8_t *s, size_t len, uint16_t *out, int cap) {
   return n;
 }
 
+/* One code point as UTF-8; the number of bytes (1 to 4). */
+size_t text_put_utf8(uint32_t cp, uint8_t out[4]) {
+  if (cp < 0x80) { out[0] = (uint8_t)cp; return 1; }
+  if (cp < 0x800) { out[0] = (uint8_t)(0xC0 | cp >> 6); out[1] = (uint8_t)(0x80 | (cp & 0x3F)); return 2; }
+  if (cp < 0x10000) {
+    out[0] = (uint8_t)(0xE0 | cp >> 12); out[1] = (uint8_t)(0x80 | ((cp >> 6) & 0x3F));
+    out[2] = (uint8_t)(0x80 | (cp & 0x3F));
+    return 3;
+  }
+  out[0] = (uint8_t)(0xF0 | cp >> 18); out[1] = (uint8_t)(0x80 | ((cp >> 12) & 0x3F));
+  out[2] = (uint8_t)(0x80 | ((cp >> 6) & 0x3F)); out[3] = (uint8_t)(0x80 | (cp & 0x3F));
+  return 4;
+}
+
+size_t text_utf8(const uint16_t *s, char *out, size_t cap) {
+  size_t n = 0;
+  for (size_t i = 0; s[i];) {
+    uint32_t cp = s[i++];
+    if (cp >= 0xD800 && cp <= 0xDBFF && s[i] >= 0xDC00 && s[i] <= 0xDFFF) {
+      cp = 0x10000 + ((cp - 0xD800) << 10) + (s[i++] - 0xDC00u);
+    } else if (cp >= 0xD800 && cp <= 0xDFFF) {
+      cp = 0xFFFD; /* a half of a pair on its own */
+    }
+    uint8_t b[4];
+    size_t k = text_put_utf8(cp, b);
+    if (n + k >= cap) break;
+    memcpy(out + n, b, k);
+    n += k;
+  }
+  out[n] = 0;
+  return n;
+}
+
 static bool one_of(uint16_t c, const char *set) {
   for (; *set; set++)
     if (c == (uint16_t)(unsigned char)*set) return true;

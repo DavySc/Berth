@@ -315,6 +315,24 @@ static bool io_alive(void *ctx, int conn) {
   return c && link_peer_alive(c->link);
 }
 
+static void io_terminate(void *ctx, int pane) {
+  (void)ctx;
+  pty_terminate(pty_of(pane));
+}
+
+static size_t io_pending(void *ctx, int conn) {
+  (void)ctx;
+  const Conn *c = conn_of(conn);
+  return c ? link_pending(c->link) : 0;
+}
+
+/* A control that does not read: unlike the window's, its link is cut at once. */
+static void io_drop(void *ctx, int conn) {
+  (void)ctx;
+  const Conn *c = conn_of(conn);
+  if (c) link_break(c->link);
+}
+
 /* ------------------------------------------------------------------ the main thread */
 static void handle(const Event *e, const uint8_t *data) {
   Session *s = host.session;
@@ -359,7 +377,8 @@ int host_run(const wchar_t *session) {
   InitializeSRWLock(&host.view_lock);
   queue_init(&host.inbox, INBOX_MAX);
   static const SessionIo io = { NULL, io_send, io_when_sent, io_hangup, io_spawn,
-                                io_input, io_resize, io_end, io_busy, io_alive };
+                                io_input, io_resize, io_end, io_busy, io_alive,
+                                io_terminate, io_pending, io_drop };
   host.session = session_new(&io);
   host.quit = CreateEventW(NULL, TRUE, FALSE, NULL);
   HANDLE accept = host.session && host.quit ? CreateThread(NULL, 0, accept_main, pipe, 0, NULL) : NULL;
@@ -371,6 +390,7 @@ int host_run(const wchar_t *session) {
   while (!session_quit(host.session)) {
     const uint8_t *batch;
     size_t n = queue_take(&host.inbox, &batch, 500);
+    session_tick(host.session, GetTickCount64()); /* before the batch: waits count from now */
     for (size_t at = 0; at < n && !session_quit(host.session);) {
       Event e;
       ASSERT(n - at >= sizeof e);

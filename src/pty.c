@@ -186,6 +186,12 @@ bool pty_busy(Pty *p) {
   return info.ActiveProcesses > 1;
 }
 
+void pty_terminate(Pty *p) {
+  if (!p) return;
+  if (p->job) TerminateJobObject(p->job, 1);
+  else if (p->proc) TerminateProcess(p->proc, 1);
+}
+
 void pty_close(Pty *p) {
   if (!p) return;
   /* waits for a running exit callback, which still uses p */
