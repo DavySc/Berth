@@ -104,6 +104,9 @@ static void keys(void) {
   CHECK(action(&s, key(GHOSTTY_KEY_ARROW_LEFT, ALT), split) == ACT_FOCUS_LEFT);
   CHECK(action(&s, key(GHOSTTY_KEY_ARROW_DOWN, ALT | SHIFT), split) == ACT_RESIZE_DOWN);
   /* prompts and focus history */
+  KeyPress up_key = key(GHOSTTY_KEY_ARROW_UP, CTRL | SHIFT);
+  Keymap up_map = { 0 };
+  CHECK(keymap_route(&up_map, &s, &up_key, one).needs_primary); /* a full-screen program may want it */
   CHECK(action(&s, key(GHOSTTY_KEY_ARROW_UP, CTRL | SHIFT), one) == ACT_PROMPT_PREV);
   CHECK(action(&s, key(GHOSTTY_KEY_ARROW_DOWN, CTRL | SHIFT), one) == ACT_PROMPT_NEXT);
   CHECK(action(&s, key(GHOSTTY_KEY_ARROW_LEFT, CTRL | ALT), one) == ACT_FOCUS_BACK);

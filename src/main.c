@@ -537,14 +537,18 @@ static void scroll_to_prompt(int dir) {
   GhosttyTerminalScrollViewport v = { .tag = GHOSTTY_TERMINAL_SCROLL_VIEWPORT_DELTA_PROMPT };
   v.value.delta_prompt = dir;
   GhosttyTerminalScrollbar before = { 0 }, after = { 0 };
+  GhosttyTerminalScreen screen = GHOSTTY_TERMINAL_SCREEN_PRIMARY;
   pane_lock(p);
-  ghostty_terminal_get(p->term, GHOSTTY_TERMINAL_DATA_SCROLLBAR, &before);
-  ghostty_terminal_scroll_viewport(p->term, v);
-  ghostty_terminal_get(p->term, GHOSTTY_TERMINAL_DATA_SCROLLBAR, &after);
+  ghostty_terminal_get(p->term, GHOSTTY_TERMINAL_DATA_ACTIVE_SCREEN, &screen);
+  if (screen == GHOSTTY_TERMINAL_SCREEN_PRIMARY) { /* a full-screen program has no prompts */
+    ghostty_terminal_get(p->term, GHOSTTY_TERMINAL_DATA_SCROLLBAR, &before);
+    ghostty_terminal_scroll_viewport(p->term, v);
+    ghostty_terminal_get(p->term, GHOSTTY_TERMINAL_DATA_SCROLLBAR, &after);
+  }
   pane_unlock(p);
-  if (before.offset == after.offset)
-    app_toast(dir < 0 ? L"No earlier prompt (the shell must mark prompts, OSC 133)"
-                      : L"No later prompt (the shell must mark prompts, OSC 133)");
+  /* no move: nothing marked that way, or already there (the last prompt can be in view) */
+  if (screen == GHOSTTY_TERMINAL_SCREEN_PRIMARY && before.offset == after.offset)
+    app_toast(dir < 0 ? L"No earlier prompt (needs shell prompt marks, OSC 133)" : L"No later prompt");
   app_redraw();
 }
 
