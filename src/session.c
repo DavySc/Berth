@@ -19,6 +19,7 @@ typedef struct {
   bool exited;
   uint32_t exit_code;
   int cols, rows;
+  uint32_t status_key; /* what a control was last told of the status: count and winning state */
 } Pane;
 
 typedef struct {
@@ -36,6 +37,7 @@ typedef struct {
   size_t cap_len, cap_at;
   uint32_t cap_tag;
   bool capturing;
+  uint64_t cap_since; /* when the last chunk went out */
   size_t least; /* the smallest backlog seen since it last shrank */
   uint64_t since;
   bool backed_up;
@@ -151,12 +153,28 @@ static void remove_pane(Session *s, int slot) {
   event(s, CTLEV_REMOVED, id, 0);
 }
 
+/* The status as one number: how many records, and which state wins. */
+static uint32_t status_key(const Pane *p) {
+  const StatusRecord *top = status_top(&p->meta.status);
+  return (uint32_t)p->meta.status.count << 8 | (top ? (uint32_t)top->state : 0);
+}
+
+/* Something may have changed the status: tell a control if it did, or if a report arrived (it may
+ * have changed a message only). */
+static void status_changed(Pane *p, bool report) {
+  uint32_t key = status_key(p);
+  if (!report && key == p->status_key) return;
+  p->status_key = key;
+  event(p->session, CTLEV_STATUS, (uint32_t)p->id, 0);
+}
+
 /* from inside vt_write: what a program said that a control may be watching */
 static void on_changed(void *owner, TermChange what, StatusState reported) {
   (void)reported;
-  const Pane *p = owner;
+  Pane *p = owner;
   if (what == TERM_TITLE) event(p->session, CTLEV_TITLE, (uint32_t)p->id, 0);
-  else if (what == TERM_STATUS) event(p->session, CTLEV_STATUS, (uint32_t)p->id, 0);
+  else if (what == TERM_STATUS) status_changed(p, true);
+  else if (what == TERM_PROMPT) status_changed(p, false); /* a new prompt ends what was working */
 }
 
 static bool set_callbacks(Pane *p) {
@@ -393,6 +411,7 @@ static void request(Session *s, const WireMsg *m) {
 }
 
 static Ctl *ctl_of(const Session *s, int conn);
+static void ctl_hangup(Session *s, Ctl *c);
 static void control_request(Session *s, Ctl *c, const WireMsg *m);
 
 /* ------------------------------------------------------------------ events */
@@ -407,7 +426,8 @@ void session_frame(Session *s, int conn, uint8_t type, const uint8_t *payload, s
   if (!parsed || !fits) {
     if (conn == s->waiting) s->waiting = 0;
     if (conn == s->view) detach(s);
-    s->io.hangup(s->io.ctx, conn);
+    if (c) ctl_hangup(s, c);
+    else s->io.hangup(s->io.ctx, conn);
     return;
   }
   if (conn == s->view) request(s, &m);
@@ -449,6 +469,7 @@ void session_exited(Session *s, int pane, uint32_t code) {
   p->exited = true;
   p->exit_code = code;
   pane_meta_end(&p->meta);
+  status_changed(p, false);
   if (streams(s, p)) {
     WireMsg m = { .type = MSG_EXITED, .id = (uint32_t)p->id, .value = code };
     view_send(s, &m, NULL, 0);
@@ -509,7 +530,19 @@ static Ctl *ctl_of(const Session *s, int conn) {
   return NULL;
 }
 
+/* A control that is far behind is dropped rather than fed: nothing queues without end. */
+/* Hanging up on a control ends its powers at once, not when the close is heard. */
+static void ctl_hangup(Session *s, Ctl *c) {
+  s->io.hangup(s->io.ctx, c->conn);
+  free(c->cap);
+  *c = (Ctl){ 0 };
+}
+
 static void ctl_send(Session *s, const Ctl *c, const WireMsg *m, const void *data, size_t len) {
+  if (s->io.pending(s->io.ctx, c->conn) > CTL_QUEUE_HARD) {
+    s->io.drop(s->io.ctx, c->conn);
+    return;
+  }
   s->io.send(s->io.ctx, c->conn, m, data, len);
 }
 
@@ -526,10 +559,6 @@ static void event(Session *s, uint8_t kind, uint32_t id, uint32_t value) {
   for (int i = 0; i < CTL_CONNS; i++) {
     Ctl *c = &s->ctl[i];
     if (!c->conn || !(c->watch & (1u << kind))) continue;
-    if (s->io.pending(s->io.ctx, c->conn) > CTL_QUEUE_HARD) {
-      s->io.drop(s->io.ctx, c->conn);
-      continue;
-    }
     WireMsg m = { .type = MSG_CTL_EVENT, .revision = s->revision, .kind = kind, .id = id, .value = value };
     ctl_send(s, c, &m, NULL, 0);
   }
@@ -552,6 +581,12 @@ static void wait_fire(Session *s, uint32_t pane, uint8_t outcome, uint32_t code)
 }
 
 static void control_attach(Session *s, int conn, const WireMsg *m) {
+  /* a connection that has asked to be the window is not also a control */
+  if (conn == s->waiting) {
+    s->waiting = 0;
+    s->io.hangup(s->io.ctx, conn);
+    return;
+  }
   WireMsg w = { .type = MSG_WELCOME, .protocol = WIRE_CTL_PROTOCOL_MAX, .next_id = WIRE_CTL_PROTOCOL_MIN };
   Ctl *free_slot = NULL;
   for (int i = 0; i < CTL_CONNS && !free_slot; i++)
@@ -604,6 +639,7 @@ static void capture_next(Session *s, Ctl *c) {
     WireMsg m = { .type = MSG_CTL_DATA, .tag = c->cap_tag };
     ctl_send(s, c, &m, c->cap + c->cap_at, n);
     c->cap_at += n;
+    c->cap_since = s->now;
     s->io.when_sent(s->io.ctx, c->conn);
     return;
   }
@@ -626,7 +662,7 @@ static void capture(Session *s, Ctl *c, const Pane *p, const WireMsg *m) {
   size_t len = 0;
   bool big = false;
   uint8_t *text = term_capture(p->term, (m->flags & CTLCAPF_SCROLLBACK) != 0, (m->flags & CTLCAPF_TRIM) != 0, m->arg,
-                               CTL_CAPTURE_MAX, &len, &big);
+                               CTL_CAPTURE_MAX, CTL_CAPTURE_ROWS, &len, &big);
   if (big) {
     result(s, c, m->tag, CTL_TOO_BIG);
     return;
@@ -689,7 +725,7 @@ static void control_request(Session *s, Ctl *c, const WireMsg *m) {
   switch (m->type) {
     case MSG_CTL_LISTED: case MSG_CTL_DATA: case MSG_CTL_DATA_END: case MSG_CTL_WAITED: case MSG_CTL_EVENT:
     case MSG_CTL_RESULT:
-      s->io.hangup(s->io.ctx, c->conn); /* those are what a host says, not what it is told */
+      ctl_hangup(s, c); /* those are what a host says, not what it is told */
       return;
     default: break;
   }
@@ -732,8 +768,15 @@ void session_tick(Session *s, uint64_t now) {
     for (int k = 0; k < CTL_WAITS_PER_CONN; k++)
       if (c->wait[k].used && c->wait[k].deadline && now >= c->wait[k].deadline)
         wait_answer(s, c, &c->wait[k], CTLWAIT_TIMEOUT, 0);
+    /* a chunk that has not left in all this time: the reader is gone, and the capture is held in memory */
+    if (c->capturing && now - c->cap_since > CTL_STUCK_MS) {
+      s->io.drop(s->io.ctx, c->conn);
+      continue;
+    }
     size_t n = s->io.pending(s->io.ctx, c->conn);
-    if (n <= CTL_QUEUE_MAX) {
+    if (n > CTL_QUEUE_HARD) {
+      s->io.drop(s->io.ctx, c->conn);
+    } else if (n <= CTL_QUEUE_MAX) {
       c->backed_up = false;
     } else if (!c->backed_up || n < c->least) {
       c->backed_up = true; /* no progress is judged from here */

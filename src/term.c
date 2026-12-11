@@ -211,8 +211,8 @@ static int row_used(const uint32_t *cells, int n) {
   return n;
 }
 
-uint8_t *term_capture(GhosttyTerminal t, bool scrollback, bool trim, uint32_t max_rows, size_t limit, size_t *len,
-                      bool *too_big) {
+uint8_t *term_capture(GhosttyTerminal t, bool scrollback, bool trim, uint32_t max_rows, size_t limit,
+                      uint32_t row_limit, size_t *len, bool *too_big) {
   static uint32_t cells[TERM_MAX_COLS];
   size_t total_rows = 0, behind_rows = 0; /* libghostty writes a size_t */
   *len = 0;
@@ -228,6 +228,10 @@ uint8_t *term_capture(GhosttyTerminal t, bool scrollback, bool trim, uint32_t ma
   uint32_t end = total;
   while (end > first && !row_used(cells, term_row(t, end - 1, cells, TERM_MAX_COLS, NULL, NULL))) end--;
   if (max_rows && end - first > max_rows) first = end - max_rows;
+  if (end - first > row_limit) { /* reading this many rows holds up everything else too long */
+    *too_big = true;
+    return NULL;
+  }
 
   Out o = { .limit = limit };
   for (uint32_t y = first; y < end && !o.full; y++) {
@@ -243,6 +247,7 @@ uint8_t *term_capture(GhosttyTerminal t, bool scrollback, bool trim, uint32_t ma
     }
     if (!wraps) out_put(&o, (const uint8_t *)"\n", 1);
   }
+  if (o.n && o.p[o.n - 1] != '\n') out_put(&o, (const uint8_t *)"\n", 1); /* a last row that wrapped */
   if (o.full) {
     free(o.p);
     *too_big = true;

@@ -23,5 +23,6 @@
 #define CTL_QUEUE_HARD (8u * 1024u * 1024u)   /* past this it is dropped at once */
 #define CTL_STUCK_MS 10000
 #define CTL_CAPTURE_MAX (64u * 1024u * 1024u) /* what one capture may hold: the scrollback's size */
+#define CTL_CAPTURE_ROWS 32768u              /* rows one capture may read: it runs on the thread that serves every pane */
 
 #endif

@@ -56,8 +56,9 @@ int term_row(GhosttyTerminal t, uint32_t y, uint32_t *cells, int cap, bool *wrap
  * every line ending in \n, blank rows at the bottom left out. scrollback: from the oldest
  * row, else only the screen; trim: no spaces at the end of a line; max_rows: only the last
  * so many rows, 0 for all. Allocated with malloc, to be freed by the caller; NULL with
- * *len 0 for no text. If it would pass `limit` bytes: NULL and *too_big. */
-uint8_t *term_capture(GhosttyTerminal t, bool scrollback, bool trim, uint32_t max_rows, size_t limit, size_t *len,
-                      bool *too_big);
+ * *len 0 for no text. If it would pass `limit` bytes, or means reading more than row_limit
+ * rows (or memory runs out): NULL and *too_big. */
+uint8_t *term_capture(GhosttyTerminal t, bool scrollback, bool trim, uint32_t max_rows, size_t limit,
+                      uint32_t row_limit, size_t *len, bool *too_big);
 
 #endif

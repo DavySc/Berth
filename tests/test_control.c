@@ -45,6 +45,7 @@ static struct {
   int ninput;
   int terminated[64], nterminated;
   bool spawn_ok;
+  bool dead[16]; /* io.alive says no */
   uint64_t now;
 } w;
 
@@ -73,7 +74,7 @@ static void io_input(void *ctx, int pane, const void *data, size_t len) {
 static void io_resize(void *ctx, int pane, int cols, int rows) { (void)ctx; (void)pane; (void)cols; (void)rows; }
 static void io_end(void *ctx, int pane) { (void)ctx; (void)pane; }
 static bool io_busy(void *ctx, int pane) { (void)ctx; return pane == 2; }
-static bool io_alive(void *ctx, int conn) { (void)ctx; (void)conn; return true; }
+static bool io_alive(void *ctx, int conn) { (void)ctx; return !w.dead[conn]; }
 static void io_terminate(void *ctx, int pane) { (void)ctx; w.terminated[w.nterminated++ % 64] = pane; }
 static size_t io_pending(void *ctx, int conn) { (void)ctx; return w.pending[conn]; }
 static void io_drop(void *ctx, int conn) { (void)ctx; w.dropped[conn]++; }
@@ -195,8 +196,11 @@ static void test_attach(void) {
   CHECK(w.hung[2] == 1);
   frame(9, (WireMsg){ .type = MSG_CTL_LIST, .tag = 1 }, NULL, 0);
   CHECK(w.hung[9] == 1);
+  /* a hello again is not for a control either, and it does not become the window by it */
+  reset();
+  hello_ctl(2, WIRE_CTL_PROTOCOL_MAX);
   frame(2, (WireMsg){ .type = MSG_HELLO, .protocol = WIRE_PROTOCOL, .value = HELLO_ATTACH }, NULL, 0);
-  CHECK(w.hung[2] >= 2); /* a hello again is not for a control either */
+  CHECK(w.hung[2] == 1 && session_view(w.s) == 0);
 
   /* a purpose nobody knows is not an attach */
   reset();
@@ -508,6 +512,107 @@ static void test_slow(void) {
   CHECK(session_panes(w.s, (int[8]){ 0 }, 8) == 1); /* and the window's pane is there */
 }
 
+
+/* ------------------------------------------------------------------ what the review found */
+static void test_review(void) {
+  /* a control that was hung up has no powers left, and cannot cancel it by asking for a capture */
+  reset();
+  hello_view(1);
+  hello_ctl(2, WIRE_CTL_PROTOCOL_MAX);
+  open_pane(1, 1);
+  frame(2, (WireMsg){ .type = MSG_BUSY }, NULL, 0);
+  CHECK(w.hung[2] == 1);
+  frame(2, (WireMsg){ .type = MSG_CTL_SEND, .tag = 1, .id = 1 }, "x", 1);
+  frame(2, (WireMsg){ .type = MSG_CTL_KILL, .tag = 2, .id = 1 }, NULL, 0);
+  frame(2, (WireMsg){ .type = MSG_CTL_CAPTURE, .tag = 3, .id = 1, .kind = CTLCAP_TEXT }, NULL, 0);
+  CHECK(w.ninput == 0 && w.nterminated == 0 && w.wants_sent[2] == 0 && result_of(2, 1) == -1);
+
+  /* the same for a control that sends what only a host sends */
+  reset();
+  hello_ctl(2, WIRE_CTL_PROTOCOL_MAX);
+  frame(2, (WireMsg){ .type = MSG_CTL_RESULT, .tag = 4, .kind = CTL_OK }, NULL, 0);
+  frame(2, (WireMsg){ .type = MSG_CTL_LIST, .tag = 5 }, NULL, 0);
+  CHECK(count(2, MSG_CTL_LISTED) == 0);
+
+  /* a connection waiting to be the window is not also a control */
+  reset();
+  hello_view(1);
+  w.dead[1] = true; /* its process is gone but the close has not been heard */
+  hello_view(2);
+  hello_ctl(2, WIRE_CTL_PROTOCOL_MAX);
+  CHECK(w.hung[2] == 1 && nth(2, MSG_CTL_EVENT, 0) == NULL);
+  session_closed(w.s, 1);
+  CHECK(session_view(w.s) == 0);
+
+  /* a prompt that ends what was working is a change of status */
+  reset();
+  hello_view(1);
+  hello_ctl(2, WIRE_CTL_PROTOCOL_MAX);
+  open_pane(1, 1);
+  frame(2, (WireMsg){ .type = MSG_CTL_WATCH, .tag = 1, .arg = 1u << CTLEV_STATUS }, NULL, 0);
+  print(1, "\x1b]7501;state=working:app=demo\x1b\\");
+  int after_report = count(2, MSG_CTL_EVENT);
+  CHECK(after_report == 1);
+  print(1, "\x1b]133;A\x07");
+  CHECK(count(2, MSG_CTL_EVENT) == after_report + 1);
+  print(1, "\x1b]133;A\x07"); /* nothing left to end */
+  CHECK(count(2, MSG_CTL_EVENT) == after_report + 1);
+  print(1, "\x1b]7501;state=working:app=demo\x1b\\");
+  session_exited(w.s, 1, 0); /* ending the program ends it too */
+  CHECK(count(2, MSG_CTL_EVENT) == after_report + 3);
+
+  /* far behind on anything, not only on events */
+  reset();
+  hello_ctl(2, WIRE_CTL_PROTOCOL_MAX);
+  w.pending[2] = CTL_QUEUE_HARD + 1;
+  frame(2, (WireMsg){ .type = MSG_CTL_LIST, .tag = 1 }, NULL, 0);
+  CHECK(w.dropped[2] == 1 && count(2, MSG_CTL_LISTED) == 0);
+  reset();
+  hello_ctl(2, WIRE_CTL_PROTOCOL_MAX);
+  w.pending[2] = CTL_QUEUE_HARD + 1;
+  session_tick(w.s, w.now);
+  CHECK(w.dropped[2] == 1);
+
+  /* a capture that nobody reads is not held for ever */
+  reset();
+  hello_view(1);
+  hello_ctl(2, WIRE_CTL_PROTOCOL_MAX);
+  open_pane(1, 1);
+  static uint8_t flood[100000];
+  size_t used = 0;
+  for (int line = 0; used + 40 < sizeof flood; line++) used += (size_t)sprintf((char *)flood + used, "line %06d of the scrollback\r\n", line);
+  session_output(w.s, 1, flood, used);
+  frame(2, (WireMsg){ .type = MSG_CTL_CAPTURE, .tag = 1, .id = 1, .kind = CTLCAP_TEXT, .flags = CTLCAPF_SCROLLBACK }, NULL, 0);
+  w.now += CTL_STUCK_MS;
+  session_tick(w.s, w.now);
+  CHECK(w.dropped[2] == 0);
+  w.now += 1;
+  session_tick(w.s, w.now);
+  CHECK(w.dropped[2] == 1);
+
+  /* the most rows one capture may read, and that the rows asked for count, not the rows there are */
+  GhosttyTerminal t;
+  CHECK(ghostty_terminal_new(NULL, &t, 20, 5) == GHOSTTY_SUCCESS);
+  for (int i = 0; i < 40; i++) {
+    char line[32];
+    int n = sprintf(line, "row %d\r\n", i);
+    ghostty_terminal_vt_write(t, (const uint8_t *)line, (size_t)n);
+  }
+  size_t len = 0;
+  bool big = false;
+  uint8_t *text = term_capture(t, true, true, 0, 1u << 20, 10, &len, &big);
+  CHECK(!text && big && len == 0);
+  text = term_capture(t, true, true, 6, 1u << 20, 10, &len, &big);
+  CHECK(text && !big && len > 0 && text[len - 1] == '\n' && !memcmp(text, "row 34\n", 7));
+  free(text);
+  text = term_capture(t, false, true, 0, 1u << 20, 10, &len, &big);
+  CHECK(text && !big && !memcmp(text + len - 7, "row 39\n", 7));
+  free(text);
+  text = term_capture(t, true, true, 0, 16, 100, &len, &big); /* too many bytes */
+  CHECK(!text && big);
+  ghostty_terminal_free(t);
+}
+
 /* ------------------------------------------------------------------ random history */
 static uint64_t rng;
 static uint32_t pick(uint32_t n) {
@@ -633,6 +738,7 @@ int main(int argc, char **argv) {
   test_capture();
   test_input_wait_kill();
   test_slow();
+  test_review();
   long seeds = argc > 1 ? atol(argv[1]) : 300;
   long first = argc > 2 ? atol(argv[2]) : 1;
   for (long s = first; s < first + seeds; s++) {
