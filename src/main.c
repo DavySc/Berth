@@ -93,6 +93,9 @@ static void place_pane(Pane *p, Box box) {
 static void set_window_title(void);
 
 void app_relayout(void) {
+  /* every way focus moves (keys, mouse, a new or closed pane) ends here */
+  Pane *now = app.ntabs ? focused_pane() : NULL;
+  if (now) focushist_visit(&app.focus_hist, now->id);
   if (IsIconic(app.hwnd)) return;
   Box area = app_pane_area();
   if (area.w <= 0 || area.h <= 0) return;
