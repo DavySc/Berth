@@ -103,6 +103,14 @@ static void keys(void) {
   CHECK(goes_to(&s, key(GHOSTTY_KEY_ARROW_LEFT, ALT), one) == KEY_PROGRAM);
   CHECK(action(&s, key(GHOSTTY_KEY_ARROW_LEFT, ALT), split) == ACT_FOCUS_LEFT);
   CHECK(action(&s, key(GHOSTTY_KEY_ARROW_DOWN, ALT | SHIFT), split) == ACT_RESIZE_DOWN);
+  /* prompts and focus history */
+  KeyPress up_key = key(GHOSTTY_KEY_ARROW_UP, CTRL | SHIFT);
+  Keymap up_map = { 0 };
+  CHECK(keymap_route(&up_map, &s, &up_key, one).needs_primary); /* a full-screen program may want it */
+  CHECK(action(&s, key(GHOSTTY_KEY_ARROW_UP, CTRL | SHIFT), one) == ACT_PROMPT_PREV);
+  CHECK(action(&s, key(GHOSTTY_KEY_ARROW_DOWN, CTRL | SHIFT), one) == ACT_PROMPT_NEXT);
+  CHECK(action(&s, key(GHOSTTY_KEY_ARROW_LEFT, CTRL | ALT), one) == ACT_FOCUS_BACK);
+  CHECK(action(&s, key(GHOSTTY_KEY_ARROW_RIGHT, CTRL | ALT), one) == ACT_FOCUS_FORWARD);
   CHECK(goes_to(&s, ch('x'), one) == KEY_PROGRAM);
   CHECK(goes_to(&s, ch('x'), mode) == KEY_MODE);
   CHECK(goes_to(&s, key(GHOSTTY_KEY_T, CTRL | SHIFT), palette) == KEY_PALETTE);
@@ -145,6 +153,14 @@ static void keys(void) {
   keymap_route(&m, &s, &leader, one);
   KeyPress dead = key(GHOSTTY_KEY_QUOTE, SHIFT); /* US-International: no text */
   CHECK(keymap_route(&m, &s, &dead, one).action == ACT_SPLIT_DOWN);
+  const struct { wchar_t c; Action a; } after_leader[] = {
+    { L'{', ACT_PROMPT_PREV }, { L'}', ACT_PROMPT_NEXT }, { L'<', ACT_FOCUS_BACK }, { L'>', ACT_FOCUS_FORWARD } };
+  for (int i = 0; i < 4; i++) {
+    KeyPress c = ch(after_leader[i].c);
+    keymap_route(&m, &s, &leader, one);
+    r = keymap_route(&m, &s, &c, one);
+    CHECK(r.to == KEY_ACTION && r.action == after_leader[i].a);
+  }
 }
 
 /* Ctrl+W h j k l, vim style. */
@@ -588,6 +604,45 @@ static void links(void) {
   ghostty_terminal_free(t);
 }
 
+/* ------------------------------------------------------------------ prompts */
+static size_t view_top(GhosttyTerminal t) {
+  GhosttyTerminalScrollbar v = { 0 };
+  ghostty_terminal_get(t, GHOSTTY_TERMINAL_DATA_SCROLLBAR, &v);
+  return v.offset;
+}
+
+static void to_prompt(GhosttyTerminal t, int dir) {
+  GhosttyTerminalScrollViewport v = { .tag = GHOSTTY_TERMINAL_SCROLL_VIEWPORT_DELTA_PROMPT };
+  v.value.delta_prompt = dir;
+  ghostty_terminal_scroll_viewport(t, v);
+}
+
+/* The view moves to a marked prompt, and stays put when there is none. */
+static void prompts(void) {
+  GhosttyTerminal t = screen_of(20, 5);
+  for (int i = 0; i < 6; i++) { /* six commands of three lines, each prompt marked */
+    char line[64];
+    snprintf(line, sizeof line, "\x1b]133;A\x07$ cmd%d\r\nout\r\nout\r\n", i);
+    print(t, line);
+  }
+  size_t bottom = view_top(t);
+  to_prompt(t, -1);
+  size_t first = view_top(t);
+  CHECK(first < bottom);
+  to_prompt(t, -1);
+  CHECK(view_top(t) < first);
+  to_prompt(t, 1);
+  CHECK(view_top(t) == first);
+  ghostty_terminal_free(t);
+
+  t = screen_of(20, 5); /* no marks: the view does not move */
+  print(t, "a\r\nb\r\nc\r\nd\r\ne\r\nf\r\ng\r\nh\r\n");
+  size_t at = view_top(t);
+  to_prompt(t, -1);
+  CHECK(view_top(t) == at);
+  ghostty_terminal_free(t);
+}
+
 int main(void) {
   keys();
   window_keys();
@@ -598,6 +653,7 @@ int main(void) {
   chaos();
   mouse();
   links();
+  prompts();
   printf("modes: %d checks, %d failures\n", checks, failures);
   return failures ? 1 : 0;
 }

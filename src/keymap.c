@@ -26,6 +26,8 @@ static Action common(const KeyPress *k, bool ctrl, bool shift, bool alt) {
       case GHOSTTY_KEY_X: return ACT_COPY_MODE;
       case GHOSTTY_KEY_HOME: return ACT_SCROLL_TOP;
       case GHOSTTY_KEY_END: return ACT_SCROLL_BOTTOM;
+      case GHOSTTY_KEY_ARROW_UP: return ACT_PROMPT_PREV;
+      case GHOSTTY_KEY_ARROW_DOWN: return ACT_PROMPT_NEXT;
       default: break;
     }
   }
@@ -86,7 +88,8 @@ KeyRoute keymap_shortcut(const Settings *s, const KeyPress *k, bool split) {
     if (k->key == GHOSTTY_KEY_V && s->ctrl_v) a = ACT_PASTE;
   }
   if (a == ACT_NONE && s->keys == KEYS_DIRECT) a = direct(k, ctrl, shift, alt, split);
-  return (KeyRoute){ .to = a == ACT_NONE ? KEY_DROP : KEY_ACTION, .action = a };
+  return (KeyRoute){ .to = a == ACT_NONE ? KEY_DROP : KEY_ACTION, .action = a,
+                     .needs_primary = a == ACT_PROMPT_PREV || a == ACT_PROMPT_NEXT };
 }
 
 static bool is_leader(const Settings *s, const KeyPress *k) {
@@ -130,6 +133,8 @@ static Action after_leader(const KeyPress *k) {
     case L'z': return ACT_ZOOM;
     case L',': return ACT_RENAME_TAB;
     case L'a': return ACT_ATTENTION;
+    case L'{': return ACT_PROMPT_PREV;
+    case L'}': return ACT_PROMPT_NEXT;
     case L'<': return ACT_FOCUS_BACK;
     case L'>': return ACT_FOCUS_FORWARD;
     case L':': return ACT_PALETTE;
