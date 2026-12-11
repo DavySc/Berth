@@ -428,6 +428,7 @@ void app_rename_tab(int pane, const wchar_t *name) {
 static void focus_changed(void) {
   Pane *p = focused_pane();
   if (p) {
+    focushist_visit(&app.focus_hist, p->id);
     pane_lock(p);
     status_seen(&p->meta.status);
     pane_unlock(p);
@@ -440,6 +441,29 @@ static void focus_dir(Dir d) {
   Tab *t = cur_tab();
   int next = layout_neighbor(&t->layout, t->focus, d);
   if (next) { t->focus = next; focus_changed(); }
+}
+
+static bool pane_in_tabs(int pane, void *ctx, int *tab) {
+  (void)ctx;
+  for (int t = 0; t < app.ntabs; t++) {
+    int ids[LAYOUT_MAX_PANES];
+    int n = layout_panes(&app.tab[t].layout, ids, LAYOUT_MAX_PANES);
+    for (int i = 0; i < n; i++)
+      if (ids[i] == pane) { if (tab) *tab = t; return true; }
+  }
+  return false;
+}
+
+static bool focus_alive(int pane, void *ctx) { return pane_in_tabs(pane, ctx, NULL); }
+
+/* Back or forward through the panes you have been in, across tabs. */
+static void focus_history(int dir) {
+  int pane = focushist_step(&app.focus_hist, dir, focus_alive, NULL), t;
+  if (pane && pane_in_tabs(pane, NULL, &t)) {
+    app.cur = t;
+    app.tab[t].focus = pane;
+    focus_changed();
+  }
 }
 
 /* Blocked panes first, then finished ones you have not looked at. */
@@ -554,6 +578,8 @@ void action_run(Action a) {
       app_settings_changed();
       break;
     case ACT_ATTENTION: jump_to_attention(); break;
+    case ACT_FOCUS_BACK: focus_history(-1); break;
+    case ACT_FOCUS_FORWARD: focus_history(1); break;
     case ACT_FLIP_LAST:
       if (app.last_setting >= 0) {
         int now = settings_get(&app.set, app.last_setting);
@@ -959,6 +985,7 @@ int WINAPI wWinMain(_In_ HINSTANCE inst, _In_opt_ HINSTANCE prev, _In_ PWSTR cmd
     private_session = true;
   }
   app.last_setting = -1;
+  focushist_init(&app.focus_hist);
   app.cursor_on = true;
   app.focused = true;
   app.hover = (POINT){ -1, -1 };

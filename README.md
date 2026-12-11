@@ -94,6 +94,7 @@ window that started it.
 | Switch tab | Ctrl+Tab, Alt+1..9 | leader n / p / 1..9 |
 | Zoom pane | Ctrl+Shift+Z | leader z |
 | Jump to the pane that needs you | Ctrl+Shift+J | leader a |
+| Back / forward through panes you were in | Ctrl+Alt+Left / Right | leader < / > |
 
 Both styles: copy/paste Ctrl+Shift+C/V, font size Ctrl+= / - / 0 or Ctrl+wheel,
 scroll Shift+PgUp/PgDn and Ctrl+Shift+Home/End, full screen F11. Drag to select
