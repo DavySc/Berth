@@ -3,6 +3,7 @@
 #include "settings.h"
 #include "status.h"
 #include "term.h"
+#include "text.h"
 #include "workspace.h"
 #include <stdlib.h>
 #include <string.h>
@@ -18,7 +19,29 @@ typedef struct {
   bool exited;
   uint32_t exit_code;
   int cols, rows;
+  uint32_t status_key; /* what a control was last told of the status: count and winning state */
 } Pane;
+
+typedef struct {
+  bool used;
+  uint32_t tag, pane;
+  uint64_t deadline; /* 0: none */
+} Wait;
+
+/* A control connection. */
+typedef struct {
+  int conn; /* 0: free */
+  uint32_t watch;
+  Wait wait[CTL_WAITS_PER_CONN];
+  uint8_t *cap; /* a capture on its way out */
+  size_t cap_len, cap_at;
+  uint32_t cap_tag;
+  bool capturing;
+  uint64_t cap_since; /* when the last chunk went out */
+  size_t least; /* the smallest backlog seen since it last shrank */
+  uint64_t since;
+  bool backed_up;
+} Ctl;
 
 struct Session {
   SessionIo io;
@@ -35,6 +58,10 @@ struct Session {
 
   bool quit, had_view;
   uint8_t encoded[WIRE_MAX_STATE];
+
+  Ctl ctl[CTL_CONNS];
+  bool control_on, freeing;
+  uint64_t revision, now;
 };
 
 /* ------------------------------------------------------------------ to the window */
@@ -47,6 +74,9 @@ static void view_send(Session *s, const WireMsg *m, const void *data, size_t len
   ASSERT(s->view);
   s->io.send(s->io.ctx, s->view, m, data, len);
 }
+
+static void event(Session *s, uint8_t kind, uint32_t id, uint32_t value);
+static void wait_fire(Session *s, uint32_t pane, uint8_t outcome, uint32_t code);
 
 /* ------------------------------------------------------------------ terminal callbacks */
 static Pane *owner_of(void *userdata) { return ((TermWatch *)userdata)->owner; }
@@ -116,7 +146,35 @@ static void remove_pane(Session *s, int slot) {
   Pane *p = s->pane[slot];
   s->pane[slot] = NULL;
   s->io.end(s->io.ctx, p->id);
+  uint32_t id = (uint32_t)p->id;
   free_pane(p);
+  if (s->freeing) return;
+  wait_fire(s, id, CTLWAIT_GONE, 0);
+  event(s, CTLEV_REMOVED, id, 0);
+}
+
+/* The status as one number: how many records, and which state wins. */
+static uint32_t status_key(const Pane *p) {
+  const StatusRecord *top = status_top(&p->meta.status);
+  return (uint32_t)p->meta.status.count << 8 | (top ? (uint32_t)top->state : 0);
+}
+
+/* Something may have changed the status: tell a control if it did, or if a report arrived (it may
+ * have changed a message only). */
+static void status_changed(Pane *p, bool report) {
+  uint32_t key = status_key(p);
+  if (!report && key == p->status_key) return;
+  p->status_key = key;
+  event(p->session, CTLEV_STATUS, (uint32_t)p->id, 0);
+}
+
+/* from inside vt_write: what a program said that a control may be watching */
+static void on_changed(void *owner, TermChange what, StatusState reported) {
+  (void)reported;
+  Pane *p = owner;
+  if (what == TERM_TITLE) event(p->session, CTLEV_TITLE, (uint32_t)p->id, 0);
+  else if (what == TERM_STATUS) status_changed(p, true);
+  else if (what == TERM_PROMPT) status_changed(p, false); /* a new prompt ends what was working */
 }
 
 static bool set_callbacks(Pane *p) {
@@ -127,7 +185,7 @@ static bool set_callbacks(Pane *p) {
     { GHOSTTY_TERMINAL_OPT_COLOR_SCHEME, (const void *)on_color_scheme },
     { GHOSTTY_TERMINAL_OPT_SIZE, (const void *)on_size },
   };
-  p->watch = (TermWatch){ .meta = &p->meta, .owner = p };
+  p->watch = (TermWatch){ .meta = &p->meta, .changed = on_changed, .owner = p };
   bool ok = term_watch(p->term, &p->watch);
   for (size_t i = 0; ok && i < sizeof callbacks / sizeof callbacks[0]; i++)
     ok = ghostty_terminal_set(p->term, callbacks[i].opt, callbacks[i].fn) == GHOSTTY_SUCCESS;
@@ -173,6 +231,7 @@ static bool new_pane(Session *s, const WireMsg *m) {
   if (!s->io.spawn(s->io.ctx, &what)) { free_pane(p); return false; }
   s->pane[slot] = p;
   if (p->id >= s->next_id) s->next_id = p->id + 1;
+  event(s, CTLEV_ADDED, (uint32_t)p->id, 0);
   return true;
 }
 
@@ -260,13 +319,19 @@ static void refuse(Session *s, int conn, uint32_t why) {
 
 static bool alive(const Session *s, int conn) { return s->io.alive(s->io.ctx, conn); }
 
+static void control_attach(Session *s, int conn, const WireMsg *m);
+
 static void hello(Session *s, int conn, const WireMsg *m) {
   /* stopping must work across versions, so it is checked first */
   if (m->value == HELLO_SHUTDOWN) {
     s->quit = true;
     return; /* the connection stays open until the host is gone */
   }
-  /* a purpose this host does not know (HELLO_CONTROL is for a later step) is not an attach */
+  if (m->value == HELLO_CONTROL) {
+    control_attach(s, conn, m);
+    return;
+  }
+  /* a purpose this host does not know is not an attach */
   if (m->value != HELLO_ATTACH) s->io.hangup(s->io.ctx, conn);
   else if (m->protocol != WIRE_PROTOCOL) refuse(s, conn, WELCOME_WRONG_VERSION);
   else if (!s->view) attach(s, conn);
@@ -345,30 +410,47 @@ static void request(Session *s, const WireMsg *m) {
   }
 }
 
+static Ctl *ctl_of(const Session *s, int conn);
+static void ctl_hangup(Session *s, Ctl *c);
+static void control_request(Session *s, Ctl *c, const WireMsg *m);
+
 /* ------------------------------------------------------------------ events */
 void session_frame(Session *s, int conn, uint8_t type, const uint8_t *payload, size_t len) {
   ASSERT(conn > 0);
   WireMsg m;
   bool parsed = wire_parse(type, payload, len, &m);
-  /* not our protocol, or talking before saying hello: drop it. The control
-   * messages parse, but nothing here accepts them yet. */
-  if (!parsed || wire_is_control(type) || (conn != s->view && m.type != MSG_HELLO)) {
+  Ctl *c = ctl_of(s, conn);
+  /* not our protocol, or talking before saying hello, or a message that is not for
+   * this kind of connection: drop it */
+  bool fits = conn == s->view ? !wire_is_control(type) : c ? wire_is_control(type) : m.type == MSG_HELLO;
+  if (!parsed || !fits) {
     if (conn == s->waiting) s->waiting = 0;
     if (conn == s->view) detach(s);
-    s->io.hangup(s->io.ctx, conn);
+    if (c) ctl_hangup(s, c);
+    else s->io.hangup(s->io.ctx, conn);
     return;
   }
   if (conn == s->view) request(s, &m);
+  else if (c) control_request(s, c, &m);
   else hello(s, conn, &m);
 }
 
+static void capture_next(Session *s, Ctl *c);
+
 void session_sent(Session *s, int conn) {
   if (conn == s->view && s->attaching) attach_next(s);
+  Ctl *c = ctl_of(s, conn);
+  if (c) capture_next(s, c);
 }
 
 void session_closed(Session *s, int conn) {
   if (conn == s->waiting) s->waiting = 0;
   if (conn == s->view) detach(s);
+  Ctl *c = ctl_of(s, conn);
+  if (c) {
+    free(c->cap);
+    *c = (Ctl){ 0 };
+  }
 }
 
 void session_output(Session *s, int pane, const uint8_t *data, size_t len) {
@@ -387,10 +469,13 @@ void session_exited(Session *s, int pane, uint32_t code) {
   p->exited = true;
   p->exit_code = code;
   pane_meta_end(&p->meta);
+  status_changed(p, false);
   if (streams(s, p)) {
     WireMsg m = { .type = MSG_EXITED, .id = (uint32_t)p->id, .value = code };
     view_send(s, &m, NULL, 0);
   }
+  event(s, CTLEV_EXITED, (uint32_t)p->id, code);
+  wait_fire(s, (uint32_t)p->id, CTLWAIT_EXITED, code);
   reap(s);
 }
 
@@ -400,14 +485,17 @@ Session *session_new(const SessionIo *io) {
   if (!s) return NULL;
   s->io = *io;
   s->next_id = 1;
+  s->control_on = true;
   settings_defaults(&s->set);
   return s;
 }
 
 void session_free(Session *s) {
   if (!s) return;
+  s->freeing = true;
   for (int i = 0; i < MAX_PANES; i++)
     if (s->pane[i]) remove_pane(s, i);
+  for (int i = 0; i < CTL_CONNS; i++) free(s->ctl[i].cap);
   free(s);
 }
 
@@ -431,4 +519,271 @@ int session_panes(const Session *s, int *ids, int cap) {
   for (int i = 0; i < MAX_PANES && n < cap; i++)
     if (s->pane[i]) ids[n++] = s->pane[i]->id;
   return n;
+}
+
+/* ------------------------------------------------------------------ control */
+void session_allow_control(Session *s, bool on) { s->control_on = on; }
+
+static Ctl *ctl_of(const Session *s, int conn) {
+  for (int i = 0; i < CTL_CONNS; i++)
+    if (conn && s->ctl[i].conn == conn) return (Ctl *)&s->ctl[i];
+  return NULL;
+}
+
+/* A control that is far behind is dropped rather than fed: nothing queues without end. */
+/* Hanging up on a control ends its powers at once, not when the close is heard. */
+static void ctl_hangup(Session *s, Ctl *c) {
+  s->io.hangup(s->io.ctx, c->conn);
+  free(c->cap);
+  *c = (Ctl){ 0 };
+}
+
+static void ctl_send(Session *s, const Ctl *c, const WireMsg *m, const void *data, size_t len) {
+  if (s->io.pending(s->io.ctx, c->conn) > CTL_QUEUE_HARD) {
+    s->io.drop(s->io.ctx, c->conn);
+    return;
+  }
+  s->io.send(s->io.ctx, c->conn, m, data, len);
+}
+
+static void result(Session *s, const Ctl *c, uint32_t tag, uint8_t status) {
+  WireMsg m = { .type = MSG_CTL_RESULT, .tag = tag, .kind = status };
+  ctl_send(s, c, &m, NULL, 0);
+}
+
+/* Something about the set of panes changed. A control that cannot keep up is
+ * dropped rather than allowed to grow without end. */
+static void event(Session *s, uint8_t kind, uint32_t id, uint32_t value) {
+  if (s->freeing) return;
+  s->revision++;
+  for (int i = 0; i < CTL_CONNS; i++) {
+    Ctl *c = &s->ctl[i];
+    if (!c->conn || !(c->watch & (1u << kind))) continue;
+    WireMsg m = { .type = MSG_CTL_EVENT, .revision = s->revision, .kind = kind, .id = id, .value = value };
+    ctl_send(s, c, &m, NULL, 0);
+  }
+}
+
+static void wait_answer(Session *s, const Ctl *c, Wait *w, uint8_t outcome, uint32_t code) {
+  WireMsg m = { .type = MSG_CTL_WAITED, .tag = w->tag, .id = w->pane, .kind = outcome,
+                .value = outcome == CTLWAIT_EXITED ? code : 0 };
+  *w = (Wait){ 0 };
+  ctl_send(s, c, &m, NULL, 0);
+}
+
+static void wait_fire(Session *s, uint32_t pane, uint8_t outcome, uint32_t code) {
+  for (int i = 0; i < CTL_CONNS; i++) {
+    Ctl *c = &s->ctl[i];
+    if (!c->conn) continue;
+    for (int k = 0; k < CTL_WAITS_PER_CONN; k++)
+      if (c->wait[k].used && c->wait[k].pane == pane) wait_answer(s, c, &c->wait[k], outcome, code);
+  }
+}
+
+static void control_attach(Session *s, int conn, const WireMsg *m) {
+  /* a connection that has asked to be the window is not also a control */
+  if (conn == s->waiting) {
+    s->waiting = 0;
+    s->io.hangup(s->io.ctx, conn);
+    return;
+  }
+  WireMsg w = { .type = MSG_WELCOME, .protocol = WIRE_CTL_PROTOCOL_MAX, .next_id = WIRE_CTL_PROTOCOL_MIN };
+  Ctl *free_slot = NULL;
+  for (int i = 0; i < CTL_CONNS && !free_slot; i++)
+    if (!s->ctl[i].conn) free_slot = &s->ctl[i];
+  if (m->protocol < WIRE_CTL_PROTOCOL_MIN || m->protocol > WIRE_CTL_PROTOCOL_MAX) w.value = WELCOME_WRONG_VERSION;
+  else if (!s->control_on) w.value = WELCOME_REFUSED;
+  else if (!free_slot) w.value = WELCOME_FULL;
+  else w.value = WELCOME_OK;
+  s->io.send(s->io.ctx, conn, &w, NULL, 0);
+  if (w.value != WELCOME_OK) {
+    s->io.hangup(s->io.ctx, conn);
+    return;
+  }
+  *free_slot = (Ctl){ .conn = conn };
+}
+
+static int by_id(const void *a, const void *b) {
+  uint32_t x = ((const CtlPane *)a)->id, y = ((const CtlPane *)b)->id;
+  return x < y ? -1 : x > y;
+}
+
+static void list_panes(Session *s, const Ctl *c, uint32_t tag) {
+  static CtlPane panes[MAX_PANES];
+  static uint8_t put[WIRE_MAX_CTL_LIST];
+  size_t n = 0;
+  for (int i = 0; i < MAX_PANES; i++) {
+    const Pane *p = s->pane[i];
+    if (!p) continue;
+    CtlPane *o = &panes[n++];
+    *o = (CtlPane){ .id = (uint32_t)p->id, .cols = (uint16_t)p->cols, .rows = (uint16_t)p->rows,
+                    .exited = p->exited, .exit_code = p->exited ? p->exit_code : 0,
+                    .busy = !p->exited && s->io.busy(s->io.ctx, p->id) };
+    const StatusRecord *top = status_top(&p->meta.status);
+    o->status = top ? (uint8_t)top->state : 0;
+    text_utf8((const uint16_t *)p->meta.title, o->title, sizeof o->title);
+  }
+  qsort(panes, n, sizeof panes[0], by_id);
+  size_t len = wire_ctl_panes_put(panes, n, put);
+  ASSERT(len > 0);
+  WireMsg m = { .type = MSG_CTL_LISTED, .tag = tag, .revision = s->revision };
+  ctl_send(s, c, &m, put, len);
+}
+
+/* One chunk at a time: the next goes when the last has left. */
+static void capture_next(Session *s, Ctl *c) {
+  if (!c->capturing) return;
+  size_t left = c->cap_len - c->cap_at;
+  if (left) {
+    size_t n = left < WIRE_CTL_CHUNK ? left : WIRE_CTL_CHUNK;
+    WireMsg m = { .type = MSG_CTL_DATA, .tag = c->cap_tag };
+    ctl_send(s, c, &m, c->cap + c->cap_at, n);
+    c->cap_at += n;
+    c->cap_since = s->now;
+    s->io.when_sent(s->io.ctx, c->conn);
+    return;
+  }
+  WireMsg end = { .type = MSG_CTL_DATA_END, .tag = c->cap_tag, .arg = (uint32_t)c->cap_len };
+  ctl_send(s, c, &end, NULL, 0);
+  free(c->cap);
+  c->cap = NULL;
+  c->capturing = false;
+}
+
+static void capture(Session *s, Ctl *c, const Pane *p, const WireMsg *m) {
+  if (c->capturing) {
+    result(s, c, m->tag, CTL_BUSY);
+    return;
+  }
+  if (m->kind != CTLCAP_TEXT) {
+    result(s, c, m->tag, CTL_UNSUPPORTED);
+    return;
+  }
+  size_t len = 0;
+  bool big = false;
+  uint8_t *text = term_capture(p->term, (m->flags & CTLCAPF_SCROLLBACK) != 0, (m->flags & CTLCAPF_TRIM) != 0, m->arg,
+                               CTL_CAPTURE_MAX, CTL_CAPTURE_ROWS, &len, &big);
+  if (big) {
+    result(s, c, m->tag, CTL_TOO_BIG);
+    return;
+  }
+  c->cap = text;
+  c->cap_len = len;
+  c->cap_at = 0;
+  c->cap_tag = m->tag;
+  c->capturing = true;
+  capture_next(s, c);
+}
+
+static void wait_for(Session *s, Ctl *c, const Pane *p, const WireMsg *m) {
+  if (p->exited) {
+    Wait w = { .tag = m->tag, .pane = (uint32_t)p->id };
+    wait_answer(s, c, &w, CTLWAIT_EXITED, p->exit_code);
+    return;
+  }
+  for (int i = 0; i < CTL_WAITS_PER_CONN; i++) {
+    if (c->wait[i].used) continue;
+    c->wait[i] = (Wait){ .used = true, .tag = m->tag, .pane = (uint32_t)p->id,
+                         .deadline = m->arg ? s->now + m->arg : 0 };
+    if (m->arg && !c->wait[i].deadline) c->wait[i].deadline = 1; /* a clock at 0 and a wait for 0 ms */
+    return;
+  }
+  result(s, c, m->tag, CTL_LIMIT);
+}
+
+static void paste(Session *s, Ctl *c, const Pane *p, const WireMsg *m) {
+  GhosttyTerminalModeConfig mode = { .mode = GHOSTTY_MODE_BRACKETED_PASTE };
+  ghostty_terminal_get(p->term, GHOSTTY_TERMINAL_DATA_MODE, &mode);
+  /* the encoder changes its input, and the message is not ours to change */
+  uint8_t *copy = malloc(m->len);
+  if (!copy) {
+    result(s, c, m->tag, CTL_LIMIT);
+    return;
+  }
+  memcpy(copy, m->data, m->len);
+  size_t need = 0;
+  GhosttyResult r = ghostty_paste_encode((char *)copy, m->len, mode.value, NULL, 0, &need);
+  uint8_t *out = r == GHOSTTY_OUT_OF_SPACE || r == GHOSTTY_SUCCESS ? malloc(need ? need : 1) : NULL;
+  size_t written = 0;
+  if (out && ghostty_paste_encode((char *)copy, m->len, mode.value, out, need, &written) == GHOSTTY_SUCCESS) {
+    if (written) s->io.input(s->io.ctx, p->id, out, written);
+    result(s, c, m->tag, CTL_OK);
+  } else {
+    result(s, c, m->tag, CTL_LIMIT);
+  }
+  free(out);
+  free(copy);
+}
+
+static void control_request(Session *s, Ctl *c, const WireMsg *m) {
+  switch (m->type) {
+    case MSG_CTL_LIST: list_panes(s, c, m->tag); return;
+    case MSG_CTL_WATCH: c->watch = m->arg; result(s, c, m->tag, CTL_OK); return;
+    case MSG_CTL_UNWATCH: c->watch = 0; result(s, c, m->tag, CTL_OK); return;
+    default: break;
+  }
+  switch (m->type) {
+    case MSG_CTL_LISTED: case MSG_CTL_DATA: case MSG_CTL_DATA_END: case MSG_CTL_WAITED: case MSG_CTL_EVENT:
+    case MSG_CTL_RESULT:
+      ctl_hangup(s, c); /* those are what a host says, not what it is told */
+      return;
+    default: break;
+  }
+  Pane *p = pane_of(s, m->id);
+  if (!p) {
+    result(s, c, m->tag, CTL_NO_PANE);
+    return;
+  }
+  switch (m->type) {
+    case MSG_CTL_CAPTURE: capture(s, c, p, m); break;
+    case MSG_CTL_WAIT: wait_for(s, c, p, m); break;
+    case MSG_CTL_SEND:
+      /* a program that is gone cannot be typed into */
+      if (p->exited) result(s, c, m->tag, CTL_NO_PANE);
+      else {
+        s->io.input(s->io.ctx, p->id, m->data, m->len);
+        result(s, c, m->tag, CTL_OK);
+      }
+      break;
+    case MSG_CTL_PASTE:
+      if (p->exited) result(s, c, m->tag, CTL_NO_PANE);
+      else paste(s, c, p, m);
+      break;
+    case MSG_CTL_KEY: result(s, c, m->tag, CTL_UNSUPPORTED); break; /* needs the key encoder: later */
+    case MSG_CTL_KILL:
+      /* the program ends, and its exit is reported like any other: the window
+       * still has the pane and learns of it as it would of a crash */
+      if (!p->exited) s->io.terminate(s->io.ctx, p->id);
+      result(s, c, m->tag, CTL_OK);
+      break;
+    default: ASSERT(!"a control message nobody handles"); break;
+  }
+}
+
+void session_tick(Session *s, uint64_t now) {
+  s->now = now;
+  for (int i = 0; i < CTL_CONNS; i++) {
+    Ctl *c = &s->ctl[i];
+    if (!c->conn) continue;
+    for (int k = 0; k < CTL_WAITS_PER_CONN; k++)
+      if (c->wait[k].used && c->wait[k].deadline && now >= c->wait[k].deadline)
+        wait_answer(s, c, &c->wait[k], CTLWAIT_TIMEOUT, 0);
+    /* a chunk that has not left in all this time: the reader is gone, and the capture is held in memory */
+    if (c->capturing && now - c->cap_since > CTL_STUCK_MS) {
+      s->io.drop(s->io.ctx, c->conn);
+      continue;
+    }
+    size_t n = s->io.pending(s->io.ctx, c->conn);
+    if (n > CTL_QUEUE_HARD) {
+      s->io.drop(s->io.ctx, c->conn);
+    } else if (n <= CTL_QUEUE_MAX) {
+      c->backed_up = false;
+    } else if (!c->backed_up || n < c->least) {
+      c->backed_up = true; /* no progress is judged from here */
+      c->least = n;
+      c->since = now;
+    } else if (now - c->since > CTL_STUCK_MS) {
+      s->io.drop(s->io.ctx, c->conn);
+    }
+  }
 }

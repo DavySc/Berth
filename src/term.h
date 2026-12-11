@@ -52,4 +52,13 @@ GhosttyColorScheme term_color_scheme(const Settings *s);
  * on in the next row; continues: it started in the one before. */
 int term_row(GhosttyTerminal t, uint32_t y, uint32_t *cells, int cap, bool *wraps, bool *continues);
 
+/* The text of a terminal as UTF-8, one line per row (rows the terminal wrapped are joined),
+ * every line ending in \n, blank rows at the bottom left out. scrollback: from the oldest
+ * row, else only the screen; trim: no spaces at the end of a line; max_rows: only the last
+ * so many rows, 0 for all. Allocated with malloc, to be freed by the caller; NULL with
+ * *len 0 for no text. If it would pass `limit` bytes, or means reading more than row_limit
+ * rows (or memory runs out): NULL and *too_big. */
+uint8_t *term_capture(GhosttyTerminal t, bool scrollback, bool trim, uint32_t max_rows, size_t limit,
+                      uint32_t row_limit, size_t *len, bool *too_big);
+
 #endif

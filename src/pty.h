@@ -26,6 +26,8 @@ bool pty_start(Pty **out, const wchar_t *cmdline, const wchar_t *folder, int col
 void pty_write(Pty *p, const void *data, size_t len); /* never blocks */
 void pty_resize(Pty *p, int cols, int rows);
 bool pty_busy(Pty *p);  /* the program has children of its own */
+/* Kills the program and its children but leaves the pty open: the exit is then reported as usual. */
+void pty_terminate(Pty *p);
 /* Kills the whole process tree and waits for both threads and callbacks. */
 void pty_close(Pty *p);
 

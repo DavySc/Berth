@@ -1,6 +1,8 @@
 #include "term.h"
 #include "text.h"
 #include "theme.h"
+#include <stdlib.h>
+#include <string.h>
 
 static GhosttyColorRgb rgb_of(uint32_t c) {
   return (GhosttyColorRgb){ (uint8_t)(c >> 16), (uint8_t)(c >> 8), (uint8_t)c };
@@ -179,4 +181,78 @@ bool term_watch(GhosttyTerminal t, TermWatch *w) {
   for (size_t i = 0; i < sizeof callbacks / sizeof callbacks[0]; i++)
     if (ghostty_terminal_set(t, callbacks[i].opt, callbacks[i].fn) != GHOSTTY_SUCCESS) return false;
   return true;
+}
+
+/* ------------------------------------------------------------------ capture */
+typedef struct {
+  uint8_t *p;
+  size_t n, cap, limit;
+  bool full;
+} Out;
+
+static void out_put(Out *o, const uint8_t *s, size_t k) {
+  if (o->full) return;
+  if (o->n + k > o->limit) { o->full = true; return; }
+  if (o->n + k > o->cap) {
+    size_t cap = o->cap ? o->cap : 4096;
+    while (cap < o->n + k) cap *= 2;
+    uint8_t *q = realloc(o->p, cap);
+    if (!q) { o->full = true; return; }
+    o->p = q;
+    o->cap = cap;
+  }
+  memcpy(o->p + o->n, s, k);
+  o->n += k;
+}
+
+/* The last cell with something in it, plus one; 0 for a blank row. */
+static int row_used(const uint32_t *cells, int n) {
+  while (n > 0 && (cells[n - 1] == 0 || cells[n - 1] == ' ' || cells[n - 1] == TERM_TAIL)) n--;
+  return n;
+}
+
+uint8_t *term_capture(GhosttyTerminal t, bool scrollback, bool trim, uint32_t max_rows, size_t limit,
+                      uint32_t row_limit, size_t *len, bool *too_big) {
+  static uint32_t cells[TERM_MAX_COLS];
+  size_t total_rows = 0, behind_rows = 0; /* libghostty writes a size_t */
+  *len = 0;
+  *too_big = false;
+  if (ghostty_terminal_get(t, GHOSTTY_TERMINAL_DATA_TOTAL_ROWS, &total_rows) != GHOSTTY_SUCCESS) return NULL;
+  if (ghostty_terminal_get(t, GHOSTTY_TERMINAL_DATA_SCROLLBACK_ROWS, &behind_rows) != GHOSTTY_SUCCESS) behind_rows = 0;
+  if (behind_rows > total_rows) behind_rows = total_rows;
+  /* a screen has at most a few hundred thousand rows; the rest of this function counts in 32 bits */
+  uint32_t total = total_rows > UINT32_MAX ? UINT32_MAX : (uint32_t)total_rows;
+  uint32_t behind = (uint32_t)(behind_rows < total ? behind_rows : total);
+  uint32_t first = scrollback ? 0 : behind;
+  /* blank rows at the bottom are not part of what was written */
+  uint32_t end = total;
+  while (end > first && !row_used(cells, term_row(t, end - 1, cells, TERM_MAX_COLS, NULL, NULL))) end--;
+  if (max_rows && end - first > max_rows) first = end - max_rows;
+  if (end - first > row_limit) { /* reading this many rows holds up everything else too long */
+    *too_big = true;
+    return NULL;
+  }
+
+  Out o = { .limit = limit };
+  for (uint32_t y = first; y < end && !o.full; y++) {
+    bool wraps = false;
+    int n = term_row(t, y, cells, TERM_MAX_COLS, &wraps, NULL);
+    /* a row that goes on in the next is all text, spaces included */
+    int used = wraps ? n : trim ? row_used(cells, n) : n;
+    for (int x = 0; x < used; x++) {
+      if (cells[x] == TERM_TAIL) continue;
+      uint8_t b[4];
+      size_t k = text_put_utf8(cells[x] ? cells[x] : ' ', b);
+      out_put(&o, b, k);
+    }
+    if (!wraps) out_put(&o, (const uint8_t *)"\n", 1);
+  }
+  if (o.n && o.p[o.n - 1] != '\n') out_put(&o, (const uint8_t *)"\n", 1); /* a last row that wrapped */
+  if (o.full) {
+    free(o.p);
+    *too_big = true;
+    return NULL;
+  }
+  *len = o.n;
+  return o.p; /* NULL when empty */
 }

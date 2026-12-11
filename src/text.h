@@ -42,4 +42,12 @@ const uint16_t *text_after_dashes(const uint16_t *line);
  * Returns the number of units written, without the terminator. */
 int text_utf16(const uint8_t *s, size_t len, uint16_t *out, int cap);
 
+/* One code point as UTF-8 (a surrogate is the caller's to avoid). Returns 1 to 4. */
+size_t text_put_utf8(uint32_t cp, uint8_t out[4]);
+
+/* UTF-16 (terminated) to UTF-8, always terminated, cut before a character that does not
+ * fit; a lone surrogate becomes U+FFFD. cap >= 1. Returns the bytes written without the
+ * terminator. The output never has a NUL inside, and is always valid UTF-8. */
+size_t text_utf8(const uint16_t *s, char *out, size_t cap);
+
 #endif
