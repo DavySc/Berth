@@ -26,6 +26,8 @@ static Action common(const KeyPress *k, bool ctrl, bool shift, bool alt) {
       case GHOSTTY_KEY_X: return ACT_COPY_MODE;
       case GHOSTTY_KEY_HOME: return ACT_SCROLL_TOP;
       case GHOSTTY_KEY_END: return ACT_SCROLL_BOTTOM;
+      case GHOSTTY_KEY_ARROW_UP: return ACT_PROMPT_PREV;
+      case GHOSTTY_KEY_ARROW_DOWN: return ACT_PROMPT_NEXT;
       default: break;
     }
   }
@@ -130,6 +132,8 @@ static Action after_leader(const KeyPress *k) {
     case L'z': return ACT_ZOOM;
     case L',': return ACT_RENAME_TAB;
     case L'a': return ACT_ATTENTION;
+    case L'{': return ACT_PROMPT_PREV;
+    case L'}': return ACT_PROMPT_NEXT;
     case L'<': return ACT_FOCUS_BACK;
     case L'>': return ACT_FOCUS_FORWARD;
     case L':': return ACT_PALETTE;

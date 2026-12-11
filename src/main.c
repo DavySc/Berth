@@ -529,6 +529,25 @@ static void scroll_focused(int pages, int edge) {
   app_redraw();
 }
 
+/* To the previous or next shell prompt. The shell has to mark its prompts
+ * (OSC 133); without marks the view does not move. */
+static void scroll_to_prompt(int dir) {
+  Pane *p = focused_pane();
+  if (!p) return;
+  GhosttyTerminalScrollViewport v = { .tag = GHOSTTY_TERMINAL_SCROLL_VIEWPORT_DELTA_PROMPT };
+  v.value.delta_prompt = dir;
+  GhosttyTerminalScrollbar before = { 0 }, after = { 0 };
+  pane_lock(p);
+  ghostty_terminal_get(p->term, GHOSTTY_TERMINAL_DATA_SCROLLBAR, &before);
+  ghostty_terminal_scroll_viewport(p->term, v);
+  ghostty_terminal_get(p->term, GHOSTTY_TERMINAL_DATA_SCROLLBAR, &after);
+  pane_unlock(p);
+  if (before.offset == after.offset)
+    app_toast(dir < 0 ? L"No earlier prompt (the shell must mark prompts, OSC 133)"
+                      : L"No later prompt (the shell must mark prompts, OSC 133)");
+  app_redraw();
+}
+
 static void demo(const wchar_t *args, bool in_split) {
   wchar_t cmd[MAX_PATH + 32];
   _snwprintf_s(cmd, MAX_PATH + 32, _TRUNCATE, L"\"%ls\\demo-agent.exe\"%ls", exe_dir, args);
@@ -632,6 +651,8 @@ void action_run(Action a) {
     case ACT_SCROLL_PAGE_DOWN: scroll_focused(1, 0); break;
     case ACT_SCROLL_TOP: scroll_focused(0, -1); break;
     case ACT_SCROLL_BOTTOM: scroll_focused(0, 1); break;
+    case ACT_PROMPT_PREV: scroll_to_prompt(-1); break;
+    case ACT_PROMPT_NEXT: scroll_to_prompt(1); break;
     case ACT_DEMO_AGENT: demo(L"", true); break;
     case ACT_DEMO_TEXT: demo(L" --text", false); break;
     default: break;
