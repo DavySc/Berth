@@ -250,6 +250,10 @@ static void io_end(void *ctx, int pane) {
 
 static bool io_busy(void *ctx, int pane) { (void)ctx; return pane % 2 == 0; }
 static bool io_alive(void *ctx, int conn) { (void)ctx; return world.w[conn].alive; }
+/* control is not played here: tests/test_control.c does that */
+static void io_terminate(void *ctx, int pane) { (void)ctx; (void)pane; }
+static size_t io_pending(void *ctx, int conn) { (void)ctx; (void)conn; return 0; }
+static void io_drop(void *ctx, int conn) { (void)ctx; world.w[conn].hung_up = true; }
 
 /* ------------------------------------------------------------------ what programs print */
 static void program_prints(int i) {
@@ -592,7 +596,8 @@ static void settle(void) {
 /* One history. Returns the property that broke, or NULL. */
 static const char *history(uint64_t seed) {
   static const SessionIo io = { NULL, io_send, io_when_sent, io_hangup, io_spawn,
-                                io_input, io_resize, io_end, io_busy, io_alive };
+                                io_input, io_resize, io_end, io_busy, io_alive,
+                                io_terminate, io_pending, io_drop };
   memset(&world, 0, sizeof world);
   rng = seed * 2654435761u + 1;
   ntrace = 0;

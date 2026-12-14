@@ -68,6 +68,9 @@ cl %CFLAGS% tests\test_modes.c src\keymap.c src\copymode.c src\search.c src\poin
 rem The session host and the window's copy, through random histories.
 cl %CFLAGS% tests\sim.c src\session.c src\mirror.c src\term.c src\wire.c src\status.c src\settings.c src\theme.c src\text.c /Fe%OUT%\sim.exe /link /INCREMENTAL:NO vendor\ghostty-vt\lib\ghostty-vt.lib || exit /b 1
 %OUT%\sim.exe || exit /b 1
+rem What a control connection may ask of the session host, on real terminals without a pipe.
+cl %CFLAGS% tests\test_control.c src\session.c src\mirror.c src\term.c src\wire.c src\status.c src\settings.c src\theme.c src\text.c /Fe%OUT%\test_control.exe /link /INCREMENTAL:NO vendor\ghostty-vt\lib\ghostty-vt.lib || exit /b 1
+%OUT%\test_control.exe || exit /b 1
 rem The pipe's server end, built with the switch that makes the identity lookup fail.
 if not exist %OUT%\tl mkdir %OUT%\tl
 cl %CFLAGS% /Fo%OUT%\tl\ /DBERTH_TESTING tests\test_link.c src\link.c src\queue.c src\wire.c /Fe%OUT%\test_link.exe /link /INCREMENTAL:NO advapi32.lib || exit /b 1

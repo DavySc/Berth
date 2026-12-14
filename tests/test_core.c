@@ -687,7 +687,29 @@ static void test_focushist(void) {
   CHECK(h.n == FOCUSHIST_MAX);
 }
 
+static bool utf8_is(const wchar_t *in, size_t cap, const char *want) {
+  char out[16];
+  size_t n = text_utf8((const uint16_t *)in, out, cap);
+  return n == strlen(want) && !strcmp(out, want);
+}
+
+static void test_utf8(void) {
+  CHECK(utf8_is(L"a\u00E9\u4E2D", 16, "a\xC3\xA9\xE4\xB8\xAD"));
+  CHECK(utf8_is(L"\xD83D\xDE00", 16, "\xF0\x9F\x98\x80"));
+  CHECK(utf8_is(L"ab\xD83D\xDE00", 5, "ab"));        /* a character is not split: it needs 4 and a terminator */
+  CHECK(utf8_is(L"abc", 3, "ab"));
+  CHECK(utf8_is(L"abc", 1, ""));
+  CHECK(utf8_is(L"\xD83Dz", 16, "\xEF\xBF\xBDz"));   /* half a pair */
+  CHECK(utf8_is(L"\xDE00z", 16, "\xEF\xBF\xBDz"));
+  CHECK(utf8_is(L"", 16, ""));
+  uint8_t b[4];
+  CHECK(text_put_utf8(0x7F, b) == 1 && text_put_utf8(0x80, b) == 2 && text_put_utf8(0x7FF, b) == 2 &&
+        text_put_utf8(0x800, b) == 3 && text_put_utf8(0xFFFF, b) == 3 && text_put_utf8(0x10000, b) == 4 &&
+        text_put_utf8(0x10FFFF, b) == 4 && b[0] == 0xF4 && b[1] == 0x8F && b[2] == 0xBF && b[3] == 0xBF);
+}
+
 int main(void) {
+  test_utf8();
   test_utf16();
   test_queue();
   test_layout_check();

@@ -65,7 +65,7 @@ enum {
 };
 
 enum { HELLO_ATTACH, HELLO_SHUTDOWN, HELLO_CONTROL };
-enum { WELCOME_OK, WELCOME_TAKEN, WELCOME_WRONG_VERSION };
+enum { WELCOME_OK, WELCOME_TAKEN, WELCOME_WRONG_VERSION, WELCOME_REFUSED, WELCOME_FULL };
 
 typedef struct {
   uint8_t type;
@@ -131,6 +131,13 @@ enum { CTLCAP_TEXT, CTLCAP_VT };
 enum { CTLCAPF_TRIM = 1, CTLCAPF_SCROLLBACK = 2 }; /* drop trailing blanks; include what scrolled off */
 enum { CTLKEY_PRESS, CTLKEY_REPEAT, CTLKEY_RELEASE };
 enum { CTLMOD_SHIFT = 1, CTLMOD_ALT = 2, CTLMOD_CTRL = 4, CTLMOD_SUPER = 8 };
+/* What a control client says in HELLO.protocol, and a host answers in WELCOME.protocol (its highest)
+ * and WELCOME.next_id (its lowest). Never equal to WIRE_PROTOCOL: a host built before control
+ * existed answers an unknown purpose with a window's rules, and a different protocol number makes
+ * it say WELCOME_WRONG_VERSION and hang up instead of treating the client as a window. */
+#define WIRE_CTL_PROTOCOL_MIN 0x43540001u
+#define WIRE_CTL_PROTOCOL_MAX 0x43540001u
+
 enum { CTLWAIT_EXITED, CTLWAIT_TIMEOUT, CTLWAIT_GONE };
 /* The numbers are on the wire: add at the end only. */
 enum { CTLEV_ADDED, CTLEV_REMOVED, CTLEV_EXITED, CTLEV_TITLE, CTLEV_STATUS, CTLEV_COUNT };

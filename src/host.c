@@ -42,6 +42,7 @@ typedef struct {
   int id; /* 0: free */
   Link *link;
   HANDLE thread;
+  bool ended; /* the session hung up or dropped it: what it still sends is not passed on */
 } Conn;
 
 typedef struct {
@@ -200,7 +201,7 @@ static void open_conn(Link *l) {
   for (int i = 0; i < CONNS; i++) {
     Conn *c = &host.conn[i];
     if (c->id) continue;
-    *c = (Conn){ ++host.next_conn, l, NULL };
+    *c = (Conn){ ++host.next_conn, l, NULL, false };
     starting[i] = *c;
     c->thread = CreateThread(NULL, 0, connection_main, &starting[i], 0, NULL);
     if (c->thread) return;
@@ -228,18 +229,21 @@ static void io_send(void *ctx, int conn, const WireMsg *m, const void *data, siz
   if (c) link_send(c->link, m, data, len);
 }
 
+/* A link has one thing to do when written: after a hangup that is the hangup, which nothing replaces. */
 static void io_when_sent(void *ctx, int conn) {
   (void)ctx;
   const Conn *c = conn_of(conn);
-  if (c) link_when_written(c->link, on_sent, (void *)(intptr_t)conn);
+  if (c && !c->ended) link_when_written(c->link, on_sent, (void *)(intptr_t)conn);
 }
 
 static void break_link(void *ctx) { link_break(ctx); }
 
 static void io_hangup(void *ctx, int conn) {
   (void)ctx;
-  const Conn *c = conn_of(conn);
-  if (c) link_when_written(c->link, break_link, c->link);
+  Conn *c = conn_of(conn);
+  if (!c || c->ended) return;
+  c->ended = true;
+  link_when_written(c->link, break_link, c->link);
 }
 
 static int program_of(int pane) {
@@ -315,6 +319,26 @@ static bool io_alive(void *ctx, int conn) {
   return c && link_peer_alive(c->link);
 }
 
+static void io_terminate(void *ctx, int pane) {
+  (void)ctx;
+  pty_terminate(pty_of(pane));
+}
+
+static size_t io_pending(void *ctx, int conn) {
+  (void)ctx;
+  const Conn *c = conn_of(conn);
+  return c ? link_pending(c->link) : 0;
+}
+
+/* A control that does not read: unlike the window's, its link is cut at once. */
+static void io_drop(void *ctx, int conn) {
+  (void)ctx;
+  Conn *c = conn_of(conn);
+  if (!c) return;
+  c->ended = true;
+  link_break(c->link);
+}
+
 /* ------------------------------------------------------------------ the main thread */
 static void handle(const Event *e, const uint8_t *data) {
   Session *s = host.session;
@@ -328,7 +352,9 @@ static void handle(const Event *e, const uint8_t *data) {
       break;
     }
     case EV_FRAME:
-      if (conn_of((int)e->who)) session_frame(s, (int)e->who, (uint8_t)e->value, data, e->len);
+      /* frames already in the inbox from a connection that was hung up or dropped are not heard */
+      c = conn_of((int)e->who);
+      if (c && !c->ended) session_frame(s, (int)e->who, (uint8_t)e->value, data, e->len);
       break;
     case EV_SENT: session_sent(s, (int)e->who); break;
     case EV_CLOSED:
@@ -359,7 +385,8 @@ int host_run(const wchar_t *session) {
   InitializeSRWLock(&host.view_lock);
   queue_init(&host.inbox, INBOX_MAX);
   static const SessionIo io = { NULL, io_send, io_when_sent, io_hangup, io_spawn,
-                                io_input, io_resize, io_end, io_busy, io_alive };
+                                io_input, io_resize, io_end, io_busy, io_alive,
+                                io_terminate, io_pending, io_drop };
   host.session = session_new(&io);
   host.quit = CreateEventW(NULL, TRUE, FALSE, NULL);
   HANDLE accept = host.session && host.quit ? CreateThread(NULL, 0, accept_main, pipe, 0, NULL) : NULL;
@@ -371,6 +398,7 @@ int host_run(const wchar_t *session) {
   while (!session_quit(host.session)) {
     const uint8_t *batch;
     size_t n = queue_take(&host.inbox, &batch, 500);
+    session_tick(host.session, GetTickCount64()); /* before the batch: waits count from now */
     for (size_t at = 0; at < n && !session_quit(host.session);) {
       Event e;
       ASSERT(n - at >= sizeof e);

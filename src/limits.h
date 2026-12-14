@@ -15,4 +15,14 @@
 #define TERM_MAX_COLS 1000
 #define TERM_MAX_ROWS 500
 
+
+/* Control connections (session.h). */
+#define CTL_CONNS 4                           /* at once */
+#define CTL_WAITS_PER_CONN 16
+#define CTL_QUEUE_MAX (1024u * 1024u)         /* bytes waiting for a control; past it, no progress for CTL_STUCK_MS drops it */
+#define CTL_QUEUE_HARD (8u * 1024u * 1024u)   /* past this it is dropped at once */
+#define CTL_STUCK_MS 10000
+#define CTL_CAPTURE_MAX (64u * 1024u * 1024u) /* what one capture may hold: the scrollback's size */
+#define CTL_CAPTURE_ROWS 32768u              /* rows one capture may read: it runs on the thread that serves every pane */
+
 #endif
