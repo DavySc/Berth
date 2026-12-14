@@ -224,11 +224,19 @@ uint8_t *term_capture(GhosttyTerminal t, bool scrollback, bool trim, uint32_t ma
   uint32_t total = total_rows > UINT32_MAX ? UINT32_MAX : (uint32_t)total_rows;
   uint32_t behind = (uint32_t)(behind_rows < total ? behind_rows : total);
   uint32_t first = scrollback ? 0 : behind;
-  /* blank rows at the bottom are not part of what was written */
-  uint32_t end = total;
-  while (end > first && !row_used(cells, term_row(t, end - 1, cells, TERM_MAX_COLS, NULL, NULL))) end--;
+  /* Blank rows at the bottom are not part of what was written. Finding them is reading too, and
+   * counts against row_limit: a long run of them can be most of the scrollback. */
+  uint32_t end = total, budget = row_limit;
+  while (end > first && !row_used(cells, term_row(t, end - 1, cells, TERM_MAX_COLS, NULL, NULL))) {
+    if (!budget) {
+      *too_big = true;
+      return NULL;
+    }
+    budget--;
+    end--;
+  }
   if (max_rows && end - first > max_rows) first = end - max_rows;
-  if (end - first > row_limit) { /* reading this many rows holds up everything else too long */
+  if (end - first > budget) { /* reading this many rows holds up everything else too long */
     *too_big = true;
     return NULL;
   }

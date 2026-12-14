@@ -611,6 +611,104 @@ static void test_review(void) {
   text = term_capture(t, true, true, 0, 16, 100, &len, &big); /* too many bytes */
   CHECK(!text && big);
   ghostty_terminal_free(t);
+
+  /* blank rows at the bottom count as read, however few rows are asked for */
+  CHECK(ghostty_terminal_new(NULL, &t, 20, 5) == GHOSTTY_SUCCESS);
+  ghostty_terminal_vt_write(t, (const uint8_t *)"text\r\n", 6);
+  for (int i = 0; i < 40; i++) ghostty_terminal_vt_write(t, (const uint8_t *)"\r\n", 2);
+  text = term_capture(t, true, true, 1, 1u << 20, 10, &len, &big);
+  CHECK(!text && big);
+  text = term_capture(t, true, true, 1, 1u << 20, 100, &len, &big);
+  CHECK(text && !big && len == 5 && !memcmp(text, "text\n", 5));
+  free(text);
+  ghostty_terminal_free(t);
+}
+
+/* ------------------------------------------------------------------ what the second review found */
+static void test_review2(void) {
+  /* a control that was hung up cannot say hello again and be let back in */
+  reset();
+  hello_view(1);
+  hello_ctl(2, WIRE_CTL_PROTOCOL_MAX);
+  open_pane(1, 1);
+  frame(2, (WireMsg){ .type = MSG_CTL_RESULT, .tag = 1, .kind = CTL_OK }, NULL, 0);
+  CHECK(w.hung[2] == 1);
+  hello_ctl(2, WIRE_CTL_PROTOCOL_MAX);
+  CHECK(count(2, MSG_WELCOME) == 1);
+  static uint8_t flood[100000];
+  size_t used = 0;
+  for (int line = 0; used + 40 < sizeof flood; line++) used += (size_t)sprintf((char *)flood + used, "line %06d of the scrollback\r\n", line);
+  session_output(w.s, 1, flood, used);
+  frame(2, (WireMsg){ .type = MSG_CTL_CAPTURE, .tag = 2, .id = 1, .kind = CTLCAP_TEXT, .flags = CTLCAPF_SCROLLBACK }, NULL, 0);
+  frame(2, (WireMsg){ .type = MSG_CTL_SEND, .tag = 3, .id = 1 }, "x", 1);
+  frame(2, (WireMsg){ .type = MSG_CTL_KILL, .tag = 4, .id = 1 }, NULL, 0);
+  CHECK(w.wants_sent[2] == 0 && w.ninput == 0 && w.nterminated == 0 && count(2, MSG_CTL_DATA) == 0);
+  CHECK(w.hung[2] == 1); /* and it is not hung up again for each of them */
+  /* its place is kept until the close is heard, then it is free */
+  for (int c = 3; c < 3 + CTL_CONNS - 1; c++) hello_ctl(c, WIRE_CTL_PROTOCOL_MAX);
+  hello_ctl(3 + CTL_CONNS, WIRE_CTL_PROTOCOL_MAX);
+  CHECK(nth(3 + CTL_CONNS, MSG_WELCOME, 0)->m.value == WELCOME_FULL);
+  session_closed(w.s, 2);
+  hello_ctl(3 + CTL_CONNS + 1, WIRE_CTL_PROTOCOL_MAX);
+  CHECK(nth(3 + CTL_CONNS + 1, MSG_WELCOME, 0)->m.value == WELCOME_OK);
+
+  /* a control dropped for being behind loses its powers at once, before the close is heard */
+  reset();
+  hello_view(1);
+  hello_ctl(2, WIRE_CTL_PROTOCOL_MAX);
+  frame(2, (WireMsg){ .type = MSG_CTL_WATCH, .tag = 1, .arg = 31 }, NULL, 0);
+  w.pending[2] = CTL_QUEUE_HARD + 1;
+  open_pane(1, 1); /* the event finds it far behind */
+  CHECK(w.dropped[2] == 1);
+  frame(2, (WireMsg){ .type = MSG_CTL_KILL, .tag = 2, .id = 1 }, NULL, 0); /* already read */
+  frame(2, (WireMsg){ .type = MSG_CTL_SEND, .tag = 3, .id = 1 }, "x", 1);
+  CHECK(w.nterminated == 0 && w.ninput == 0);
+  open_pane(1, 2);
+  session_tick(w.s, w.now + 1);
+  CHECK(w.dropped[2] == 1 && w.hung[2] == 0); /* once, and nothing more is done to it */
+
+  /* the same for one dropped by the clock, with a wait and a capture under way */
+  reset();
+  hello_view(1);
+  hello_ctl(2, WIRE_CTL_PROTOCOL_MAX);
+  open_pane(1, 1);
+  session_output(w.s, 1, flood, used);
+  frame(2, (WireMsg){ .type = MSG_CTL_WAIT, .tag = 1, .id = 1 }, NULL, 0);
+  frame(2, (WireMsg){ .type = MSG_CTL_CAPTURE, .tag = 2, .id = 1, .kind = CTLCAP_TEXT, .flags = CTLCAPF_SCROLLBACK }, NULL, 0);
+  w.now += CTL_STUCK_MS + 1;
+  session_tick(w.s, w.now);
+  CHECK(w.dropped[2] == 1);
+  int sent = total(2), wanted = w.wants_sent[2];
+  session_sent(w.s, 2); /* a chunk that left after all */
+  session_exited(w.s, 1, 0);
+  CHECK(total(2) == sent && w.wants_sent[2] == wanted); /* no more chunks, no answer to the wait */
+  session_closed(w.s, 2);
+
+  /* one that was hung up and does not read what was queued is not waited for for ever */
+  reset();
+  hello_ctl(2, WIRE_CTL_PROTOCOL_MAX);
+  hello_ctl(3, WIRE_CTL_PROTOCOL_MAX);
+  frame(2, (WireMsg){ .type = MSG_CTL_RESULT, .tag = 1, .kind = CTL_OK }, NULL, 0);
+  frame(3, (WireMsg){ .type = MSG_CTL_RESULT, .tag = 1, .kind = CTL_OK }, NULL, 0);
+  w.pending[2] = 100; /* 3's queue has left: its close is on its way */
+  w.now += CTL_STUCK_MS;
+  session_tick(w.s, w.now);
+  CHECK(w.dropped[2] == 0);
+  w.now += 1;
+  session_tick(w.s, w.now);
+  session_tick(w.s, w.now + 1);
+  CHECK(w.hung[2] == 1 && w.dropped[2] == 1 && w.dropped[3] == 0);
+
+  /* the next window, refused for saying hello twice, is no longer the one waiting */
+  reset();
+  hello_view(1);
+  w.dead[1] = true;
+  hello_view(2);
+  w.dead[1] = false; /* so that the second hello is refused, not waited on */
+  hello_view(2);
+  CHECK(w.hung[2] == 1);
+  session_closed(w.s, 1);
+  CHECK(session_view(w.s) == 0); /* not attached for having waited */
 }
 
 /* ------------------------------------------------------------------ random history */
@@ -739,6 +837,7 @@ int main(int argc, char **argv) {
   test_input_wait_kill();
   test_slow();
   test_review();
+  test_review2();
   long seeds = argc > 1 ? atol(argv[1]) : 300;
   long first = argc > 2 ? atol(argv[2]) : 1;
   for (long s = first; s < first + seeds; s++) {

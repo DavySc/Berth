@@ -58,7 +58,8 @@ typedef struct {
   void (*send)(void *ctx, int conn, const WireMsg *m, const void *data, size_t len);
   /* Call session_sent once everything queued for conn so far has left. */
   void (*when_sent)(void *ctx, int conn);
-  /* Close conn once what is queued has left; session_closed follows. */
+  /* Close conn once what is queued has left; session_closed follows. No frame from conn is
+   * passed on after this, and a when_sent for it does nothing. */
   void (*hangup)(void *ctx, int conn);
   bool (*spawn)(void *ctx, const SessionSpawn *what); /* false: nothing started */
   void (*input)(void *ctx, int pane, const void *data, size_t len);
@@ -70,7 +71,8 @@ typedef struct {
   void (*terminate)(void *ctx, int pane);
   /* Bytes queued for conn that have not left yet. */
   size_t (*pending)(void *ctx, int conn);
-  /* Close conn now, dropping what is queued; session_closed follows. */
+  /* Close conn now, dropping what is queued; session_closed follows. No frame from conn is
+   * passed on after this, even one already read. */
   void (*drop)(void *ctx, int conn);
 } SessionIo;
 

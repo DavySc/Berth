@@ -42,6 +42,7 @@ typedef struct {
   int id; /* 0: free */
   Link *link;
   HANDLE thread;
+  bool ended; /* the session hung up or dropped it: what it still sends is not passed on */
 } Conn;
 
 typedef struct {
@@ -200,7 +201,7 @@ static void open_conn(Link *l) {
   for (int i = 0; i < CONNS; i++) {
     Conn *c = &host.conn[i];
     if (c->id) continue;
-    *c = (Conn){ ++host.next_conn, l, NULL };
+    *c = (Conn){ ++host.next_conn, l, NULL, false };
     starting[i] = *c;
     c->thread = CreateThread(NULL, 0, connection_main, &starting[i], 0, NULL);
     if (c->thread) return;
@@ -228,18 +229,21 @@ static void io_send(void *ctx, int conn, const WireMsg *m, const void *data, siz
   if (c) link_send(c->link, m, data, len);
 }
 
+/* A link has one thing to do when written: after a hangup that is the hangup, which nothing replaces. */
 static void io_when_sent(void *ctx, int conn) {
   (void)ctx;
   const Conn *c = conn_of(conn);
-  if (c) link_when_written(c->link, on_sent, (void *)(intptr_t)conn);
+  if (c && !c->ended) link_when_written(c->link, on_sent, (void *)(intptr_t)conn);
 }
 
 static void break_link(void *ctx) { link_break(ctx); }
 
 static void io_hangup(void *ctx, int conn) {
   (void)ctx;
-  const Conn *c = conn_of(conn);
-  if (c) link_when_written(c->link, break_link, c->link);
+  Conn *c = conn_of(conn);
+  if (!c || c->ended) return;
+  c->ended = true;
+  link_when_written(c->link, break_link, c->link);
 }
 
 static int program_of(int pane) {
@@ -329,8 +333,10 @@ static size_t io_pending(void *ctx, int conn) {
 /* A control that does not read: unlike the window's, its link is cut at once. */
 static void io_drop(void *ctx, int conn) {
   (void)ctx;
-  const Conn *c = conn_of(conn);
-  if (c) link_break(c->link);
+  Conn *c = conn_of(conn);
+  if (!c) return;
+  c->ended = true;
+  link_break(c->link);
 }
 
 /* ------------------------------------------------------------------ the main thread */
@@ -346,7 +352,9 @@ static void handle(const Event *e, const uint8_t *data) {
       break;
     }
     case EV_FRAME:
-      if (conn_of((int)e->who)) session_frame(s, (int)e->who, (uint8_t)e->value, data, e->len);
+      /* frames already in the inbox from a connection that was hung up or dropped are not heard */
+      c = conn_of((int)e->who);
+      if (c && !c->ended) session_frame(s, (int)e->who, (uint8_t)e->value, data, e->len);
       break;
     case EV_SENT: session_sent(s, (int)e->who); break;
     case EV_CLOSED:

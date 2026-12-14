@@ -41,6 +41,8 @@ typedef struct {
   size_t least; /* the smallest backlog seen since it last shrank */
   uint64_t since;
   bool backed_up;
+  bool over; /* hung up or dropped: it is heard and answered no more, and keeps its place until the close */
+  bool closing; /* over by a hangup, so what is queued must leave first; `since` is when */
 } Ctl;
 
 struct Session {
@@ -313,6 +315,7 @@ static void attach(Session *s, int conn) {
 }
 
 static void refuse(Session *s, int conn, uint32_t why) {
+  if (conn == s->waiting) s->waiting = 0; /* a second hello from the next window */
   welcome(s, conn, why);
   s->io.hangup(s->io.ctx, conn);
 }
@@ -332,8 +335,10 @@ static void hello(Session *s, int conn, const WireMsg *m) {
     return;
   }
   /* a purpose this host does not know is not an attach */
-  if (m->value != HELLO_ATTACH) s->io.hangup(s->io.ctx, conn);
-  else if (m->protocol != WIRE_PROTOCOL) refuse(s, conn, WELCOME_WRONG_VERSION);
+  if (m->value != HELLO_ATTACH) {
+    if (conn == s->waiting) s->waiting = 0;
+    s->io.hangup(s->io.ctx, conn);
+  } else if (m->protocol != WIRE_PROTOCOL) refuse(s, conn, WELCOME_WRONG_VERSION);
   else if (!s->view) attach(s, conn);
   /* The window we have is gone and we have not heard yet: its last messages are
    * still on their way. Answer when they are in, in detach(). */
@@ -411,7 +416,7 @@ static void request(Session *s, const WireMsg *m) {
 }
 
 static Ctl *ctl_of(const Session *s, int conn);
-static void ctl_hangup(Session *s, Ctl *c);
+static void ctl_end(Session *s, Ctl *c, bool drop);
 static void control_request(Session *s, Ctl *c, const WireMsg *m);
 
 /* ------------------------------------------------------------------ events */
@@ -426,11 +431,12 @@ void session_frame(Session *s, int conn, uint8_t type, const uint8_t *payload, s
   if (!parsed || !fits) {
     if (conn == s->waiting) s->waiting = 0;
     if (conn == s->view) detach(s);
-    if (c) ctl_hangup(s, c);
+    if (c) ctl_end(s, c, false);
     else s->io.hangup(s->io.ctx, conn);
     return;
   }
   if (conn == s->view) request(s, &m);
+  else if (c && c->over) return; /* sent before it heard it was hung up: not a second hello either */
   else if (c) control_request(s, c, &m);
   else hello(s, conn, &m);
 }
@@ -530,23 +536,28 @@ static Ctl *ctl_of(const Session *s, int conn) {
   return NULL;
 }
 
-/* A control that is far behind is dropped rather than fed: nothing queues without end. */
-/* Hanging up on a control ends its powers at once, not when the close is heard. */
-static void ctl_hangup(Session *s, Ctl *c) {
-  s->io.hangup(s->io.ctx, c->conn);
+/* Hanging up on a control, or dropping one that is far behind, ends its powers at once, not
+ * when the close is heard. It keeps its place until then, so that what it sent in the meantime,
+ * a hello included, finds it and is ignored rather than taken for a new connection. */
+static void ctl_end(Session *s, Ctl *c, bool drop) {
+  if (c->over) return;
+  if (drop) s->io.drop(s->io.ctx, c->conn);
+  else s->io.hangup(s->io.ctx, c->conn);
   free(c->cap);
-  *c = (Ctl){ 0 };
+  *c = (Ctl){ .conn = c->conn, .over = true, .closing = !drop, .since = s->now };
 }
 
-static void ctl_send(Session *s, const Ctl *c, const WireMsg *m, const void *data, size_t len) {
+/* A control that is far behind is dropped rather than fed: nothing queues without end. */
+static void ctl_send(Session *s, Ctl *c, const WireMsg *m, const void *data, size_t len) {
+  if (c->over) return;
   if (s->io.pending(s->io.ctx, c->conn) > CTL_QUEUE_HARD) {
-    s->io.drop(s->io.ctx, c->conn);
+    ctl_end(s, c, true);
     return;
   }
   s->io.send(s->io.ctx, c->conn, m, data, len);
 }
 
-static void result(Session *s, const Ctl *c, uint32_t tag, uint8_t status) {
+static void result(Session *s, Ctl *c, uint32_t tag, uint8_t status) {
   WireMsg m = { .type = MSG_CTL_RESULT, .tag = tag, .kind = status };
   ctl_send(s, c, &m, NULL, 0);
 }
@@ -564,7 +575,7 @@ static void event(Session *s, uint8_t kind, uint32_t id, uint32_t value) {
   }
 }
 
-static void wait_answer(Session *s, const Ctl *c, Wait *w, uint8_t outcome, uint32_t code) {
+static void wait_answer(Session *s, Ctl *c, Wait *w, uint8_t outcome, uint32_t code) {
   WireMsg m = { .type = MSG_CTL_WAITED, .tag = w->tag, .id = w->pane, .kind = outcome,
                 .value = outcome == CTLWAIT_EXITED ? code : 0 };
   *w = (Wait){ 0 };
@@ -608,7 +619,7 @@ static int by_id(const void *a, const void *b) {
   return x < y ? -1 : x > y;
 }
 
-static void list_panes(Session *s, const Ctl *c, uint32_t tag) {
+static void list_panes(Session *s, Ctl *c, uint32_t tag) {
   static CtlPane panes[MAX_PANES];
   static uint8_t put[WIRE_MAX_CTL_LIST];
   size_t n = 0;
@@ -638,6 +649,7 @@ static void capture_next(Session *s, Ctl *c) {
     size_t n = left < WIRE_CTL_CHUNK ? left : WIRE_CTL_CHUNK;
     WireMsg m = { .type = MSG_CTL_DATA, .tag = c->cap_tag };
     ctl_send(s, c, &m, c->cap + c->cap_at, n);
+    if (c->over) return; /* dropped for being behind, and the capture with it */
     c->cap_at += n;
     c->cap_since = s->now;
     s->io.when_sent(s->io.ctx, c->conn);
@@ -725,7 +737,7 @@ static void control_request(Session *s, Ctl *c, const WireMsg *m) {
   switch (m->type) {
     case MSG_CTL_LISTED: case MSG_CTL_DATA: case MSG_CTL_DATA_END: case MSG_CTL_WAITED: case MSG_CTL_EVENT:
     case MSG_CTL_RESULT:
-      ctl_hangup(s, c); /* those are what a host says, not what it is told */
+      ctl_end(s, c, false); /* those are what a host says, not what it is told */
       return;
     default: break;
   }
@@ -765,17 +777,27 @@ void session_tick(Session *s, uint64_t now) {
   for (int i = 0; i < CTL_CONNS; i++) {
     Ctl *c = &s->ctl[i];
     if (!c->conn) continue;
+    if (c->over) {
+      /* hung up, and what was queued for it is not leaving: the close is not waited for, or a
+       * reader that stopped would keep its place for ever */
+      if (c->closing && now - c->since > CTL_STUCK_MS && s->io.pending(s->io.ctx, c->conn)) {
+        c->closing = false;
+        s->io.drop(s->io.ctx, c->conn);
+      }
+      continue;
+    }
     for (int k = 0; k < CTL_WAITS_PER_CONN; k++)
       if (c->wait[k].used && c->wait[k].deadline && now >= c->wait[k].deadline)
         wait_answer(s, c, &c->wait[k], CTLWAIT_TIMEOUT, 0);
+    if (c->over) continue; /* an answer found it far behind */
     /* a chunk that has not left in all this time: the reader is gone, and the capture is held in memory */
     if (c->capturing && now - c->cap_since > CTL_STUCK_MS) {
-      s->io.drop(s->io.ctx, c->conn);
+      ctl_end(s, c, true);
       continue;
     }
     size_t n = s->io.pending(s->io.ctx, c->conn);
     if (n > CTL_QUEUE_HARD) {
-      s->io.drop(s->io.ctx, c->conn);
+      ctl_end(s, c, true);
     } else if (n <= CTL_QUEUE_MAX) {
       c->backed_up = false;
     } else if (!c->backed_up || n < c->least) {
@@ -783,7 +805,7 @@ void session_tick(Session *s, uint64_t now) {
       c->least = n;
       c->since = now;
     } else if (now - c->since > CTL_STUCK_MS) {
-      s->io.drop(s->io.ctx, c->conn);
+      ctl_end(s, c, true);
     }
   }
 }
