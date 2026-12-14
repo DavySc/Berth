@@ -28,7 +28,7 @@ if not exist %OUT% mkdir %OUT%
 rem A session host or a demo agent may still be running from the last build. A
 rem running exe cannot be overwritten but it can be renamed, so the sessions
 rem survive a rebuild.
-del /q %OUT%\berth-old-*.exe %OUT%\demo-old-*.exe >nul 2>nul
+del /q %OUT%\berth-old-*.exe %OUT%\demo-old-*.exe %OUT%\berthctl-old-*.exe >nul 2>nul
 if exist %OUT%\berth.exe ren %OUT%\berth.exe berth-old-%RANDOM%.exe >nul 2>nul
 if exist %OUT%\demo-agent.exe ren %OUT%\demo-agent.exe demo-old-%RANDOM%.exe >nul 2>nul
 
@@ -44,6 +44,9 @@ cl %CFLAGS% src\main.c src\pane.c src\client.c src\host.c src\link.c src\pty.c s
    /Fe%OUT%\berth.exe /link /DEBUG /OPT:REF /OPT:ICF /SUBSYSTEM:WINDOWS user32.lib gdi32.lib usp10.lib dwmapi.lib shell32.lib advapi32.lib d3d11.lib dxguid.lib ^
    vendor\ghostty-vt\lib\ghostty-vt.lib || exit /b 1
 cl %CFLAGS% src\demo_agent.c /Fe%OUT%\demo-agent.exe /link /INCREMENTAL:NO || exit /b 1
+rem berthctl: a console program, so that a shell waits for it and sees its exit code
+if exist %OUT%\berthctl.exe ren %OUT%\berthctl.exe berthctl-old-%RANDOM%.exe >nul 2>nul
+cl %CFLAGS% src\ctl_main.c src\ctl.c src\link.c src\queue.c src\wire.c src\status.c /Fe%OUT%\berthctl.exe /link /INCREMENTAL:NO /SUBSYSTEM:CONSOLE advapi32.lib || exit /b 1
 rem DLLs and the console host are in use while berth runs: copy only what differs
 for %%f in (vendor\ghostty-vt\bin\ghostty-vt.dll vendor\conpty\conpty.dll vendor\conpty\OpenConsole.exe) do (
   fc /b %%f %OUT%\%%~nxf >nul 2>nul || copy /Y %%f %OUT%\ >nul || exit /b 1
@@ -59,6 +62,9 @@ goto built
 :unit
 cl %CFLAGS% tests\test_core.c src\settings.c src\theme.c src\layout.c src\status.c src\wire.c src\workspace.c src\text.c src\queue.c src\focushist.c /Fe%OUT%\test_core.exe /link /INCREMENTAL:NO || exit /b 1
 %OUT%\test_core.exe || exit /b 1
+rem berthctl's arguments, requests and answers, without a pipe.
+cl %CFLAGS% tests\test_ctl.c src\ctl.c src\wire.c src\status.c /Fe%OUT%\test_ctl.exe /link /INCREMENTAL:NO || exit /b 1
+%OUT%\test_ctl.exe || exit /b 1
 rem What a window looks like, without one.
 cl %CFLAGS% tests\test_frame.c src\frame.c src\settings.c src\theme.c src\layout.c src\status.c src\text.c /Fe%OUT%\test_frame.exe /link /INCREMENTAL:NO || exit /b 1
 %OUT%\test_frame.exe || exit /b 1

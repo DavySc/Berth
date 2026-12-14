@@ -254,6 +254,54 @@ def t_resize():
           f"{differ} of {len(a)}/{len(b)} lines differ")
 
 
+def t_control():
+    print("berthctl against a host with no window")
+    ctl = str(BUILD / "berthctl.exe")
+
+    def run(*args, inp=None, session="t-ctl"):
+        return subprocess.run([ctl, "--session", session, *args], capture_output=True, text=True, input=inp,
+                              encoding="utf-8", timeout=60)
+
+    window("t-ctl", ["wait 1000", "type echo CTL-ONE\\r", "expect CTL-ONE"])  # the window ends; the host stays
+    check("a host is there with no window", len(host_of("t-ctl")) == 1)
+    r = run("ls")
+    check("ls lists the pane", r.returncode == 0 and re.search(r"^1\s", r.stdout, re.M) is not None, r)
+    r = run("ls", "--json")
+    check("ls --json says so", r.returncode == 0 and r.stdout.startswith('{"revision":') and '"id":1' in r.stdout, r)
+    r = run("capture", "1")
+    check("capture shows what was typed", r.returncode == 0 and "CTL-ONE" in r.stdout, r)
+    r = run("send", "1", "echo CTL-TWO", "--enter")
+    check("send is accepted", r.returncode == 0, r)
+    r = run("paste", "1", inp="echo CTL-PASTE\r\n")
+    check("paste is accepted", r.returncode == 0, r)
+    time.sleep(1.5)
+    r = run("capture", "1", "--scrollback")
+    check("what was sent and pasted ran", "CTL-TWO" in r.stdout and "CTL-PASTE" in r.stdout, r)
+    r = run("capture", "1", "--rows", "3")
+    check("only the last rows", r.returncode == 0 and len(r.stdout.strip().splitlines()) <= 3, r)
+    r = run("capture", "99")
+    check("a pane that is not there is an error", r.returncode == 1 and "no such pane" in r.stderr, r)
+    r = run("wait", "1", "--timeout", "700")
+    check("wait times out with 124", r.returncode == 124 and r.stdout.strip() == "timeout", r)
+    run("send", "1", "exit 7", "--enter")
+    r = run("wait", "1", "--timeout", "15000")
+    check("wait ends with the program's exit code", r.returncode == 7 and r.stdout.strip() == "exited 7", r)
+    r = run("wait", "1")
+    check("and at once when it is over already", r.returncode == 7, r)
+    r = run("ls")
+    check("ls shows the exit", "exited 7" in r.stdout, r)
+    r = run("send", "1", "x")
+    check("typing into what ended is refused", r.returncode == 1, r)
+    r = run("version", session="t-nohost")
+    check("version needs no host", r.returncode == 0 and "protocol" in r.stdout, r)
+    r = run("ls", session="t-nohost")
+    check("no host is 3", r.returncode == 3, r)
+    r = run("frobnicate")
+    check("usage is 2", r.returncode == 2 and r.stderr, r)
+    kill("t-ctl")
+    check("the host is gone", not host_of("t-ctl"))
+
+
 def main():
     conf("e.conf")
     conf("big.conf", "scrollback = 100000\n")

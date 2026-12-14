@@ -8,9 +8,9 @@ import pathlib, re, sys
 
 SRC = pathlib.Path(__file__).resolve().parent.parent / "src"
 
-PURE = {"actions", "check", "copymode", "focushist", "frame", "keymap", "keys", "layout", "limits", "mirror", "pointer",
+PURE = {"actions", "check", "copymode", "ctl", "focushist", "frame", "keymap", "keys", "layout", "limits", "mirror", "pointer",
         "search", "session", "settings", "spans", "status", "term", "text", "theme", "urls", "wire", "workspace"}
-THIN = {"app", "client", "demo_agent", "events", "glyph", "gpu", "host", "input", "link", "main", "modes",
+THIN = {"app", "client", "ctl_main", "demo_agent", "events", "glyph", "gpu", "host", "input", "link", "main", "modes",
         "mouse", "palette", "pane", "pty", "queue", "render", "script", "win"}
 # what a pure module may take from outside src
 OUTSIDE = {"assert.h", "intrin.h", "stdbool.h", "stddef.h", "stdint.h", "stdio.h", "stdlib.h",
