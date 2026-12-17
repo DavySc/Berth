@@ -87,6 +87,9 @@ rem The pipe's server end, built with the switch that makes the identity lookup 
 if not exist %OUT%\tl mkdir %OUT%\tl
 cl %CFLAGS% /Fo%OUT%\tl\ /DBERTH_TESTING tests\test_link.c src\link.c src\queue.c src\wire.c /Fe%OUT%\test_link.exe /link /INCREMENTAL:NO advapi32.lib || exit /b 1
 %OUT%\test_link.exe || exit /b 1
+rem OSC 7577: the hash, the grammar, the signature, the saved session.
+cl %CFLAGS% tests\test_resume.c src\sha256.c /Fe%OUT%\test_resume.exe /link /INCREMENTAL:NO || exit /b 1
+%OUT%\test_resume.exe || exit /b 1
 :built
 echo built %OUT%\berth.exe
 exit /b 0
