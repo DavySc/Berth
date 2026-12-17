@@ -30,15 +30,24 @@ for example `.\build.bat check unit ui`.
 | --- | --- | --- |
 | `vendor` | the checked-in binaries are the ones recorded | `vendor/SHA256SUMS` |
 | `layers` | pure modules include nothing of Windows; every header states its contract | `tests/layering.py` |
-| `unit` | pure logic, what a window looks like, what keys and the mouse do, and the session through random histories; release and AddressSanitizer | `tests/test_core.c`, `tests/test_frame.c`, `tests/test_modes.c`, `tests/sim.c` |
+| `unit` | pure logic, what a window looks like, what keys and the mouse do, the session through random histories, and the conformance tables of the terminal core; release and AddressSanitizer | `tests/test_core.c`, `tests/test_frame.c`, `tests/test_modes.c`, `tests/sim.c`, `tests/conformance/*.txt` |
 | `analyze` | MSVC static analysis | |
-| `fuzz` | the settings, message and text parsers | `tests/fuzz_*.c`, `tests/corpus` |
+| `fuzz` | the settings, message, text and conformance-table parsers | `tests/fuzz_*.c`, `tests/corpus` |
 | `ui` | scripted hidden windows, release and AddressSanitizer | `tests/ui/*.txt`; commands at the top of `src/script.c` |
 | `lines` | screenshots read back: dividers and box characters join | `tests/check_lines.py` |
 | `sessions` | reattaching, resizing under output, ending, floods, who may open the pipe | `tests/sessions.py` |
 
 The tests start their own sessions and leave yours alone. `build.bat test` runs
 only the unit tests.
+
+## Conformance tables
+
+`tests/conformance` is a portable spec of what a terminal does with a byte
+stream: case tables in plain text that any implementation can read, with
+berth's own results reported on every run. Cases state what is correct (xterm
+and DEC's manuals as the reference); where this build differs, the case is
+marked and the mark is visible until the difference is gone. See
+[tests/conformance/README.md](tests/conformance/README.md).
 
 ## Sessions
 

@@ -15,7 +15,7 @@ import hashlib, os, pathlib, subprocess, sys, tempfile, time
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 TESTS = ROOT / "tests"
-FUZZ_RUNS = {"config": 100_000, "text": 1_000_000, "wire": 200_000}
+FUZZ_RUNS = {"config": 100_000, "text": 1_000_000, "wire": 200_000, "conformance": 100_000}
 
 
 def run(command, **env):

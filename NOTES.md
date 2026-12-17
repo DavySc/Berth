@@ -146,6 +146,38 @@ styles) and that box characters reach their cell edges (four line height, spacin
 and size combinations); also under ASan. Not covered by it: joins inside a
 character (looked at once, magnified), display scaling above 100%.
 
+## Conformance tables
+`tests/conformance/*.txt`: 142 cases, run by `tests\test_conformance.exe` in the
+unit stage (release and ASan), stating what a terminal does with a byte stream:
+cursor and movement, erase/insert/delete and margins, SGR flags and colours,
+the modes that change behaviour (including the alternate screen pairings),
+OSC 0/2/7/8/9;4/133, the character sets and DECALN, multi-byte and wide
+characters, and the query answers (DA, DSR, DECRQM, XTVERSION). A `split` case
+also runs its feed cut at every byte boundary. The reader (`src/conformance.c`)
+is a pure module with its own fuzzer; the corpus is the tables themselves.
+
+The cases are normative (xterm, DEC's manuals and ECMA-48 as the reference).
+Where libghostty-vt 1.0.3 differs, the case says `known-divergence` and is
+reported, not failed; three now:
+
+- a wrap stays pending even with DECAWM off; xterm sets none (`modes.txt`)
+- OSC 9;4 in the Windows shorthand (`ESC ] 9;4;50`) is not read, and does not
+  remove on the bare form either: the state is wanted, `ESC ] 9;4;1;50` and
+  `ESC ] 9;4;0` (`osc.txt`). berth's own OSC 9;4 (the taskbar progress) is fed
+  by real programs in the Windows form, so ConPTY or the program may be
+  rewriting it; untested with a live shell.
+
+Two of these three were first found as wrong-looking table results and only
+believed after a standalone probe reproduced them; the third (wide characters)
+a probe *falsely* confirmed, because Git Bash mangled multi-byte arguments on
+the way to the probe. The lesson is written here for next time: a probe is
+evidence about the probe's input, not about the library, until the input is
+verified byte for byte.
+
+Not covered by the tables: keyboard encoding, mouse input, rendering, Kitty
+graphics, snapshot fidelity. The DA and XTVERSION answers are berth's
+declared identity; another implementation answers its own.
+
 ## NOT tested: try these first
 - **The look with a real mouse and display**: hover while moving (it was scripted),
   the pointer leaving the window, scaling other than the one the screenshots were
