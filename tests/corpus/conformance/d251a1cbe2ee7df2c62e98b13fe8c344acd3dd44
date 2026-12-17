@@ -1,0 +1,69 @@
+# replies.txt - what the terminal answers when a program asks. The format:
+# see cursor.txt.
+#
+# The answers that name this terminal (DA, XTVERSION) are its declared
+# identity: another implementation answers its own. Every other byte here is
+# what any VT100-and-after terminal answers.
+
+case DA1
+  feed \e[c
+  split
+  expect reply "\e[?62;22c"
+
+case DA2
+  feed \e[>c
+  split
+  expect reply "\e[>1;0;0c"
+
+case DA3
+  feed \e[=c
+  split
+  expect reply "\eP!|00000000\e\\"
+
+case DSR reports the cursor position
+  feed \e[6n
+  split
+  expect reply "\e[1;1R"
+
+case DSR reports the cursor position after a move
+  feed \e[3;7H\e[6n
+  expect reply "\e[3;7R"
+
+case DSR 5 is answered with ok
+  feed \e[5n
+  expect reply "\e[0n"
+
+case a question and a move in one feed are both answered, in order
+  feed \e[6n\e[2;2H\e[6n
+  expect reply "\e[1;1R\e[2;2R"
+
+case XTVERSION names this terminal
+  feed \e[>q
+  split
+  expect reply "\eP>|berth 0.1\e\\"
+
+case ENQ is not answered
+  feed \x05
+  expect reply ""
+
+case no query, no reply
+  feed hello world
+  expect reply ""
+
+case DECID answers as DA1
+  feed \eZ
+  expect reply "\e[?62;22c"
+
+case DECRQM for a set mode
+  feed \e[?7$p
+  expect reply "\e[?7;1$y"
+
+case DECRQM for an unset mode
+  feed \e[?6l\e[?6$p
+  expect reply "\e[?6;2$y"
+
+case a report never carries over into the next feed
+  feed \e[6n
+  expect reply "\e[1;1R"
+  feed nothing here
+  expect reply ""

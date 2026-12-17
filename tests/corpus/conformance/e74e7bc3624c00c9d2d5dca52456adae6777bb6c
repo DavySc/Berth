@@ -1,0 +1,133 @@
+# sgr.txt - what text looks like: the SGR flags, the underline styles and the
+# colours. The format: see cursor.txt.
+#
+# A flag the case does not name is not checked. fg and bg take a palette
+# number (NN), six hex digits (rrggbb), or default.
+
+case SGR 1 makes bold
+  feed \e[1mB
+  expect cell 0 0 bold=on
+
+case SGR 22 takes bold off
+  feed \e[1mB\e[22m
+  expect cell 0 0 bold=on
+  feed b
+  expect cell 0 1 bold=off
+
+case SGR 0 takes everything off
+  feed \e[1;4;7m\e[0mx
+  expect cell 0 0 bold=off underline=none
+  expect cursor 1 0
+
+case every flag, one at a time
+  feed \e[3mi
+  expect cell 0 0 italic=on
+  feed \e[23mi
+  expect cell 0 1 italic=off
+  feed \e[2mi
+  expect cell 0 2 faint=on
+  feed \e[22mi
+  expect cell 0 3 faint=off
+  feed \e[5mi
+  expect cell 0 4 blink=on
+  feed \e[25mi
+  expect cell 0 5 blink=off
+  feed \e[7mi
+  expect cell 0 6 inverse=on
+  feed \e[27mi
+  expect cell 0 7 inverse=off
+  feed \e[8mi
+  expect cell 0 8 invisible=on
+  feed \e[28mi
+  expect cell 0 9 invisible=off
+  feed \e[9mi
+  expect cell 0 10 strike=on
+  feed \e[29mi
+  expect cell 0 11 strike=off
+  feed \e[53mi
+  expect cell 0 12 overline=on
+  feed \e[55mi
+  expect cell 0 13 overline=off
+
+case every flag comes off with SGR 0
+  feed \e[1;3;2;5;7;8;9;53mx\e[0m
+  expect cell 0 0 bold=on italic=on faint=on blink=on inverse=on
+  expect cell 0 0 invisible=on strike=on overline=on
+  feed y
+  expect cell 0 1 bold=off italic=off faint=off blink=off inverse=off
+  expect cell 0 1 invisible=off strike=off overline=off
+  expect cell 0 1 fg=default bg=default
+
+case underlines of every style
+  feed \e[4:1ma\e[4:2mb\e[4:3mc\e[4:4md\e[4:5me\e[4:0mf
+  expect cell 0 0 underline=single
+  expect cell 0 1 underline=double
+  expect cell 0 2 underline=curly
+  expect cell 0 3 underline=dotted
+  expect cell 0 4 underline=dashed
+  expect cell 0 5 underline=none
+
+case plain 4 underlines single, 24 takes it off
+  feed \e[4ma\e[24mb
+  expect cell 0 0 underline=single
+  expect cell 0 1 underline=none
+
+case SGR 21 is a double underline
+  feed \e[21ma
+  expect cell 0 0 underline=double
+
+case the standard colours are palette numbers
+  feed \e[30ma\e[31mb\e[32mc\e[33md\e[34me\e[35mf\e[36mg\e[37mh
+  expect cell 0 0 fg=0
+  expect cell 0 1 fg=1
+  expect cell 0 2 fg=2
+  expect cell 0 3 fg=3
+  expect cell 0 4 fg=4
+  expect cell 0 5 fg=5
+  expect cell 0 6 fg=6
+  expect cell 0 7 fg=7
+
+case the bright colours are the upper palette
+  feed \e[90ma\e[91mb\e[92mc\e[93md\e[94me\e[95mf\e[96mg\e[97mh
+  expect cell 0 0 fg=8
+  expect cell 0 1 fg=9
+  expect cell 0 3 fg=11
+  expect cell 0 7 fg=15
+
+case the background colours too
+  feed \e[40ma\e[41mb\e[44mc\e[47md
+  expect cell 0 0 bg=0
+  expect cell 0 1 bg=1
+  expect cell 0 2 bg=4
+  expect cell 0 3 bg=7
+
+case SGR 39 and 49 put the defaults back
+  feed \e[31;41mx\e[39;49my
+  expect cell 0 0 fg=1 bg=1
+  expect cell 0 1 fg=default bg=default
+
+case 256 colours, foreground and background
+  feed \e[38;5;123mx\e[48;5;200my
+  expect cell 0 0 fg=123
+  expect cell 0 1 fg=123 bg=200
+
+case RGB colours, foreground and background
+  feed \e[38;2;16;32;64mx\e[48;2;255;0;127my
+  expect cell 0 0 fg=102040
+  expect cell 0 1 bg=ff007f
+
+case SGR moves nothing
+  feed \e[1;31;4m
+  expect cursor 0 0
+  feed x
+  expect cursor 1 0
+  expect cell 0 0 bold=on fg=1 underline=single
+
+case attributes stack until they are taken off
+  feed \e[1m\e[31m\e[4mx\e[0my
+  expect cell 0 0 bold=on fg=1 underline=single
+  expect cell 0 1 bold=off fg=default underline=none
+
+case a saved style comes back with DECRC
+  feed \e[31m\e7\e[0m\e8x
+  expect cell 0 0 fg=1

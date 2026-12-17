@@ -1,0 +1,117 @@
+# edit.txt - erasing, inserting and deleting: ED, EL, ECH, ICH, DCH, IL, DL,
+# the margins, REP and protected cells. The format: see cursor.txt.
+#
+# An erasure leaves an empty cell, which matches a space in row text.
+
+case ED 2 clears the screen and leaves the cursor
+  feed hello\e[2J
+  expect row 0 "     "
+  expect cursor 5 0
+
+case ED 0 clears from the cursor to the end of the screen
+  feed abcdef\nefghij\e[3;5H\e[0J
+  expect row 1 "    "
+
+case ED 1 clears from the start of the screen through the cursor
+  feed abcdef\r\nefghij\e[1;4H\e[1J
+  expect row 0 "    ef"
+  expect row 1 "efghij"
+
+case EL 2 clears the whole line, cursor unmoved
+  feed abcdef\e[3D\e[2K
+  expect row 0 "   "
+  expect cursor 3 0
+
+case EL 0 clears from the cursor to the end of the line
+  feed abcdef\e[3D\e[0K
+  expect row 0 "abc"
+
+case EL 1 clears from the start of the line through the cursor
+  feed abcdef\e[3D\e[1K
+  expect row 0 "    ef"
+
+case ECH erases the given number of characters in place
+  feed abcdef\e[4D\e[3X
+  expect row 0 "ab   f"
+  expect cursor 2 0
+
+case ICH inserts blanks, shifting the rest right
+  feed abcdef\e[2D\e[2@
+  expect row 0 "abcd  ef"
+  expect cursor 4 0
+
+case DCH deletes, shifting the rest left
+  feed abcdef\e[2D\e[2P
+  expect row 0 "abcd"
+  expect cursor 4 0
+
+case IL inserts a blank line at the cursor
+  size 10 3
+  feed one\r\ntwo\e[1;1H\e[L
+  expect row 0 " "
+  expect row 1 "one"
+  expect row 2 "two"
+
+case DL deletes the line at the cursor
+  size 10 3
+  feed one\r\ntwo\r\nthree\e[2;1H\e[M
+  expect row 0 "one"
+  expect row 1 "three"
+
+case IL inside the margins leaves the lines outside alone
+  size 10 5
+  feed top\r\na\r\nb\r\nc\r\nbottom\e[2;4r\e[2;1H\e[L
+  expect row 0 "top"
+  expect row 1 " "
+  expect row 2 "a"
+  expect row 3 "b"
+  expect row 4 "bottom"
+
+case a line feed at the bottom margin scrolls only the margins
+  size 10 5
+  feed \e[2;4r\e[2;1Ha\r\nb\r\nc\r\n
+  expect row 1 "b"
+  expect row 2 "c"
+  expect row 3 " "
+  expect scrollback 0
+
+case IND at the bottom margin scrolls only the margins
+  size 10 5
+  feed \e[2;4r\e[4;1Hinside\eD
+  expect row 1 " "
+  expect row 2 "inside"
+  expect row 3 " "
+  expect scrollback 0
+
+case RI at the top margin scrolls the margins down
+  size 10 5
+  feed \e[2;4r\e[3;1Hdown\e[2;1H\eM
+  expect row 1 " "
+  expect row 2 " "
+  expect row 3 "down"
+
+case a scrolling region keeps the screen for what is outside it
+  size 10 5
+  feed \e[2;4rtop\r\na\r\nb\r\nc\r\nbottom
+  expect row 0 "top"
+  expect row 1 "b"
+  expect row 2 "c"
+  expect row 3 "bottom"
+  expect scrollback 0
+
+case REP repeats the last printed character
+  feed ab\e[3b
+  expect row 0 "abbbb"
+
+case REP repeats a control-applied character too
+  feed \e[1;5H\e[3@\e[1;1Hx\e[4b
+  expect row 0 "xxxxx"
+
+case DECSCA protects cells, and DECSED leaves them alone
+  feed \e[1"q safe \e[0"qplain\e[1;1H\e[?0J
+  expect row 0 " safe "
+
+case DECSEL protects nothing on its own line
+  feed plain\r\n\e[1"q safe\e[0"q\e[1;1H\e[?0J
+  expect row 0 " "
+  expect row 1 " safe"

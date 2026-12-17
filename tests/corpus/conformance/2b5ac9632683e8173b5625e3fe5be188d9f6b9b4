@@ -1,0 +1,58 @@
+# charset.txt - DECALN, the character sets, and line drawing. The format: see
+# cursor.txt.
+
+case DECALN fills the screen with E
+  size 5 3
+  feed \e#8
+  expect row 0 "EEEEE"
+  expect row 1 "EEEEE"
+  expect row 2 "EEEEE"
+  expect cursor 0 0
+
+case DECALN resets the margins
+  size 10 5
+  feed \e[2;4r\e#8\e[5;1Hx\n
+  expect scrollback 1
+
+case SCS G0 line drawing, then back to ASCII
+  feed \e(0lqk\e(B
+  expect row 0 "┌─┐"
+
+case SO selects G1 and SI selects G0
+  feed \e)0q
+  expect row 0 "q"
+  feed \x0e
+  expect row 0 "q"
+  feed r
+  expect row 0 "q⎼"
+  feed \x0f
+  expect row 0 "q⎼"
+  feed q
+  expect row 0 "q⎼q"
+
+case the DEC special graphics alphabet, in order
+  size 40 2
+  feed \e(0abcdefghijklmnopqrstuvwxyz{|}~\e(B
+  expect row 0 "▒␉␌␍␊°±␤␋┘┐┌└┼⎺⎻─⎼⎽├┤┴┬│≤≥π≠£·"
+
+case G1 can be ASCII and G0 line drawing
+  feed \e(0\e)B
+  expect row 0 " "
+  feed l
+  expect row 0 "┌"
+  feed \x0el
+  expect row 0 "┌l"
+  feed \x0fq
+  expect row 0 "┌l─"
+
+case DECSCNM reverses the screen, as a mode
+  feed \e[?5h
+  expect mode reverse on
+  feed \e[?5l
+  expect mode reverse off
+
+case line drawing survives a line feed and a scroll
+  size 3 2
+  feed \e(0q\r\nq\r\n
+  expect row 0 "─"
+  expect scrollback 1
