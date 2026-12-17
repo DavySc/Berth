@@ -1,5 +1,6 @@
 #include "session.h"
 #include "check.h"
+#include "resume.h"
 #include "settings.h"
 #include "status.h"
 #include "term.h"
@@ -20,6 +21,12 @@ typedef struct {
   uint32_t exit_code;
   int cols, rows;
   uint32_t status_key; /* what a control was last told of the status: count and winning state */
+  /* what the pane was started with, kept for a restart (OSC 7577) */
+  wchar_t cmdline[WIRE_MAX_CMDLINE + 1];
+  char folder[WIRE_MAX_FOLDER + 1];
+  char token[RESUME_TOKEN_MAX + 1]; /* OSC7577_TOKEN, "" when resume is not offered */
+  ResumeRecord record; /* the last report this pane accepted; NULL record.pid 0: none */
+  bool record_live;   /* a record is held */
 } Pane;
 
 typedef struct {
@@ -64,6 +71,7 @@ struct Session {
   Ctl ctl[CTL_CONNS];
   bool control_on, freeing;
   uint64_t revision, now;
+  uint64_t wall_ms;    /* the wall clock, for the 7577 time window */
 };
 
 /* ------------------------------------------------------------------ to the window */
@@ -179,6 +187,41 @@ static void on_changed(void *owner, TermChange what, StatusState reported) {
   else if (what == TERM_PROMPT) status_changed(p, false); /* a new prompt ends what was working */
 }
 
+/* The 7577 report, from inside vt_write. The bytes are the program's, so
+ * nothing happens until the signature and the clock check pass; those
+ * failures change nothing at all. The watch hands the owner, not the pane. */
+static void on_resume_watch(void *owner, const uint8_t *content, size_t len, bool bel, bool truncated) {
+  (void)bel;
+  if (truncated) return; /* the protocol's reports fit; a longer one is not a report */
+  Pane *p = owner;
+  Session *s = p->session;
+  /* the number is part of the content: "7577;..." */
+  if (len < 6 || memcmp(content, "7577;", 5)) return;
+  ResumeReport r;
+  char why[128];
+  if (resume_parse((const char *)content + 5, len - 5, p->token[0] ? p->token : NULL, &r, why,
+                   sizeof why) != RESUME_ACCEPTED)
+    return;
+  /* the clock: the protocol's window around the wall clock, and never
+   * earlier than the last report accepted for the same pid */
+  uint64_t t = s->wall_ms / 1000;
+  if (r.time + RESUME_TIME_WINDOW < t || r.time > t + RESUME_TIME_WINDOW) return;
+  if (p->record_live && p->record.pid == r.pid && r.time < p->record.time) return;
+  if (r.clear) {
+    p->record_live = false;
+    return;
+  }
+  p->record = (ResumeRecord){ 0 };
+  p->record.pid = r.pid;
+  p->record.time = r.time;
+  p->record.argc = r.argc < RESUME_MAX_ARGV ? r.argc : RESUME_MAX_ARGV;
+  for (int i = 0; i < p->record.argc; i++)
+    strcpy(p->record.argv[i], r.argv[i]);
+  p->record.has_cwd = r.has_cwd;
+  if (r.has_cwd) strcpy(p->record.cwd, r.cwd);
+  p->record_live = true;
+}
+
 static bool set_callbacks(Pane *p) {
   static const struct { GhosttyTerminalOption opt; const void *fn; } callbacks[] = {
     { GHOSTTY_TERMINAL_OPT_WRITE_PTY, (const void *)on_write_pty },
@@ -187,7 +230,7 @@ static bool set_callbacks(Pane *p) {
     { GHOSTTY_TERMINAL_OPT_COLOR_SCHEME, (const void *)on_color_scheme },
     { GHOSTTY_TERMINAL_OPT_SIZE, (const void *)on_size },
   };
-  p->watch = (TermWatch){ .meta = &p->meta, .changed = on_changed, .owner = p };
+  p->watch = (TermWatch){ .meta = &p->meta, .changed = on_changed, .owner = p, .unknown = on_resume_watch };
   bool ok = term_watch(p->term, &p->watch);
   for (size_t i = 0; ok && i < sizeof callbacks / sizeof callbacks[0]; i++)
     ok = ghostty_terminal_set(p->term, callbacks[i].opt, callbacks[i].fn) == GHOSTTY_SUCCESS;
@@ -211,6 +254,10 @@ static bool new_pane(Session *s, const WireMsg *m) {
   memcpy(cmd, m->data + m->folder_len, command);
   if (wcslen(cmd) != command / 2) return false;
 
+  /* the token: fresh for every pane, from the host's own generator */
+  char token[RESUME_TOKEN_MAX + 1];
+  s->io.token(s->io.ctx, token, sizeof token);
+
   Pane *p = calloc(1, sizeof *p);
   if (!p) return false;
   p->id = (int)m->id;
@@ -227,9 +274,12 @@ static bool new_pane(Session *s, const WireMsg *m) {
   term_apply_scrollback(p->term, &s->set);
   ghostty_terminal_resize(p->term, (uint16_t)p->cols, (uint16_t)p->rows, m->cell_w, m->cell_h);
   term_apply_settings(p->term, &s->set, true);
+  wcscpy(p->cmdline, cmd); /* kept, for a restart */
+  strcpy(p->folder, folder);
+  strcpy(p->token, token);
 
   SessionSpawn what = { .pane = p->id, .cmdline = cmd, .folder = folder, .cols = p->cols,
-                        .rows = p->rows, .bundled = s->set.conpty == CONPTY_BUNDLED };
+                        .rows = p->rows, .bundled = s->set.conpty == CONPTY_BUNDLED, .token = token };
   if (!s->io.spawn(s->io.ctx, &what)) { free_pane(p); return false; }
   s->pane[slot] = p;
   if (p->id >= s->next_id) s->next_id = p->id + 1;
@@ -531,6 +581,28 @@ int session_panes(const Session *s, int *ids, int cap) {
   return n;
 }
 
+/* ------------------------------------------------------------------ 7577 records */
+bool session_resume_saved(const Session *s, int pane) {
+  const Pane *p = pane_of(s, (uint32_t)pane);
+  return p && p->record_live;
+}
+
+int session_resume_argc(const Session *s, int pane) {
+  const Pane *p = pane_of(s, (uint32_t)pane);
+  return p && p->record_live ? p->record.argc : 0;
+}
+
+const char *session_resume_argv(const Session *s, int pane, int i) {
+  const Pane *p = pane_of(s, (uint32_t)pane);
+  if (!p || !p->record_live || i < 0 || i >= p->record.argc) return "";
+  return p->record.argv[i];
+}
+
+const char *session_resume_cwd(const Session *s, int pane) {
+  const Pane *p = pane_of(s, (uint32_t)pane);
+  return p && p->record_live && p->record.has_cwd ? p->record.cwd : "";
+}
+
 /* ------------------------------------------------------------------ control */
 void session_allow_control(Session *s, bool on) { s->control_on = on; }
 
@@ -775,6 +847,8 @@ static void control_request(Session *s, Ctl *c, const WireMsg *m) {
     default: ASSERT(!"a control message nobody handles"); break;
   }
 }
+
+void session_wall(Session *s, uint64_t wall_ms) { s->wall_ms = wall_ms; }
 
 void session_tick(Session *s, uint64_t now) {
   s->now = now;

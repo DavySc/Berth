@@ -49,6 +49,7 @@ typedef struct {
   const char *folder;  /* UTF-8, "" for the home folder; a request, unchecked */
   int cols, rows;
   bool bundled;        /* use the ConPTY beside the exe */
+  const char *token;   /* OSC7577_TOKEN for the first process, "" or NULL: not offered */
 } SessionSpawn;
 
 /* What the session asks of the world. None of these may call back into it. */
@@ -74,6 +75,9 @@ typedef struct {
   /* Close conn now, dropping what is queued; session_closed follows. No frame from conn is
    * passed on after this, even one already read. */
   void (*drop)(void *ctx, int conn);
+  /* A fresh OSC 7577 token (22..64 characters, written and terminated) for one pane's
+   * first process; "" when this host does not offer resume. */
+  void (*token)(void *ctx, char *out, size_t cap);
 } SessionIo;
 
 Session *session_new(const SessionIo *io);
@@ -86,6 +90,9 @@ void session_closed(Session *s, int conn);
 /* Time passes: now_ms is any clock that only goes up. Waits time out here, and a control
  * that stops reading is dropped here. Call it at least every second or so. */
 void session_tick(Session *s, uint64_t now_ms);
+/* The wall clock in milliseconds since the epoch, for a 7577 report's time
+ * check. The caller keeps it current the same way it calls session_tick. */
+void session_wall(Session *s, uint64_t wall_ms);
 /* Whether a program other than the window may be let in at all (it is, to begin with). */
 void session_allow_control(Session *s, bool on);
 /* From a program. Unknown panes are ignored: news can outlive them. */
@@ -100,5 +107,11 @@ bool session_had_view(const Session *s); /* a window has been here */
 /* For the simulator, which compares them with a window's copies. */
 GhosttyTerminal session_terminal(const Session *s, int pane); /* or NULL */
 int session_panes(const Session *s, int *ids, int cap);
+
+/* The 7577 record a pane holds, for the tests and for the saved session. */
+bool session_resume_saved(const Session *s, int pane);      /* a record is held */
+int session_resume_argc(const Session *s, int pane);        /* 0 when none */
+const char *session_resume_argv(const Session *s, int pane, int i); /* "" out of range */
+const char *session_resume_cwd(const Session *s, int pane);  /* "" when none */
 
 #endif

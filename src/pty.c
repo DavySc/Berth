@@ -2,6 +2,8 @@
 #include "queue.h"
 #include <stdlib.h>
 #include <string.h>
+#include <userenv.h>
+#include <wchar.h>
 
 #define INPUT_QUEUE_MAX (64u * 1024u * 1024u)
 
@@ -93,7 +95,8 @@ static BOOL CALLBACK load_apis(PINIT_ONCE once, PVOID arg, PVOID *ctx) {
   return TRUE;
 }
 
-static bool spawn(Pty *p, const wchar_t *cmdline, const wchar_t *folder, int cols, int rows) {
+static bool spawn(Pty *p, const wchar_t *cmdline, const wchar_t *folder, int cols, int rows,
+                  const wchar_t *token) {
   HANDLE in_r = NULL, out_w = NULL;
   LPPROC_THREAD_ATTRIBUTE_LIST attrs = NULL;
   bool ok = false;
@@ -124,9 +127,64 @@ static bool spawn(Pty *p, const wchar_t *cmdline, const wchar_t *folder, int col
   DWORD hn = GetEnvironmentVariableW(L"USERPROFILE", home, MAX_PATH);
   const wchar_t *start = folder ? folder : hn && hn < MAX_PATH ? home : NULL;
 
-  if (!CreateProcessW(NULL, cmd, NULL, NULL, FALSE, EXTENDED_STARTUPINFO_PRESENT | CREATE_SUSPENDED,
-                      NULL, start, &si.StartupInfo, &pi))
+  /* The token rides in an environment built for the first process: inherited
+   * from the host's, with OSC7577_TOKEN set (or struck, so a token in the
+   * host's own environment never reaches the program: nested terminals make
+   * their own). */
+  void *env = NULL;
+  CreateEnvironmentBlock(&env, NULL, TRUE);
+  size_t inherited = 0;
+  if (env) {
+    /* a block is a series of L"NAME=value\0" ending with an empty one */
+    for (;;) {
+      const wchar_t *v = (const wchar_t *)((char *)env + inherited);
+      if (!v[0]) break;
+      inherited += (wcslen(v) + 1) * sizeof(wchar_t);
+    }
+  }
+  /* scratch: the inherited block, the token if given, the terminator */
+  size_t need = inherited + 2 * sizeof(wchar_t) + (token ? (wcslen(token) + 16) * sizeof(wchar_t) : 0);
+  wchar_t *block = malloc(need);
+  if (!block) {
+    if (env) DestroyEnvironmentBlock(env);
     goto cleanup;
+  }
+  size_t at = 0;    /* bytes written to the block */
+  size_t seen = 0;  /* bytes read from the inherited one */
+  bool token_set = false;
+  if (env) {
+    for (;;) {
+      const wchar_t *v = (const wchar_t *)((char *)env + seen);
+      size_t one = wcslen(v) + 1; /* the terminator included; an empty one ends it */
+      seen += one * sizeof(wchar_t);
+      if (one == 1) break;
+      bool is_token = !wcsnicmp(v, L"OSC7577_TOKEN=", 14);
+      if (is_token && !token) continue; /* struck: never passed on */
+      if (is_token) {
+        wcscpy_s(block + at / sizeof(wchar_t), (need - at) / sizeof(wchar_t), L"OSC7577_TOKEN=");
+        wcscat_s(block + at / sizeof(wchar_t), (need - at) / sizeof(wchar_t), token);
+        at += (wcslen(block + at / sizeof(wchar_t)) + 1) * sizeof(wchar_t);
+        token_set = true;
+        continue;
+      }
+      wmemcpy(block + at / sizeof(wchar_t), v, one);
+      at += one * sizeof(wchar_t);
+    }
+  }
+  if (token && !token_set) {
+    wcscpy_s(block + at / sizeof(wchar_t), (need - at) / sizeof(wchar_t), L"OSC7577_TOKEN=");
+    wcscat_s(block + at / sizeof(wchar_t), (need - at) / sizeof(wchar_t), token);
+    at += (wcslen(block + at / sizeof(wchar_t)) + 1) * sizeof(wchar_t);
+  }
+  block[at / sizeof(wchar_t)] = 0; /* the block's terminator */
+  if (env) DestroyEnvironmentBlock(env);
+
+  if (!CreateProcessW(NULL, cmd, NULL, NULL, FALSE, EXTENDED_STARTUPINFO_PRESENT | CREATE_SUSPENDED,
+                      block, start, &si.StartupInfo, &pi)) {
+    free(block);
+    goto cleanup;
+  }
+  free(block);
   p->proc = pi.hProcess;
 
   /* The job takes the whole process tree down with the pane. */
@@ -152,7 +210,7 @@ cleanup:
 }
 
 bool pty_start(Pty **out, const wchar_t *cmdline, const wchar_t *folder, int cols, int rows, bool bundled,
-               PtyEvents events) {
+               const wchar_t *token, PtyEvents events) {
   Pty *p = calloc(1, sizeof *p);
   *out = p;
   if (!p) return false;
@@ -160,7 +218,7 @@ bool pty_start(Pty **out, const wchar_t *cmdline, const wchar_t *folder, int col
   InitOnceExecuteOnce(&api_once, load_apis, NULL, NULL);
   p->api = bundled ? &bundled_api : &system_api;
   queue_init(&p->input, INPUT_QUEUE_MAX);
-  if (!spawn(p, cmdline, folder, cols, rows)) goto fail;
+  if (!spawn(p, cmdline, folder, cols, rows, token)) goto fail;
   p->reader = CreateThread(NULL, 0, reader_main, p, 0, NULL);
   p->writer = CreateThread(NULL, 0, writer_main, p, 0, NULL);
   if (!p->reader || !p->writer) goto fail;

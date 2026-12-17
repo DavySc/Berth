@@ -13,6 +13,7 @@
  * Usage:  test_control [seeds [first]] */
 #include "../src/check.h"
 #include "../src/session.h"
+#include "../src/sha256.h"
 #include "../src/term.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -63,6 +64,11 @@ static void io_send(void *ctx, int conn, const WireMsg *m, const void *data, siz
 static void io_when_sent(void *ctx, int conn) { (void)ctx; w.wants_sent[conn]++; }
 static void io_hangup(void *ctx, int conn) { (void)ctx; w.hung[conn]++; }
 static bool io_spawn(void *ctx, const SessionSpawn *what) { (void)ctx; (void)what; return w.spawn_ok; }
+static void io_token(void *ctx, char *out, size_t cap) {
+  (void)ctx;
+  /* the fixture token; every 7577 report in this file is signed with it */
+  snprintf(out, cap, "%s", "test-token-0123456789abcdefg");
+}
 static void io_input(void *ctx, int pane, const void *data, size_t len) {
   (void)ctx;
   w.input_panes[w.ninput % 256] = pane;
@@ -88,7 +94,7 @@ static void reset(void) {
   if (w.s) session_free(w.s);
   memset(&w, 0, sizeof w);
   static const SessionIo io = { NULL, io_send, io_when_sent, io_hangup, io_spawn, io_input, io_resize,
-                                io_end, io_busy, io_alive, io_terminate, io_pending, io_drop };
+                                io_end, io_busy, io_alive, io_terminate, io_pending, io_drop, io_token };
   w.s = session_new(&io);
   w.spawn_ok = true;
   w.now = 1000;
@@ -841,6 +847,85 @@ static const char *history(uint64_t seed) {
   return NULL;
 }
 
+/* ------------------------------------------------------------------ 7577 reports
+ * A program's report travels as program output, reaches the host's record
+ * through the unknown-sequence callback, and is saved with the session.
+ * Everything a program chose is untrusted: the signature first, then the
+ * clock, then the shape. Nothing else changes anything. */
+static void report7577(int pane, const char *body) {
+  /* the token io_token hands out; the mac is over the body, a colon, it */
+  char mac[SHA256_HEX];
+  static char to_hash[8192];
+  snprintf(to_hash, sizeof to_hash, "%s:%s", body, "test-token-0123456789abcdefg");
+  sha256_hex(to_hash, strlen(to_hash), mac);
+  static uint8_t out[8192];
+  int n = snprintf((char *)out, sizeof out, "\x1b]7577;%s:mac=%s\x07", body, mac);
+  session_output(w.s, pane, out, (size_t)n);
+}
+
+static void test_resume_reports(void) {
+  printf("7577 reports reach the host's record\n");
+
+  /* a whole signed report is kept */
+  reset();
+  hello_view(1);
+  open_pane(1, 1);
+  session_wall(w.s, 1795543200000ull);
+  report7577(1, "pid=74877:time=1795543200:argv=cG93ZXJzaGVsbA==,LW5vZXhpdA==:cwd=QzpcV29ya3NwYWNl");
+  CHECK(session_resume_saved(w.s, 1) && session_resume_argc(w.s, 1) == 2);
+  CHECK(!strcmp(session_resume_argv(w.s, 1, 0), "powershell"));
+
+  /* a wrong signature changes nothing */
+  reset();
+  hello_view(1);
+  open_pane(1, 1);
+  session_wall(w.s, 1795543200000ull);
+  {
+    static uint8_t out[8192];
+    int n = snprintf((char *)out, sizeof out,
+                     "\x1b]7577;pid=1:time=1795543200:argv=bW9k:mac=%064d\x07", 0);
+    session_output(w.s, 1, out, (size_t)n);
+  }
+  CHECK(!session_resume_saved(w.s, 1));
+
+  /* the clock: far outside the window, ignored, record kept as it was */
+  reset();
+  hello_view(1);
+  open_pane(1, 1);
+  session_wall(w.s, 1795543200000ull);
+  report7577(1, "pid=74877:time=1795543200:argv=cG93ZXJzaGVsbA==");
+  report7577(1, "pid=74877:time=1000:argv=bW9k"); /* way too early */
+  CHECK(session_resume_saved(w.s, 1) && !strcmp(session_resume_argv(w.s, 1, 0), "powershell"));
+
+  /* clear removes the record */
+  reset();
+  hello_view(1);
+  open_pane(1, 1);
+  session_wall(w.s, 1795543200000ull);
+  report7577(1, "pid=74877:time=1795543200:argv=cG93ZXJzaGVsbA==");
+  report7577(1, "pid=74877:time=1795543201:clear=1");
+  CHECK(!session_resume_saved(w.s, 1));
+
+  /* the same pid may not go back in time; a later report replaces */
+  reset();
+  hello_view(1);
+  open_pane(1, 1);
+  session_wall(w.s, 1795543200000ull);
+  report7577(1, "pid=74877:time=1795543200:argv=cG93ZXJzaGVsbA==");
+  report7577(1, "pid=74877:time=1795543199:argv=bW9k"); /* earlier: ignored */
+  CHECK(!strcmp(session_resume_argv(w.s, 1, 0), "powershell"));
+  report7577(1, "pid=74877:time=1795543202:argv=bW9k"); /* later: replaces */
+  CHECK(!strcmp(session_resume_argv(w.s, 1, 0), "mod"));
+
+  /* a pane that is not there: the report is simply lost */
+  reset();
+  hello_view(1);
+  open_pane(1, 1);
+  session_wall(w.s, 1795543200000ull);
+  report7577(99, "pid=74877:time=1795543200:argv=bW9k");
+  CHECK(!session_resume_saved(w.s, 1));
+}
+
 int main(int argc, char **argv) {
   test_attach();
   test_list_events();
@@ -849,6 +934,7 @@ int main(int argc, char **argv) {
   test_slow();
   test_review();
   test_review2();
+  test_resume_reports();
   long seeds = argc > 1 ? atol(argv[1]) : 300;
   long first = argc > 2 ? atol(argv[2]) : 1;
   for (long s = first; s < first + seeds; s++) {

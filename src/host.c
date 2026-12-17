@@ -23,8 +23,10 @@
 #include "pty.h"
 #include "queue.h"
 #include "session.h"
+#include <bcrypt.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 #define VIEW_BACKLOG (4u * 1024u * 1024u) /* then programs wait for the window */
 #define VIEW_STUCK_MS 10000               /* then the window is dropped instead */
@@ -275,8 +277,10 @@ static bool io_spawn(void *ctx, const SessionSpawn *what) {
   g->pane = what->pane;
   g->room = CreateEventW(NULL, FALSE, FALSE, NULL);
   wchar_t folder[MAX_PATH];
-  if (!g->room || !pty_start(&g->pty, what->cmdline, start_folder(what->folder, folder, MAX_PATH), what->cols,
-                             what->rows, what->bundled, (PtyEvents){ on_output, on_exited, g })) {
+  wchar_t token[64];
+  int tn = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, what->token, -1, token, 64);
+  if (!pty_start(&g->pty, what->cmdline, start_folder(what->folder, folder, MAX_PATH), what->cols,
+                 what->rows, what->bundled, tn > 0 ? token : NULL, (PtyEvents){ on_output, on_exited, g })) {
     if (g->room) CloseHandle(g->room);
     free(g);
     return false;
@@ -339,6 +343,31 @@ static void io_drop(void *ctx, int conn) {
   link_break(c->link);
 }
 
+/* A fresh 7577 token for one pane's first process: 32 random bytes, written
+ * as 43 characters of url-safe base64 (no padding, so it stays within the
+ * protocol's alphabet; the length sits in its 22..64 range). An empty string
+ * would turn resume off for that pane; a generator that fails says so loudly
+ * rather than hand out something guessable. */
+static void io_token(void *ctx, char *out, size_t cap) {
+  (void)ctx;
+  uint8_t random[32];
+  NTSTATUS r = BCryptGenRandom(NULL, random, sizeof random, BCRYPT_USE_SYSTEM_PREFERRED_RNG);
+  if (!BCRYPT_SUCCESS(r)) {
+    ASSERT(!"the token generator failed");
+    out[0] = 0;
+    return;
+  }
+  static const char alphabet[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-";
+  ASSERT(cap >= 44);
+  size_t at = 0;
+  for (size_t i = 0; i < sizeof random; i += 3) {
+    uint32_t bits = (uint32_t)random[i] << 16 | (uint32_t)random[i + 1] << 8;
+    if (i + 2 < sizeof random) bits |= random[i + 2];
+    for (int k = 0; k < 4 && at < cap - 1; k++) out[at++] = alphabet[(bits >> (18 - 6 * k)) & 63];
+  }
+  out[at] = 0;
+}
+
 /* ------------------------------------------------------------------ the main thread */
 static void handle(const Event *e, const uint8_t *data) {
   Session *s = host.session;
@@ -386,7 +415,7 @@ int host_run(const wchar_t *session) {
   queue_init(&host.inbox, INBOX_MAX);
   static const SessionIo io = { NULL, io_send, io_when_sent, io_hangup, io_spawn,
                                 io_input, io_resize, io_end, io_busy, io_alive,
-                                io_terminate, io_pending, io_drop };
+                                io_terminate, io_pending, io_drop, io_token };
   host.session = session_new(&io);
   host.quit = CreateEventW(NULL, TRUE, FALSE, NULL);
   HANDLE accept = host.session && host.quit ? CreateThread(NULL, 0, accept_main, pipe, 0, NULL) : NULL;
@@ -399,6 +428,7 @@ int host_run(const wchar_t *session) {
     const uint8_t *batch;
     size_t n = queue_take(&host.inbox, &batch, 500);
     session_tick(host.session, GetTickCount64()); /* before the batch: waits count from now */
+    session_wall(host.session, (uint64_t)time(NULL) * 1000); /* a 7577 report is measured against the wall clock */
     for (size_t at = 0; at < n && !session_quit(host.session);) {
       Event e;
       ASSERT(n - at >= sizeof e);

@@ -37,6 +37,16 @@
 #define RESUME_MAC_HEX 64          /* the signature, hexadecimal digits */
 #define RESUME_TIME_WINDOW 60      /* seconds either side, the spec's SHOULD */
 
+/* What one accepted report says, as the host keeps it for a restart. */
+typedef struct {
+  uint32_t pid;
+  uint64_t time;       /* seconds since the epoch */
+  int argc;
+  char argv[RESUME_MAX_ARGV][RESUME_MAX_ELEMENT + 1];
+  bool has_cwd;
+  char cwd[RESUME_MAX_CWD + 1];
+} ResumeRecord;
+
 /* What a report's bytes mean. Only ACCEPTED changes a record: a wrong
  * signature or a wrong clock must leave everything untouched, and the
  * reserved "?" is ignored too. REJECTED is the shape being wrong; IGNORED is
@@ -52,6 +62,8 @@ typedef struct {
   char argv[RESUME_MAX_ARGV][RESUME_MAX_ELEMENT + 1]; /* decoded, terminated */
   char cwd[RESUME_MAX_CWD + 1];
 } ResumeReport;
+
+#define RESUME_RECORD_BYTES (sizeof(ResumeRecord))
 
 /* The signature alone: SHA-256 of the body before the final ":mac=" plus one
  * ":" plus the token. This is checked before any other part is decoded, as

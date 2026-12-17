@@ -40,8 +40,8 @@ rc /nologo /fo %OUT%\berth.res res\berth.rc || exit /b 1
 set CFLAGS=/nologo /std:c11 /W4 /WX /sdl /utf-8 /MD %OPT% /D_CRT_SECURE_NO_WARNINGS /I vendor\ghostty-vt\include /I %OUT% /Fo%OUT%\ /Fd%OUT%\
 
 cl %CFLAGS% src\main.c src\pane.c src\client.c src\host.c src\link.c src\pty.c src\queue.c src\session.c src\mirror.c src\term.c src\wire.c src\workspace.c src\text.c src\frame.c src\keymap.c src\search.c src\copymode.c src\pointer.c src\urls.c src\modes.c src\input.c src\mouse.c src\render.c src\glyph.c src\gpu.c src\palette.c src\script.c ^
-   src\settings.c src\theme.c src\layout.c src\status.c src\focushist.c %OUT%\berth.res ^
-   /Fe%OUT%\berth.exe /link /DEBUG /OPT:REF /OPT:ICF /SUBSYSTEM:WINDOWS user32.lib gdi32.lib usp10.lib dwmapi.lib shell32.lib advapi32.lib d3d11.lib dxguid.lib ^
+   src\settings.c src\theme.c src\layout.c src\status.c src\focushist.c src\resume.c src\sha256.c %OUT%\berth.res ^
+   /Fe%OUT%\berth.exe /link /DEBUG /OPT:REF /OPT:ICF /SUBSYSTEM:WINDOWS user32.lib gdi32.lib usp10.lib dwmapi.lib shell32.lib advapi32.lib bcrypt.lib userenv.lib d3d11.lib dxguid.lib ^
    vendor\ghostty-vt\lib\ghostty-vt.lib || exit /b 1
 cl %CFLAGS% src\demo_agent.c /Fe%OUT%\demo-agent.exe /link /INCREMENTAL:NO || exit /b 1
 rem berthctl: a console program, so that a shell waits for it and sees its exit code
@@ -75,10 +75,10 @@ rem Keys, copy mode, search, mouse and links, on real terminals without a window
 cl %CFLAGS% tests\test_modes.c src\keymap.c src\copymode.c src\search.c src\pointer.c src\urls.c src\term.c src\text.c src\settings.c src\theme.c src\status.c /Fe%OUT%\test_modes.exe /link /INCREMENTAL:NO vendor\ghostty-vt\lib\ghostty-vt.lib || exit /b 1
 %OUT%\test_modes.exe || exit /b 1
 rem The session host and the window's copy, through random histories.
-cl %CFLAGS% tests\sim.c src\session.c src\mirror.c src\term.c src\wire.c src\status.c src\settings.c src\theme.c src\text.c /Fe%OUT%\sim.exe /link /INCREMENTAL:NO vendor\ghostty-vt\lib\ghostty-vt.lib || exit /b 1
+cl %CFLAGS% tests\sim.c src\session.c src\mirror.c src\term.c src\wire.c src\status.c src\settings.c src\theme.c src\text.c src\resume.c src\sha256.c /Fe%OUT%\sim.exe /link /INCREMENTAL:NO vendor\ghostty-vt\lib\ghostty-vt.lib || exit /b 1
 %OUT%\sim.exe || exit /b 1
 rem What a control connection may ask of the session host, on real terminals without a pipe.
-cl %CFLAGS% tests\test_control.c src\session.c src\mirror.c src\term.c src\wire.c src\status.c src\settings.c src\theme.c src\text.c /Fe%OUT%\test_control.exe /link /INCREMENTAL:NO vendor\ghostty-vt\lib\ghostty-vt.lib || exit /b 1
+cl %CFLAGS% tests\test_control.c src\session.c src\mirror.c src\term.c src\wire.c src\status.c src\settings.c src\theme.c src\text.c src\resume.c src\sha256.c /Fe%OUT%\test_control.exe /link /INCREMENTAL:NO vendor\ghostty-vt\lib\ghostty-vt.lib || exit /b 1
 %OUT%\test_control.exe || exit /b 1
 rem The conformance tables: this build against the portable spec in tests\conformance.
 cl %CFLAGS% tests\test_conformance.c src\conformance.c src\term.c src\text.c src\settings.c src\theme.c src\status.c /Fe%OUT%\test_conformance.exe /link /INCREMENTAL:NO vendor\ghostty-vt\lib\ghostty-vt.lib || exit /b 1

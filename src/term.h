@@ -20,7 +20,7 @@
 
 /* ------------------------------------------------------------------ what a program says
  * Both ends keep a PaneMeta from the same output with the same callbacks. */
-typedef enum { TERM_TITLE, TERM_STATUS, TERM_PROGRESS, TERM_PROMPT, TERM_NOTIFY } TermChange;
+typedef enum { TERM_TITLE, TERM_STATUS, TERM_PROGRESS, TERM_PROMPT, TERM_NOTIFY, TERM_UNKNOWN } TermChange;
 
 typedef struct {
   PaneMeta *meta;
@@ -28,6 +28,9 @@ typedef struct {
    * the new state for TERM_STATUS, ST_NONE otherwise. */
   void (*changed)(void *owner, TermChange what, StatusState reported);
   void *owner;
+  /* An OSC the library does not know, handed to the owner inside vt_write.
+   * NULL: none is reported. The bytes are borrowed for the call only. */
+  void (*unknown)(void *owner, const uint8_t *content, size_t len, bool bel, bool truncated);
 } TermWatch;
 
 /* Makes w the terminal's userdata and installs the callbacks that keep

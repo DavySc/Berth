@@ -4,6 +4,10 @@
 #include <stdlib.h>
 #include <string.h>
 
+/* The unknown-sequence callback keeps nothing until this is raised; 4 KiB
+ * covers the protocol's 2048-byte reports with the escape and the mac. */
+#define TERM_UNKNOWN_MAX ((size_t)4096)
+
 static GhosttyColorRgb rgb_of(uint32_t c) {
   return (GhosttyColorRgb){ (uint8_t)(c >> 16), (uint8_t)(c >> 8), (uint8_t)c };
 }
@@ -169,6 +173,16 @@ static void on_notify(GhosttyTerminal t, void *ud, const GhosttyTerminalDesktopN
   changed(w, TERM_NOTIFY, ST_NONE);
 }
 
+static void on_unknown(GhosttyTerminal t, void *ud, const GhosttyTerminalUnknownSequence *seq) {
+  (void)t;
+  TermWatch *w = ud;
+  if (seq->tag != GHOSTTY_TERMINAL_UNKNOWN_SEQUENCE_OSC) return;
+  const GhosttyTerminalUnknownOscSequence *osc = &seq->value.osc;
+  if (w->unknown)
+    w->unknown(w->owner, osc->content.ptr, osc->content.len,
+               osc->terminator == GHOSTTY_OSC_TERMINATOR_BEL, osc->truncated);
+}
+
 bool term_watch(GhosttyTerminal t, TermWatch *w) {
   static const struct { GhosttyTerminalOption opt; const void *fn; } callbacks[] = {
     { GHOSTTY_TERMINAL_OPT_TITLE_CHANGED, (const void *)on_title },
@@ -176,10 +190,14 @@ bool term_watch(GhosttyTerminal t, TermWatch *w) {
     { GHOSTTY_TERMINAL_OPT_PROGRESS_REPORT, (const void *)on_progress },
     { GHOSTTY_TERMINAL_OPT_SEMANTIC_PROMPT, (const void *)on_prompt },
     { GHOSTTY_TERMINAL_OPT_DESKTOP_NOTIFICATION, (const void *)on_notify },
+    { GHOSTTY_TERMINAL_OPT_UNKNOWN_SEQUENCE, (const void *)on_unknown },
   };
   if (ghostty_terminal_set(t, GHOSTTY_TERMINAL_OPT_USERDATA, w) != GHOSTTY_SUCCESS) return false;
   for (size_t i = 0; i < sizeof callbacks / sizeof callbacks[0]; i++)
     if (ghostty_terminal_set(t, callbacks[i].opt, callbacks[i].fn) != GHOSTTY_SUCCESS) return false;
+  size_t unknown_max = TERM_UNKNOWN_MAX;
+  if (ghostty_terminal_set(t, GHOSTTY_TERMINAL_OPT_UNKNOWN_MAX_BYTES, &unknown_max) != GHOSTTY_SUCCESS)
+    return false;
   return true;
 }
 

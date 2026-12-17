@@ -230,6 +230,13 @@ static bool io_spawn(void *ctx, const SessionSpawn *what) {
   return false;
 }
 
+/* The simulator's token: one for every pane, so any 7577 sequence it invents
+ * can be signed against the digest of what it wants to say. */
+static void io_token(void *ctx, char *out, size_t cap) {
+  (void)ctx;
+  snprintf(out, cap, "sim-token-0123456789abcdefghij");
+}
+
 static void io_input(void *ctx, int pane, const void *data, size_t len) {
   (void)ctx; (void)data; (void)len;
   ASSERT(program_slot(pane) >= 0);
@@ -597,7 +604,7 @@ static void settle(void) {
 static const char *history(uint64_t seed) {
   static const SessionIo io = { NULL, io_send, io_when_sent, io_hangup, io_spawn,
                                 io_input, io_resize, io_end, io_busy, io_alive,
-                                io_terminate, io_pending, io_drop };
+                                io_terminate, io_pending, io_drop, io_token };
   memset(&world, 0, sizeof world);
   rng = seed * 2654435761u + 1;
   ntrace = 0;
