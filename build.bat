@@ -93,7 +93,7 @@ exit /b 0
 
 :fuzz
 if not exist build-fuzz mkdir build-fuzz
-set FFLAGS=/nologo /std:c11 /W4 /WX /sdl /utf-8 /Zi /fsanitize=fuzzer /fsanitize=address /D_CRT_SECURE_NO_WARNINGS /Fobuild-fuzz\ /Fdbuild-fuzz\
+set FFLAGS=/nologo /std:c11 /W4 /WX /sdl /utf-8 /Zi /fsanitize=fuzzer /fsanitize=address /D_CRT_SECURE_NO_WARNINGS /I vendor\ghostty-vt\include /Fobuild-fuzz\ /Fdbuild-fuzz\
 cl %FFLAGS% tests\fuzz_config.c src\settings.c src\theme.c /Febuild-fuzz\fuzz_config.exe || exit /b 1
 cl %FFLAGS% tests\fuzz_text.c src\text.c /Febuild-fuzz\fuzz_text.exe || exit /b 1
 cl %FFLAGS% tests\fuzz_wire.c src\wire.c src\workspace.c src\layout.c src\status.c /Febuild-fuzz\fuzz_wire.exe || exit /b 1

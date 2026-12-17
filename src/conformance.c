@@ -1288,11 +1288,14 @@ static bool ex_string(GhosttyTerminalData what, const ConfStep *s, const char *w
              (unsigned long long)S.span_len, (unsigned long long)str.len);
     return false;
   }
-  if (memcmp(str.ptr, S.span, S.span_len)) {
+  if (S.span_len && (!str.ptr || memcmp(str.ptr, S.span, S.span_len))) {
     size_t at = 0;
-    while (at < str.len && str.ptr[at] == S.span[at]) at++;
+    if (str.ptr)
+      while (at < str.len && str.ptr[at] == S.span[at]) at++;
+    else
+      at = 0; /* a NULL with a length can only differ at the first byte */
     snprintf(S.r->detail, sizeof S.r->detail, "%s: byte %llu: want %02x, got %02x", what_name,
-             (unsigned long long)at, S.span[at], str.ptr[at]);
+             (unsigned long long)at, S.span[at], str.ptr ? str.ptr[at] : 0);
     return false;
   }
   return true;
@@ -1409,21 +1412,25 @@ bool conformance_run(const ConfCase *c, ConfResult *out) {
         feed = &c->steps[i];
         break;
       }
-    decode(feed->p, feed->n);
-    size_t len = S.span_len; /* the feed's own length: every expectation that
-                              * runs decodes into the same scratch, so this
-                              * bound must not be read through it again */
-    for (size_t cut = 1; cut < len && !bad; cut++) {
-      out->variants++;
-      bad = play(c, (int)cut);
-      if (bad == 2) {
-        out->status = CONF_FAIL;
-        return false;
-      }
-      if (bad == 1) { /* say which cut broke it */
-        char moved[CONF_DETAIL_MAX];
-        snprintf(moved, sizeof moved, "cut at %llu: %s", (unsigned long long)cut, out->detail);
-        snprintf(out->detail, sizeof out->detail, "%s", moved);
+    /* the reader refuses a split case without exactly one feed; that promise
+     * is invisible here, so a missing feed is the runner's own error */
+    if (feed) {
+      decode(feed->p, feed->n);
+      size_t len = S.span_len; /* the feed's own length: every expectation that
+                                * runs decodes into the same scratch, so this
+                                * bound must not be read through it again */
+      for (size_t cut = 1; cut < len && !bad; cut++) {
+        out->variants++;
+        bad = play(c, (int)cut);
+        if (bad == 2) {
+          out->status = CONF_FAIL;
+          return false;
+        }
+        if (bad == 1) { /* say which cut broke it */
+          char moved[CONF_DETAIL_MAX];
+          snprintf(moved, sizeof moved, "cut at %llu: %s", (unsigned long long)cut, out->detail);
+          snprintf(out->detail, sizeof out->detail, "%s", moved);
+        }
       }
     }
   }
