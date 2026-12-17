@@ -501,7 +501,11 @@ void session_free(Session *s) {
   s->freeing = true;
   for (int i = 0; i < MAX_PANES; i++)
     if (s->pane[i]) remove_pane(s, i);
-  for (int i = 0; i < CTL_CONNS; i++) free(s->ctl[i].cap);
+  for (int i = 0; i < CTL_CONNS; i++) {
+    uint8_t *cap = s->ctl[i].cap;
+    s->ctl[i].cap = NULL;
+    free(cap);
+  }
   free(s);
 }
 

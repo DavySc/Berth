@@ -56,7 +56,7 @@ static void io_send(void *ctx, int conn, const WireMsg *m, const void *data, siz
   r->conn = conn;
   r->m = *m;
   r->data = len ? malloc(len) : NULL;
-  if (len) memcpy(r->data, data, len);
+  if (r->data) memcpy(r->data, data, len);
   r->m.data = r->data;
   r->m.len = len;
 }
@@ -80,7 +80,11 @@ static size_t io_pending(void *ctx, int conn) { (void)ctx; return w.pending[conn
 static void io_drop(void *ctx, int conn) { (void)ctx; w.dropped[conn]++; }
 
 static void reset(void) {
-  for (int i = 0; i < w.nrec; i++) free(w.rec[i].data);
+  for (int i = 0; i < w.nrec; i++) {
+    uint8_t *data = w.rec[i].data;
+    w.rec[i].data = NULL;
+    free(data);
+  }
   if (w.s) session_free(w.s);
   memset(&w, 0, sizeof w);
   static const SessionIo io = { NULL, io_send, io_when_sent, io_hangup, io_spawn, io_input, io_resize,
@@ -347,7 +351,14 @@ static void test_capture(void) {
   open_pane(1, 1);
   static uint8_t flood[400000];
   size_t used = 0;
-  for (int line = 0; used + 80 < sizeof flood; line++) used += (size_t)sprintf((char *)flood + used, "line %06d of the scrollback\r\n", line);
+  for (int line = 0; used + 80 < sizeof flood; line++) {
+    /* snprintf, not sprintf: /analyze cannot bound sprintf's return, so it saw
+       the terminator write go past flood. The break cannot happen: a line is
+       31 bytes and 80 were left. */
+    int n = snprintf((char *)flood + used, sizeof flood - used, "line %06d of the scrollback\r\n", line);
+    if (n <= 0 || (size_t)n >= sizeof flood - used) break;
+    used += (size_t)n;
+  }
   flood[used] = 0;
   session_output(w.s, 1, flood, used);
   cap = (WireMsg){ .type = MSG_CTL_CAPTURE, .tag = 1, .id = 1, .kind = CTLCAP_TEXT, .flags = CTLCAPF_TRIM | CTLCAPF_SCROLLBACK };
@@ -851,7 +862,11 @@ int main(int argc, char **argv) {
   reset();
   session_free(w.s);
   w.s = NULL;
-  for (int i = 0; i < w.nrec; i++) free(w.rec[i].data);
+  for (int i = 0; i < w.nrec; i++) {
+    uint8_t *data = w.rec[i].data;
+    w.rec[i].data = NULL;
+    free(data);
+  }
   printf("%d checks, %d failures, %ld histories\n", checks, failures, seeds);
   return failures ? 1 : 0;
 }
