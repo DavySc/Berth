@@ -1,0 +1,140 @@
+# modes.txt - the modes that change what the terminal does: wrapping, the
+# cursor, insert, the alternate screen, and what DECSTR resets. The format:
+# see cursor.txt.
+#
+# The mode words: wrap insert origin reverse cursor-keys bracketed-paste focus
+# synchronized alt-screen alt-screen-legacy.
+
+case DECAWM on wraps at the right edge
+  size 5 3
+  feed abcdefgh
+  expect row 0 "abcde"
+  expect row 1 "fgh"
+  expect wrapped 0 on
+  expect mode wrap on
+
+case DECAWM off holds the cursor and overwrites the last column
+  size 5 3
+  feed \e[?7labcdef
+  expect mode wrap off
+  expect cursor 4 0
+  expect pending nowrap
+  expect row 0 "abcdf"
+  known-divergence a wrap stays pending even with DECAWM off; xterm sets none
+
+case DECAWM off then on again
+  size 5 3
+  feed \e[?7labcde\e[?7hf
+  expect row 1 "f"
+  expect mode wrap on
+
+case DECTCEM hides and shows the cursor
+  feed \e[?25l
+  expect hidden
+  feed \e[?25h
+  expect visible
+
+case IRM inserts what is typed
+  feed abcd\e[2D\e[4hxy
+  expect mode insert on
+  expect row 0 "abxycd"
+  expect cursor 4 0
+
+case IRM off overwrites again
+  feed abcd\e[2D\e[4h\e[4lxy
+  expect row 0 "abxy"
+
+case the alternate screen keeps the primary one below it
+  size 10 3
+  feed primary\e[?1047h
+  expect screen alternate
+  expect mode alt-screen on
+  feed \ralt
+  expect row 0 "alt"
+  feed \e[?1047l
+  expect screen primary
+  expect row 0 "primary"
+
+case 1047 clears the alternate screen it enters
+  size 10 3
+  feed \e[?1047halready
+  feed \e[?1047l
+  feed \e[?1047h
+  expect row 0 " "
+
+case 1048 saves and restores the cursor
+  feed \e[5;5H\e[?1048h\e[1;1H\e[?1048l
+  expect cursor 4 4
+
+case 1049 enters cleared, and restores the cursor and the screen
+  size 10 5
+  feed primary\e[5;5H\e[?1049h
+  expect screen alternate
+  expect cursor 4 4
+  expect row 0 " "
+  feed \ralt\e[?1049l
+  expect screen primary
+  expect cursor 4 4
+  expect row 0 "primary"
+
+case the alternate screen has no scrollback
+  size 5 3
+  feed a\r\nb\r\nc\r\nd\r\ne
+  expect scrollback 2
+  feed \e[?1049h
+  expect scrollback 0
+  feed a\r\nb\r\nc\r\nd\r\ne
+  expect scrollback 0
+  feed \e[?1049l
+  expect scrollback 2
+
+case bracketed paste is a mode like any other
+  feed \e[?2004h
+  expect mode bracketed-paste on
+  feed \e[?2004l
+  expect mode bracketed-paste off
+
+case DECRQM answers for a mode that is set
+  feed \e[?25h\e[?25$p
+  expect reply "\e[?25;1$y"
+
+case DECRQM answers for a mode that is reset
+  feed \e[?7l\e[?7$p
+  expect reply "\e[?7;2$y"
+
+case DECRQM says 0 for a mode it does not know
+  feed \e[?9999$p
+  expect reply "\e[?9999;0$y"
+
+case DECRQM answers for an ANSI mode too
+  feed \e[4h\e[4$p
+  expect reply "\e[4;1$y"
+
+case DECSTR shows the cursor again
+  feed \e[?25l\e[!p
+  expect visible
+
+case DECSTR leaves the cursor where it was, wrapping back on
+  size 5 3
+  feed \e[?7lab\e[3;3H\e[!p
+  expect cursor 2 2
+  expect mode wrap on
+
+case DECSTR clears the margins
+  size 10 5
+  feed \e[2;4r\e[!p\e[5;1Hx\n
+  expect scrollback 1
+
+case DECSTR keeps what is on the screen
+  size 10 3
+  feed hello\e[?25l\e[!p
+  expect row 0 "hello"
+
+case a full reset clears everything, scrollback included
+  size 10 3
+  feed a\r\nb\r\nc\r\nd\r\ne
+  expect scrollback 2
+  feed \ec
+  expect scrollback 0
+  expect cursor 0 0
+  expect visible

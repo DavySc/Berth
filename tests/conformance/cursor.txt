@@ -1,0 +1,162 @@
+# cursor.txt - where the cursor stands and where it moves
+#
+# The format, the same in every file here:
+#   feed bytes        into a fresh terminal, the rest of the line, escaped
+#                      as in C (\a \b \e \f \n \r \t \v \xNN \\ \"); the
+#                      terminal's answers are recorded from here
+#   size COLS ROWS   the terminal for this case; the default is 80 24
+#   split            the case's one feed is also run cut at every byte
+#                    boundary: a parser must survive any cut of any stream
+#   known-divergence this build differs: reported every run, never failed
+#   expect ...       checked at the point it appears: cursor COL ROW, pending
+#                    wrap|nowrap, visible|hidden, row N "text", wrapped N
+#                    on|off, reply "bytes", mode WORD on|off, screen
+#                    primary|alternate, cell R C flags=..., link R C "url",
+#                    title "t", pwd "t", scrollback N, progress N|none|...,
+#                    prompt R. Unknown words are errors, so a misspelled
+#                    check cannot pass silently. The words at full length:
+#                    tests/conformance/README.md and src/conformance.h.
+#
+# Positions are zero-based: the first column is 0, the first row 0. A row's
+# text is a prefix of what the row holds; a space also matches an empty cell.
+
+case CUP places the cursor, one-based
+  feed \e[3;5H
+  expect cursor 4 2
+  expect reply ""
+
+case CUP with no numbers is the home corner
+  feed \e[H
+  expect cursor 0 0
+
+case CUP defaults each missing number to one
+  feed \e[3;H
+  expect cursor 0 2
+
+case CUP beyond the edges lands on the last row and column
+  feed \e[99;99H
+  expect cursor 79 23
+
+case CUU CUD CUF and CUB move by the number given
+  feed \e[10;10H\e[2A\e[3D\e[4C\e[1B
+  expect cursor 10 8
+
+case CUU stops at the top edge
+  feed \e[5;1H\e[99A
+  expect cursor 0 0
+
+case CUB stops at the left edge
+  feed \e[1;40H\e[99D
+  expect cursor 0 0
+
+case CUF stops at the right edge, without a pending wrap
+  feed \e[99C
+  expect cursor 79 0
+  expect pending nowrap
+
+case CUD stops at the bottom edge
+  feed \e[99B
+  expect cursor 0 23
+
+case CNL and CPL change rows and go to the first column
+  feed \e[5;30H\eE\eE\eF
+  expect cursor 0 6
+
+case CHA moves within the row
+  feed \e[3;20H\e[5G
+  expect cursor 4 2
+
+case CHA past the edge stops at the last column
+  feed \e[99G
+  expect cursor 79 0
+
+case VPA moves within the column
+  feed \e[9;4H\e[7d
+  expect cursor 3 6
+
+case a backspace moves left one column
+  feed ab\b
+  expect cursor 1 0
+
+case a backspace at the left edge stays
+  feed \b\b
+  expect cursor 0 0
+
+case a carriage return goes to the first column
+  feed abcd\r
+  expect cursor 0 0
+
+case a line feed keeps the column
+  size 20 5
+  feed ab\ncd
+  expect row 0 "ab"
+  expect row 1 "  cd"
+  expect cursor 4 1
+
+case a line feed at the bottom scrolls, and what leaves is kept
+  size 10 3
+  feed one\r\ntwo\r\nthree\r\nfour
+  expect row 0 "two"
+  expect row 1 "three"
+  expect row 2 "four"
+  expect scrollback 1
+
+case printing at the last column leaves the wrap pending
+  size 5 3
+  feed abcde
+  expect cursor 4 0
+  expect pending wrap
+
+case printing past the pending wrap starts the next row
+  size 5 3
+  feed abcdef
+  expect row 0 "abcde"
+  expect row 1 "f"
+  expect cursor 1 1
+  expect wrapped 0 on
+
+case a backspace clears a pending wrap
+  size 5 3
+  feed abcde\b
+  expect cursor 3 0
+  expect pending nowrap
+
+case a carriage return clears a pending wrap
+  size 5 3
+  feed abcde\r
+  expect cursor 0 0
+  expect pending nowrap
+
+case IND scrolls when the cursor is at the bottom
+  size 10 3
+  feed abc\e[3;1H\eD
+  expect scrollback 1
+
+case RI scrolls down when the cursor is at the top
+  size 10 3
+  feed abc\e[1;1H\eM
+  expect row 1 "abc"
+  expect scrollback 0
+
+case DECSC saves the cursor and DECRC restores it
+  feed \e[5;7H\e7\e[1;1H\e8
+  expect cursor 6 4
+
+case DECOM makes CUP address from the top margin
+  size 20 5
+  feed \e[2;3r\e[?6h\e[1;1H
+  expect cursor 0 1
+  feed \e[2;2H
+  expect cursor 1 2
+  expect mode origin on
+
+case DECOM off keeps CUP absolute
+  size 20 5
+  feed \e[2;3r\e[1;1H
+  expect cursor 0 0
+  expect mode origin off
+
+case DECOM keeps the cursor inside the margins
+  size 20 5
+  feed \e[2;3r\e[?6h\e[99;1H
+  expect cursor 0 2

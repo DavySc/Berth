@@ -1,0 +1,77 @@
+# utf8.txt - the text itself: multi-byte characters, wide characters, joining
+# marks, and what is not valid. The format: see cursor.txt.
+#
+# Row text is UTF-8. A wide character is one cell wide in text and two on the
+# screen; the half it leaves behind is the table's to skip.
+
+case two bytes make one character
+  feed \xc3\xa9
+  expect row 0 "é"
+  expect cursor 1 0
+
+case three bytes make one character
+  feed \xe2\x82\xac
+  expect row 0 "€"
+  expect cursor 1 0
+
+case four bytes make one character
+  feed \xf0\x9f\x98\x80
+  expect row 0 "😀"
+  expect cursor 2 0
+
+case a wide character takes two cells
+  feed \xe6\xbc\xa2
+  expect row 0 "漢"
+  expect cursor 2 0
+
+case a wide character that does not fit moves to the next row whole
+  size 4 3
+  feed abc\xe6\xbc\xa2
+  expect row 0 "abc"
+  expect row 1 "漢"
+  expect wrapped 0 on
+
+case a combining mark joins the cell before it
+  feed e\xcc\x81
+  expect row 0 "e"
+  expect cursor 1 0
+
+case an invalid byte becomes a replacement character
+  feed \xff
+  expect row 0 "�"
+  expect cursor 1 0
+
+case a cut-off character ends a feed and continues in the next
+  feed \xe6\xbc
+  expect cursor 0 0
+  feed \xa2
+  expect row 0 "漢"
+  expect cursor 2 0
+
+case a split character survives any cut of the stream
+  split
+  feed \xe6\xbc\xa2字
+  expect row 0 "漢字"
+  expect cursor 4 0
+
+case NUL is not text
+  feed a\x00b
+  expect row 0 "ab"
+  expect cursor 2 0
+
+case a line of characters from across the planes
+  feed aä€漢字😀b
+  expect row 0 "aä€漢字😀b"
+  expect cursor 10 0
+
+case wrapped multi-byte text joins into one line
+  size 4 2
+  feed abc漢
+  expect row 0 "abc"
+  expect row 1 "漢"
+  expect wrapped 0 on
+  expect scrollback 0
+
+case UTF-8 travels in a title
+  feed \e]0;héllo €\e\\
+  expect title "héllo €"
