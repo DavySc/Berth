@@ -521,6 +521,41 @@ static bool parse_expect(In *in, int line, ConfCase *c, const char *q, const cha
   } else if (word_is(w, wl, "prompt")) {
     s->kind = CONF_PROMPT;
     if (!num(in, line, &q, end, 0, 4999, &s->a)) return false;
+  } else if (word_is(w, wl, "unknown")) {
+    s->kind = CONF_UNKNOWN;
+    if (!quoted(in, line, &q, end, &s->p, &s->n)) return false;
+    s->b = -1; /* the terminator: not asked; the content decides */
+    size_t tl;
+    const char *t = take_word(&q, end, &tl);
+    bool terminator_seen = false, truncated_seen = false;
+    while (tl) {
+      if (word_is(t, tl, "st")) {
+        if (terminator_seen) {
+          fail_span(in, line, "the terminator comes once:", t, tl);
+          return false;
+        }
+        terminator_seen = true;
+        s->b = 0;
+      } else if (word_is(t, tl, "bel")) {
+        if (terminator_seen) {
+          fail_span(in, line, "the terminator comes once:", t, tl);
+          return false;
+        }
+        terminator_seen = true;
+        s->b = 1;
+      } else if (word_is(t, tl, "truncated")) {
+        if (truncated_seen) {
+          fail_span(in, line, "truncated comes once:", t, tl);
+          return false;
+        }
+        truncated_seen = true;
+        s->on = true;
+      } else {
+        fail_span(in, line, "after the content: wanted st, bel or truncated, not", t, tl);
+        return false;
+      }
+      t = take_word(&q, end, &tl);
+    }
   } else {
     fail_span(in, line, "unknown check", w, wl);
     return false;
@@ -854,6 +889,14 @@ static void f_step(Out *o, const ConfStep *s) {
       o_int(o, s->a);
       o_put(o, "\n", 1);
       break;
+    case CONF_UNKNOWN:
+      o_str(o, "expect unknown ");
+      o_quoted(o, s->p, s->n);
+      if (s->b == 0) o_str(o, " st");
+      else if (s->b == 1) o_str(o, " bel");
+      if (s->on) o_str(o, " truncated");
+      o_put(o, "\n", 1);
+      break;
   }
 }
 
@@ -896,6 +939,9 @@ static struct {
   uint8_t uri[CONF_MAX_TEXT];
   uint32_t cells[TERM_MAX_COLS];
   int prog;                    /* the last progress report; -999 none, -1 removed, 0..100, 101..103 */
+  uint8_t unknown[CONF_MAX_TEXT]; /* the last unknown sequence, the number included */
+  size_t unknown_len;
+  bool unknown_seen, unknown_truncated, unknown_bel;
   GhosttyTerminal t;
   ConfResult *r;
 } S;
@@ -935,6 +981,22 @@ static void on_write_pty(GhosttyTerminal t, void *ud, const uint8_t *data, size_
   S.reply_at += len;
 }
 
+/* What a program said that this terminal does not implement: kept whole, the
+ * number included, so a table can check the library hands everything through. */
+static void on_unknown(GhosttyTerminal t, void *ud, const GhosttyTerminalUnknownSequence *seq) {
+  (void)t;
+  (void)ud;
+  if (seq->tag != GHOSTTY_TERMINAL_UNKNOWN_SEQUENCE_OSC) return;
+  const GhosttyTerminalUnknownOscSequence *osc = &seq->value.osc;
+  S.unknown_seen = true;
+  S.unknown_truncated = osc->truncated;
+  S.unknown_bel = osc->terminator == GHOSTTY_OSC_TERMINATOR_BEL;
+  size_t len = osc->content.len;
+  if (len > sizeof S.unknown) len = sizeof S.unknown;
+  if (osc->content.ptr && len) memcpy(S.unknown, osc->content.ptr, len);
+  S.unknown_len = len;
+}
+
 /* What berth itself would answer, so the tables state this terminal's rules. */
 static GhosttyString on_xtversion(GhosttyTerminal t, void *ud) {
   (void)t;
@@ -967,6 +1029,9 @@ static GhosttyTerminal make(const ConfCase *c) {
   ghostty_terminal_set(t, GHOSTTY_TERMINAL_OPT_WRITE_PTY, (const void *)on_write_pty);
   ghostty_terminal_set(t, GHOSTTY_TERMINAL_OPT_XTVERSION, (const void *)on_xtversion);
   ghostty_terminal_set(t, GHOSTTY_TERMINAL_OPT_PROGRESS_REPORT, (const void *)on_progress);
+  ghostty_terminal_set(t, GHOSTTY_TERMINAL_OPT_UNKNOWN_SEQUENCE, (const void *)on_unknown);
+  size_t unknown_max = 4096; /* past the protocol's 2048, so long reports fit */
+  ghostty_terminal_set(t, GHOSTTY_TERMINAL_OPT_UNKNOWN_MAX_BYTES, &unknown_max);
   return t;
 }
 
@@ -1325,6 +1390,43 @@ static const char *prog_name(int p) {
   return b;
 }
 
+/* What the terminal handed to the unknown-sequence callback since the feed.
+ * Empty expected content means nothing was handed through at all. */
+static bool ex_unknown(const ConfStep *s) {
+  decode(s->p, s->n);
+  if (!S.unknown_seen && S.span_len) {
+    snprintf(S.r->detail, sizeof S.r->detail, "unknown sequence: nothing was reported");
+    return false;
+  }
+  if (!s->n && S.unknown_seen) {
+    snprintf(S.r->detail, sizeof S.r->detail, "unknown sequence: something was reported");
+    return false;
+  }
+  if (s->n) {
+    if (S.unknown_len != S.span_len) {
+      snprintf(S.r->detail, sizeof S.r->detail, "unknown sequence: want %llu bytes, got %llu",
+               (unsigned long long)S.span_len, (unsigned long long)S.unknown_len);
+      return false;
+    }
+    for (size_t i = 0; i < S.span_len; i++)
+      if (S.unknown[i] != S.span[i]) {
+        snprintf(S.r->detail, sizeof S.r->detail, "unknown sequence: byte %llu: want %02x, got %02x",
+                 (unsigned long long)i, S.span[i], S.unknown[i]);
+        return false;
+      }
+  }
+  if (s->b >= 0 && s->b != (S.unknown_bel ? 1 : 0)) {
+    snprintf(S.r->detail, sizeof S.r->detail, "unknown sequence: ended with %s, wanted %s",
+             S.unknown_bel ? "bel" : "st", s->b ? "bel" : "st");
+    return false;
+  }
+  if (s->on && !S.unknown_truncated) {
+    snprintf(S.r->detail, sizeof S.r->detail, "unknown sequence: not truncated");
+    return false;
+  }
+  return true;
+}
+
 static bool ex_progress(const ConfStep *s) {
   int want = s->prog;
   if (want == -1) { /* none: nothing was ever set, or it was removed */
@@ -1359,6 +1461,8 @@ static int play(const ConfCase *c, int cut) {
       decode(s->p, s->n);
       S.reply_len = 0;
       S.reply_at = 0;
+      S.unknown_seen = false;
+      S.unknown_len = 0;
       if (cut < 0) ghostty_terminal_vt_write(t, S.span, S.span_len);
       else {
         ghostty_terminal_vt_write(t, S.span, (size_t)cut);
@@ -1383,6 +1487,7 @@ static int play(const ConfCase *c, int cut) {
       case CONF_SCROLLBACK: ok = ex_scrollback(s); break;
       case CONF_PROGRESS: ok = ex_progress(s); break;
       case CONF_PROMPT: ok = ex_prompt(s); break;
+      case CONF_UNKNOWN: ok = ex_unknown(s); break;
       default: ok = false; break;
     }
     if (!ok) {

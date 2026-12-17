@@ -23,6 +23,9 @@
  *          underline=none|single|double|curly fg=NN|rrggbb|default bg=...
  *     link R C "url"   | title "t" | pwd "t" | scrollback N
  *     progress N|none|indeterminate|error|pause | prompt R
+ *     unknown "content" [st|bel] [truncated]
+ *          what the terminal handed to the unknown-sequence callback
+ *          since the last feed, the number at the start included
  *
  * The mode words: wrap insert origin reverse cursor-keys bracketed-paste
  * focus synchronized alt-screen alt-screen-legacy.
@@ -53,7 +56,7 @@
 typedef enum {
   CONF_FEED, CONF_CURSOR, CONF_PENDING, CONF_VISIBLE, CONF_ROW, CONF_WRAPPED,
   CONF_REPLY, CONF_MODE, CONF_SCREEN, CONF_CELL, CONF_LINK, CONF_TITLE, CONF_PWD,
-  CONF_SCROLLBACK, CONF_PROGRESS, CONF_PROMPT
+  CONF_SCROLLBACK, CONF_PROGRESS, CONF_PROMPT, CONF_UNKNOWN
 } ConfStepKind;
 
 /* What one "expect cell" asks. A flag is in `want` or `off` when the case

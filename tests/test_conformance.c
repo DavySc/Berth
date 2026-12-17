@@ -51,6 +51,15 @@ static void reader(void) {
   CHECK(table.cases[0].steps[1].kind == CONF_PROGRESS && table.cases[0].steps[1].prog == 50);
   CHECK(ok("case q\n  feed \\e[4h\n  expect mode insert on\n"));
   CHECK(table.cases[0].steps[1].kind == CONF_MODE && table.cases[0].steps[1].on);
+  CHECK(ok("case u\n  feed \\e]9999;x\\e\\\\\n  expect unknown \"9999;x\" st\n"));
+  CHECK(table.cases[0].steps[1].kind == CONF_UNKNOWN);
+  CHECK(table.cases[0].steps[1].b == 0);
+  CHECK(ok("case v\n  feed \\e]9999;x\\x07\n  expect unknown \"9999;x\" bel truncated\n"));
+  CHECK(table.cases[0].steps[1].b == 1 && table.cases[0].steps[1].on);
+  CHECK(ok("case w\n  feed a\n  expect unknown \"\"\n"));
+  CHECK(refused("case x\n  expect unknown \"a\" st bel\n"));
+  CHECK(refused("case x\n  expect unknown \"a\" twice st\n"));
+  CHECK(refused("case x\n  expect unknown \"a\" truncated truncated\n"));
 
   CHECK(ok("case c\n  feed a\n  expect cell 0 0 bold=on underline=curly fg=1 bg=ff0000\n"));
   CHECK(table.cases[0].steps[1].kind == CONF_CELL);

@@ -1,0 +1,131 @@
+# osc.txt - the operating system commands a shell or a program may send: the
+# title, the folder, links, and progress. The format: see cursor.txt.
+#
+# OSC ends with ST (\e\\) or BEL (\x07); both are accepted everywhere.
+
+case OSC 0 sets the title
+  feed \e]0;my title\e\\
+  expect title "my title"
+
+case OSC 2 sets the title too
+  feed \e]2;the title\e\\
+  expect title "the title"
+
+case OSC 0 then OSC 2, the last one wins
+  feed \e]0;first\e\\\e]2;second\e\\
+  expect title "second"
+
+case a title may end with BEL
+  feed \e]0;bel ends\x07
+  expect title "bel ends"
+
+case a title ends at ST, and later text prints
+  feed \e]0;t\e\\after
+  expect title "t"
+  expect row 0 "after"
+
+case the title survives a line feed
+  feed \e]0;kept\e\\\r\n
+  expect title "kept"
+
+case RIS clears the title
+  feed \e]0;gone soon\e\\\ec
+  expect title ""
+
+case OSC 7 reports the folder
+  feed \e]7;file:///C:/Users/eve\e\\
+  expect pwd "file:///C:/Users/eve"
+
+case OSC 7 with a later report replaces it
+  feed \e]7;file:///C:/a\e\\\e]7;file:///C:/b\e\\
+  expect pwd "file:///C:/b"
+
+case OSC 8 links the cells it covers
+  feed \e]8;;http://example.com\e\\link\e]8;;\e\\plain
+  expect link 0 0 "http://example.com"
+  expect link 0 3 "http://example.com"
+  expect link 0 4 ""
+  expect row 0 "linkplain"
+
+case OSC 8 carries an id
+  feed \e]8;id=1;http://example.com/a\e\\x\e]8;;\e\\
+  expect link 0 0 "http://example.com/a"
+
+case a link ends where the next one starts
+  feed \e]8;;http://one\e\\12\e]8;;http://two\e\\34\e]8;;\e\\
+  expect link 0 0 "http://one"
+  expect link 0 2 "http://two"
+  expect link 0 4 ""
+
+case OSC 9;4 reports progress with an explicit state
+  feed \e]9;4;1;50\x07
+  expect progress 50
+
+case the Windows shorthand of OSC 9;4 sets progress
+  feed \e]9;4;50\x07
+  expect progress 50
+  known-divergence this build wants the state given: ESC ] 9;4;1;50
+
+case OSC 9;4 with state 0 removes the progress
+  feed \e]9;4;1;50\x07\e]9;4;0\x07
+  expect progress none
+
+case the bare Windows shorthand removes progress
+  feed \e]9;4;1;50\x07\e]9;4\x07
+  expect progress none
+  known-divergence this build removes only with the state given: ESC ] 9;4;0
+
+case OSC 9;4 has an indeterminate form
+  feed \e]9;4;3\x07
+  expect progress indeterminate
+
+case OSC 9;4 has an error form
+  feed \e]9;4;2;75\x07
+  expect progress error
+
+case nothing is reported until a program says so
+  feed hello
+  expect progress none
+
+case a full reset removes the progress
+  feed \e]9;4;50\x07\ec
+  expect progress none
+
+case OSC 133 marks a prompt line
+  size 10 2
+  feed \e]133;A\x07$ \e]133;B\x07cmd\r\n\e]133;D\x07
+  expect prompt 0
+
+# An OSC the terminal does not know is handed to the one who embeds it,
+# whole and in order, number included. OSC 7577 rides this path in berth.
+
+case an unknown OSC is handed through whole, with ST
+  feed \e]9999;hello\e\\
+  expect unknown "9999;hello" st
+  expect reply ""
+
+case an unknown OSC may end with BEL
+  feed \e]9999;data\x07
+  expect unknown "9999;data" bel
+
+case OSC 7577 reaches the host whole
+  feed \e]7577;pid=74877:time=1795543200:clear=1:mac=c30603369f98fef581a4098be889175b0c74f0641e49f8b25f4326cb38f97c93\x07
+  expect unknown "7577;pid=74877:time=1795543200:clear=1:mac=c30603369f98fef581a4098be889175b0c74f0641e49f8b25f4326cb38f97c93" bel
+
+case an unknown OSC survives any cut of the stream
+  split
+  feed \e]7577;pid=1:time=9:argv=bW9k:mac=c30603369f98fef581a4098be889175b0c74f0641e49f8b25f4326cb38f97c93\e\\
+  expect unknown "7577;pid=1:time=9:argv=bW9k:mac=c30603369f98fef581a4098be889175b0c74f0641e49f8b25f4326cb38f97c93" st
+
+case two unknown OSCs arrive in order, each complete
+  feed \e]9998;a\x07\e]9999;b\x07
+  expect unknown "9999;b" bel
+
+case an OSC the terminal knows is not unknown
+  feed \e]0;title\x07
+  expect unknown ""
+
+case a sequence cut short by CAN is not reported
+  feed \e]9999;partial\x18rest
+  expect unknown ""
+  expect row 0 "rest"

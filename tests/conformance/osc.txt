@@ -95,3 +95,37 @@ case OSC 133 marks a prompt line
   size 10 2
   feed \e]133;A\x07$ \e]133;B\x07cmd\r\n\e]133;D\x07
   expect prompt 0
+
+# An OSC the terminal does not know is handed to the one who embeds it,
+# whole and in order, number included. OSC 7577 rides this path in berth.
+
+case an unknown OSC is handed through whole, with ST
+  feed \e]9999;hello\e\\
+  expect unknown "9999;hello" st
+  expect reply ""
+
+case an unknown OSC may end with BEL
+  feed \e]9999;data\x07
+  expect unknown "9999;data" bel
+
+case OSC 7577 reaches the host whole
+  feed \e]7577;pid=74877:time=1795543200:clear=1:mac=c30603369f98fef581a4098be889175b0c74f0641e49f8b25f4326cb38f97c93\x07
+  expect unknown "7577;pid=74877:time=1795543200:clear=1:mac=c30603369f98fef581a4098be889175b0c74f0641e49f8b25f4326cb38f97c93" bel
+
+case an unknown OSC survives any cut of the stream
+  split
+  feed \e]7577;pid=1:time=9:argv=bW9k:mac=c30603369f98fef581a4098be889175b0c74f0641e49f8b25f4326cb38f97c93\e\\
+  expect unknown "7577;pid=1:time=9:argv=bW9k:mac=c30603369f98fef581a4098be889175b0c74f0641e49f8b25f4326cb38f97c93" st
+
+case two unknown OSCs arrive in order, each complete
+  feed \e]9998;a\x07\e]9999;b\x07
+  expect unknown "9999;b" bel
+
+case an OSC the terminal knows is not unknown
+  feed \e]0;title\x07
+  expect unknown ""
+
+case a sequence cut short by CAN is not reported
+  feed \e]9999;partial\x18rest
+  expect unknown ""
+  expect row 0 "rest"
