@@ -88,7 +88,7 @@ if not exist %OUT%\tl mkdir %OUT%\tl
 cl %CFLAGS% /Fo%OUT%\tl\ /DBERTH_TESTING tests\test_link.c src\link.c src\queue.c src\wire.c /Fe%OUT%\test_link.exe /link /INCREMENTAL:NO advapi32.lib || exit /b 1
 %OUT%\test_link.exe || exit /b 1
 rem OSC 7577: the hash, the grammar, the signature, the saved session.
-cl %CFLAGS% tests\test_resume.c src\sha256.c /Fe%OUT%\test_resume.exe /link /INCREMENTAL:NO || exit /b 1
+cl %CFLAGS% tests\test_resume.c src\sha256.c src\resume.c /Fe%OUT%\test_resume.exe /link /INCREMENTAL:NO || exit /b 1
 %OUT%\test_resume.exe || exit /b 1
 :built
 echo built %OUT%\berth.exe
@@ -102,6 +102,8 @@ cl %FFLAGS% tests\fuzz_text.c src\text.c /Febuild-fuzz\fuzz_text.exe || exit /b 
 cl %FFLAGS% tests\fuzz_wire.c src\wire.c src\workspace.c src\layout.c src\status.c /Febuild-fuzz\fuzz_wire.exe || exit /b 1
 rem the table reader needs the terminal wrappers the runner uses
 cl %FFLAGS% tests\fuzz_conformance.c src\conformance.c src\term.c src\text.c src\settings.c src\theme.c src\status.c /Febuild-fuzz\fuzz_conformance.exe /link vendor\ghostty-vt\lib\ghostty-vt.lib || exit /b 1
+rem the 7577 report: pure, no terminal needed
+cl %FFLAGS% tests\fuzz_resume.c src\resume.c src\sha256.c /Febuild-fuzz\fuzz_resume.exe || exit /b 1
 copy /Y vendor\ghostty-vt\bin\ghostty-vt.dll build-fuzz\ >nul || exit /b 1
 for %%f in (clang_rt.asan_dynamic-x86_64.dll) do copy /Y "%%~$PATH:f" build-fuzz\ >nul || exit /b 1
 echo built build-fuzz\fuzz_*.exe
