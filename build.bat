@@ -52,6 +52,9 @@ for %%f in (vendor\ghostty-vt\bin\ghostty-vt.dll vendor\conpty\conpty.dll vendor
   fc /b %%f %OUT%\%%~nxf >nul 2>nul || copy /Y %%f %OUT%\ >nul || exit /b 1
 )
 
+rem zap, the default shell, is built and installed separately: refresh the bundled copy when there is one
+if exist "%LOCALAPPDATA%\Programs\zap\zap.exe" fc /b "%LOCALAPPDATA%\Programs\zap\zap.exe" %OUT%\zap.exe >nul 2>nul || copy /Y "%LOCALAPPDATA%\Programs\zap\zap.exe" %OUT%\ >nul
+
 rem the sanitizer's runtime, so the build runs outside this environment too
 if "%1"=="asan" for %%f in (clang_rt.asan_dynamic-x86_64.dll) do copy /Y "%%~$PATH:f" %OUT%\ >nul || exit /b 1
 
@@ -77,6 +80,9 @@ cl %CFLAGS% tests\sim.c src\session.c src\mirror.c src\term.c src\wire.c src\sta
 rem What a control connection may ask of the session host, on real terminals without a pipe.
 cl %CFLAGS% tests\test_control.c src\session.c src\mirror.c src\term.c src\wire.c src\status.c src\settings.c src\theme.c src\text.c /Fe%OUT%\test_control.exe /link /INCREMENTAL:NO vendor\ghostty-vt\lib\ghostty-vt.lib || exit /b 1
 %OUT%\test_control.exe || exit /b 1
+rem The conformance tables: this build against the portable spec in tests\conformance.
+cl %CFLAGS% tests\test_conformance.c src\conformance.c src\term.c src\text.c src\settings.c src\theme.c src\status.c /Fe%OUT%\test_conformance.exe /link /INCREMENTAL:NO vendor\ghostty-vt\lib\ghostty-vt.lib || exit /b 1
+%OUT%\test_conformance.exe || exit /b 1
 rem The pipe's server end, built with the switch that makes the identity lookup fail.
 if not exist %OUT%\tl mkdir %OUT%\tl
 cl %CFLAGS% /Fo%OUT%\tl\ /DBERTH_TESTING tests\test_link.c src\link.c src\queue.c src\wire.c /Fe%OUT%\test_link.exe /link /INCREMENTAL:NO advapi32.lib || exit /b 1
@@ -91,6 +97,9 @@ set FFLAGS=/nologo /std:c11 /W4 /WX /sdl /utf-8 /Zi /fsanitize=fuzzer /fsanitize
 cl %FFLAGS% tests\fuzz_config.c src\settings.c src\theme.c /Febuild-fuzz\fuzz_config.exe || exit /b 1
 cl %FFLAGS% tests\fuzz_text.c src\text.c /Febuild-fuzz\fuzz_text.exe || exit /b 1
 cl %FFLAGS% tests\fuzz_wire.c src\wire.c src\workspace.c src\layout.c src\status.c /Febuild-fuzz\fuzz_wire.exe || exit /b 1
+rem the table reader needs the terminal wrappers the runner uses
+cl %FFLAGS% tests\fuzz_conformance.c src\conformance.c src\term.c src\text.c src\settings.c src\theme.c src\status.c /Febuild-fuzz\fuzz_conformance.exe /link vendor\ghostty-vt\lib\ghostty-vt.lib || exit /b 1
+copy /Y vendor\ghostty-vt\bin\ghostty-vt.dll build-fuzz\ >nul || exit /b 1
 for %%f in (clang_rt.asan_dynamic-x86_64.dll) do copy /Y "%%~$PATH:f" build-fuzz\ >nul || exit /b 1
 echo built build-fuzz\fuzz_*.exe
 exit /b 0

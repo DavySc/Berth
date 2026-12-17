@@ -227,6 +227,23 @@ static void watch_config(void) {
 static void shell_command(wchar_t *out, size_t cap) {
   wchar_t found[MAX_PATH];
   switch (app.set.shell) {
+    case SHELL_ZAP: {
+      /* shipped next to berth.exe, else the installed copy, else PATH */
+      wchar_t path[MAX_PATH];
+      _snwprintf_s(path, MAX_PATH, _TRUNCATE, L"%ls\\zap.exe", exe_dir);
+      if (GetFileAttributesW(path) != INVALID_FILE_ATTRIBUTES) { wcscpy_s(out, cap, path); break; }
+      wchar_t base[MAX_PATH], local[MAX_PATH];
+      DWORD n = GetEnvironmentVariableW(L"LOCALAPPDATA", base, MAX_PATH);
+      if (n && n < MAX_PATH) {
+        _snwprintf_s(local, MAX_PATH, _TRUNCATE, L"%ls\\Programs\\zap\\zap.exe", base);
+        if (GetFileAttributesW(local) != INVALID_FILE_ATTRIBUTES) { wcscpy_s(out, cap, local); break; }
+      }
+      if (SearchPathW(NULL, L"zap.exe", NULL, MAX_PATH, found, NULL)) { wcscpy_s(out, cap, found); break; }
+      /* not installed: say so, and still give a shell */
+      app_toast(L"zap.exe not found: using PowerShell");
+      wcscpy_s(out, cap, L"powershell.exe -NoLogo");
+      break;
+    }
     case SHELL_CMD: wcscpy_s(out, cap, L"cmd.exe"); break;
     case SHELL_WSL: wcscpy_s(out, cap, L"wsl.exe"); break;
     case SHELL_NU:
@@ -246,10 +263,10 @@ static void shell_command(wchar_t *out, size_t cap) {
 
 /* cmd and PowerShell do not say which folder they are in unless asked to, so
  * their prompt is wrapped to report it (OSC 9;9, as Windows Terminal reads). The
- * prompt you see is unchanged. WSL and nu are left alone: nu reports its folder
- * itself (OSC 7). That is untested here, nu is not installed on this machine. */
+ * prompt you see is unchanged. WSL, nu and zap are left alone: they report their
+ * folder themselves (OSC 7). That is untested here, nu is not installed on this machine. */
 static void report_folder(wchar_t *cmd, size_t cap) {
-  if (app.set.shell == SHELL_WSL || app.set.shell == SHELL_NU) return;
+  if (app.set.shell == SHELL_WSL || app.set.shell == SHELL_NU || app.set.shell == SHELL_ZAP) return;
   if (app.set.shell == SHELL_CMD) {
     wchar_t own[400];
     DWORD n = GetEnvironmentVariableW(L"PROMPT", own, 400);
