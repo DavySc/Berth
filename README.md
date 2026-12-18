@@ -89,14 +89,17 @@ berthctl help                        every command, option and exit code
 
 Every program started in a pane has `BERTH_PANE` (its own pane number) and `BERTH_SESSION` in its
 environment, so it can name itself: `berthctl --session %BERTH_SESSION% capture %BERTH_PANE%`.
-Without `--session`, `berthctl` uses the one session that is running and says so if there are several.
+Without `--session`, `berthctl` looks for the numbered sessions 1 to 8 and uses the one that is running (it says so if there are several). A session started with a name needs `--session NAME`.
 
 Exit codes: 0 done; 1 the host said no (no such pane, busy, too big, limit); 2 usage; 3 no Berth is
 running; 4 control is off, full or too old; 5 the host cannot do that yet. `wait` ends with the
 program's own exit code, 124 on timeout, 125 if the pane went away; its first line says which.
 
 **Control can be turned off**: setting `control = off` (group Agents) ends every control connection and
-refuses new ones. It is on by default. What it opens, to whom, and what is not checked is in
+refuses new ones, **once a window has sent it to the host**: a host left running by an older build
+ignores the setting until it is restarted (`berth --kill`), and a surviving host keeps its last value
+until a window attaches. It is on by default. It stops `berthctl` and other control clients, not a
+hostile program of yours that speaks the window protocol. What it opens, to whom, and what is not checked is in
 [design/control-threat-model.md](design/control-threat-model.md): anything running as you can read and
 type into your panes, as it could before.
 
@@ -108,8 +111,8 @@ type into your panes, as it could before.
 | Panes in a tab, tabs in a window | 16, 24 | the window refuses |
 | Sessions started without a name | 8 (numbered 1 to 8) | |
 | Scrollback per pane | 1000, 10000 or 100000 lines, or off, and at most 64 MiB | the oldest lines go |
-| Control connections | 4; 16 waits each; one capture at a time | refused, "limit", "busy" |
-| One capture | 64 MiB of text and 32768 rows read | "too big": ask for fewer rows with `--rows` |
+| Control connections | 4; 16 waits each; one capture at a time | the fifth is told "full" (exit 4); "limit", "busy" |
+| One capture | 64 MiB of text and 32768 rows read | "too big": try fewer rows with `--rows` (blank rows at the end count toward the 32768) |
 | One request to the host | 2 MiB | the connection is closed |
 
 ## How to explore

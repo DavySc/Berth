@@ -15,11 +15,11 @@ typedef struct {
 
 /* The same order as CtlCmd. */
 static const Command commands[CMD_COUNT] = {
-  { "ls", "ls [--json]", "List the panes: id, size, state, title.", 0, 0, O_JSON },
+  { "ls", "ls [--json]", "List the panes: id, size, state, status, title.", 0, 0, O_JSON },
   { "capture", "capture ID [--scrollback] [--no-trim] [--rows N]",
     "Print the text of a pane. By default what is on its screen, with the spaces at the end of lines "
     "removed; --scrollback adds what scrolled off, --rows N keeps the last N rows. A pane with more than "
-    "32768 rows to read is too big: ask for fewer.",
+    "32768 rows to read (blank rows at the end count) is too big; --rows usually helps.",
     1, 1, O_SCROLL | O_NOTRIM | O_ROWS },
   { "send", "send ID TEXT [--enter] [-e]",
     "Type TEXT into a pane, as it is. --enter adds Enter. -e reads \\n \\r \\t \\e \\\\ and \\xHH in TEXT. "
@@ -487,12 +487,12 @@ void ctl_guide(const CtlSink *out) {
   }
   say(out, 1,
       "\n## Patterns\n\n"
-      "- Run something and read the result: `send ID \"cmd\" --enter`, then `wait` is for the pane's program\n"
-      "  to end, not the command; to see a command's output, `capture ID --rows 40` after a pause.\n"
-      "- Follow changes without polling: run `ls` once (it prints a revision), then `events`; every event\n"
+      "- Run something and read the result: `send ID \"cmd\" --enter`, pause, then `capture ID --rows 40`.\n"
+      "  `wait` is for the pane's program to end, not for a command typed into its shell.\n"
+      "- Follow changes without polling: run `ls --json` once (it has a revision), then `events`; every event\n"
       "  carries a revision one higher than the last. A gap means you missed something: run `ls` again.\n"
       "- `capture` is a snapshot of text, trimmed. It does not include colors. A pane with more rows than a\n"
-      "  capture may read answers \"too big\": use `--rows`.\n"
+      "  capture may read answers \"too big\": try `--rows`.\n"
       "- `send` types the text as if you typed it, so a program that reads keys gets the keys. `paste` is a\n"
       "  paste: a shell with bracketed paste will not run it until Enter.\n"
       "- What you type goes to the pane next to what the person types, between messages and never in the middle\n"

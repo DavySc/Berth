@@ -87,6 +87,7 @@ static void test_help(void) {
   for (int c = 0; c < CMD_COUNT; c++)
     if (c != CMD_HELP) { char want[64]; snprintf(want, sizeof want, "`berthctl %s", ctl_name((CtlCmd)c)); CHECK(strstr(outbuf, want)); }
   CHECK(strstr(outbuf, "BERTH_PANE") && strstr(outbuf, "BERTH_SESSION") && strstr(outbuf, "Exit codes") && strstr(outbuf, "124"));
+  CHECK(strstr(outbuf, "`ls --json`")); /* only the JSON listing carries the revision */
   clear();
   parse(&a, "skill show");
   CHECK(ctl_local(&a, &sink) == 0 && strstr(outbuf, "# Driving Berth") && !errn);

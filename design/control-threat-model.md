@@ -17,16 +17,20 @@ session. This note says what that opens, to whom, and what stops the rest. It go
 | A process of the same user, same integrity level | Yes: that is the feature | Everything above. It could already run code as the user, read their files and attach a debugger to the shell, so control adds convenience, not capability. |
 | A process of another user | No | The pipe's access list names the account only; remote clients are refused; the client checks that the pipe's owner is itself before it says anything (`link.c`). |
 | A lower-integrity process (a sandboxed program) | **Not verified** | The plan is to test it with a low-integrity process and a second account. Until that is done, do not claim it. |
-| A program inside a pane | Yes, as any process of the user | It finds the session through `BERTH_SESSION`, which is set so that a program can find its own pane. It can therefore read and type into the other panes of the same session. It could do so without the variable (the pipe names are 1 to 8). The variable is a help, not a door. |
+| A program inside a pane | Yes, as any process of the user | It finds the session through `BERTH_SESSION`, which is set so that a program can find its own pane. It can therefore read and type into the other panes of the same session. It could do so without the variable (unnamed sessions are numbered 1 to 8, named ones can be listed under `\\.\pipe\`). The variable is a help, not a door. |
 | A web page or anything over the network | No | There is no network listener: the pipe is local. |
 
 The residual risk is: **anything that runs as you can read and type into your panes.** That is
-the same as before and is what the setting is for.
+the same as before. The setting stops `berthctl` and accidental use. It does **not** stop a
+hostile process of yours that speaks the window protocol (`HELLO_ATTACH`): with no window attached it
+becomes the view and can send input, and even turn `control` back on. Closing that needs an owner
+check on window attach, which is outside this plan.
 
 ## What turns it off
 
 - Setting `control = off` (Settings, group Agents; or the line in the settings file). The host
   ends every control connection at once and refuses new ones. The default is `on`.
+- Only a window that has sent its settings can change this; a host left running by an older build ignores the setting until restarted, and a surviving host keeps its last value until a window attaches.
 - A session does not accept control until the window has sent its settings, so a host that was started
   by a window with `control = off` never accepts one in the moments before the settings arrive.
 - Elevated Berth uses pipe names of its own (NOTES.md), so an unelevated process cannot reach it.
@@ -43,6 +47,8 @@ the same as before and is what the setting is for.
 | A chunk | 256 KiB, the next after the last has left | |
 | Bytes waiting to be written to one control | 1 MiB for 10 s without catching up, or 8 MiB at once | dropped (the connection is closed) |
 | A capture whose chunk has not left in 10 s | | dropped |
+
+Memory: each control can hold one capture buffer of up to 64 MiB for up to 10 s, so four hold at most 256 MiB.
 
 A control never slows a program: unlike the window, which is waited for on purpose, a slow
 control is cut off. A control that never reads never holds more than the numbers above.
