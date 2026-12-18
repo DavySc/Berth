@@ -92,6 +92,7 @@ static void reset(void) {
   w.s = session_new(&io);
   w.spawn_ok = true;
   w.now = 1000;
+  session_allow_control(w.s, true);
   session_tick(w.s, w.now);
 }
 
@@ -722,6 +723,70 @@ static void test_review2(void) {
   CHECK(session_view(w.s) == 0); /* not attached for having waited */
 }
 
+
+/* ------------------------------------------------------------------ the setting, and limits */
+static void config(int conn, const char *text) { frame(conn, (WireMsg){ .type = MSG_CONFIG }, text, strlen(text)); }
+
+static void test_setting_and_limits(void) {
+  /* a session does not open up before its settings have been read */
+  reset();
+  session_free(w.s);
+  static const SessionIo io = { NULL, io_send, io_when_sent, io_hangup, io_spawn, io_input, io_resize,
+                                io_end, io_busy, io_alive, io_terminate, io_pending, io_drop };
+  w.s = session_new(&io);
+  hello_ctl(2, WIRE_CTL_PROTOCOL_MAX);
+  CHECK(nth(2, MSG_WELCOME, 0)->m.value == WELCOME_REFUSED && w.hung[2] == 1);
+  hello_view(1);
+  config(1, "theme = nord\n"); /* says nothing of control: the default is on */
+  hello_ctl(3, WIRE_CTL_PROTOCOL_MAX);
+  CHECK(nth(3, MSG_WELCOME, 0)->m.value == WELCOME_OK);
+
+  /* turning it off ends the controls there are, and refuses new ones; on lets them in again */
+  open_pane(1, 1);
+  hello_ctl(4, WIRE_CTL_PROTOCOL_MAX);
+  frame(4, (WireMsg){ .type = MSG_CTL_WAIT, .tag = 1, .id = 1 }, NULL, 0);
+  config(1, "control = off\n");
+  CHECK(w.hung[3] == 1 && w.hung[4] == 1);
+  frame(4, (WireMsg){ .type = MSG_CTL_KILL, .tag = 2, .id = 1 }, NULL, 0);
+  CHECK(w.nterminated == 0 && result_of(4, 2) == -1);
+  session_exited(w.s, 1, 0);
+  CHECK(count(4, MSG_CTL_WAITED) == 0); /* nobody left to tell */
+  hello_ctl(5, WIRE_CTL_PROTOCOL_MAX);
+  CHECK(nth(5, MSG_WELCOME, 0)->m.value == WELCOME_REFUSED && w.hung[5] == 1);
+  config(1, "control = on\n");
+  hello_ctl(6, WIRE_CTL_PROTOCOL_MAX);
+  CHECK(nth(6, MSG_WELCOME, 0)->m.value == WELCOME_OK);
+  config(1, "");
+  hello_ctl(7, WIRE_CTL_PROTOCOL_MAX);
+  CHECK(nth(7, MSG_WELCOME, 0)->m.value == WELCOME_OK); /* an empty file is the defaults: on */
+  config(1, "control = maybe\ncontrol = off\n");
+  hello_ctl(8, WIRE_CTL_PROTOCOL_MAX);
+  CHECK(nth(8, MSG_WELCOME, 0)->m.value == WELCOME_REFUSED);
+
+  /* panes: the limit is a refusal the window hears, and a freed place is usable again */
+  reset();
+  hello_view(1);
+  for (int id = 1; id <= MAX_PANES; id++) open_pane(1, id);
+  int ids[MAX_PANES + 1];
+  CHECK(session_panes(w.s, ids, MAX_PANES + 1) == MAX_PANES && count(1, MSG_FAILED) == 0);
+  open_pane(1, MAX_PANES + 1);
+  CHECK(session_panes(w.s, ids, MAX_PANES + 1) == MAX_PANES && count(1, MSG_FAILED) == 1 &&
+        nth(1, MSG_FAILED, 0)->m.id == MAX_PANES + 1);
+  frame(1, (WireMsg){ .type = MSG_KILL, .id = 5 }, NULL, 0);
+  open_pane(1, MAX_PANES + 2); /* ids are never reused: a new number, a freed place */
+  CHECK(session_panes(w.s, ids, MAX_PANES + 1) == MAX_PANES && count(1, MSG_FAILED) == 1);
+  hello_ctl(2, WIRE_CTL_PROTOCOL_MAX);
+  frame(2, (WireMsg){ .type = MSG_CTL_LIST, .tag = 1 }, NULL, 0);
+  static CtlPane panes[MAX_PANES];
+  size_t n = 0;
+  const Rec *r = nth(2, MSG_CTL_LISTED, 0);
+  CHECK(r && wire_ctl_panes(r->m.data, r->m.len, panes, MAX_PANES, &n) && n == MAX_PANES); /* a full list fits */
+
+  /* a capture asked in the other formats is not an error of the wire, only of what is done */
+  frame(2, (WireMsg){ .type = MSG_CTL_CAPTURE, .tag = 2, .id = 1, .kind = CTLCAP_HTML }, NULL, 0);
+  CHECK(result_of(2, 2) == CTL_UNSUPPORTED);
+}
+
 /* ------------------------------------------------------------------ random history */
 static uint64_t rng;
 static uint32_t pick(uint32_t n) {
@@ -848,6 +913,7 @@ int main(int argc, char **argv) {
   test_input_wait_kill();
   test_slow();
   test_review();
+  test_setting_and_limits();
   test_review2();
   long seeds = argc > 1 ? atol(argv[1]) : 300;
   long first = argc > 2 ? atol(argv[2]) : 1;

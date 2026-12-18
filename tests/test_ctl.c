@@ -40,6 +40,7 @@ static void test_parse(void) {
   CHECK(parse(&a, "wait 4 --timeout 1500") && a.cmd == CMD_WAIT && a.timeout_ms == 1500);
   CHECK(parse(&a, "kill 9") && a.cmd == CMD_KILL && parse(&a, "paste 1") && a.cmd == CMD_PASTE && parse(&a, "events --json"));
   CHECK(parse(&a, "version") && a.cmd == CMD_VERSION);
+  CHECK(parse(&a, "skill") && a.cmd == CMD_SKILL && parse(&a, "skill show") && a.cmd == CMD_SKILL && !parse(&a, "skill hide") && !parse(&a, "skill show more"));
   CHECK(parse(&a, "help") && a.cmd == CMD_HELP && a.help_for == CMD_COUNT);
   CHECK(parse(&a, "help send") && a.help_for == CMD_SEND);
   CHECK(parse(&a, "send --help") && a.cmd == CMD_HELP && a.help_for == CMD_SEND);
@@ -80,6 +81,16 @@ static void test_help(void) {
   clear();
   parse(&a, "version");
   CHECK(ctl_local(&a, &sink) == 0 && strstr(outbuf, "43540001"));
+  /* the guide is made from the table: nothing can be in the table and missing from it */
+  clear();
+  ctl_guide(&sink);
+  for (int c = 0; c < CMD_COUNT; c++)
+    if (c != CMD_HELP) { char want[64]; snprintf(want, sizeof want, "`berthctl %s", ctl_name((CtlCmd)c)); CHECK(strstr(outbuf, want)); }
+  CHECK(strstr(outbuf, "BERTH_PANE") && strstr(outbuf, "BERTH_SESSION") && strstr(outbuf, "Exit codes") && strstr(outbuf, "124"));
+  clear();
+  parse(&a, "skill show");
+  CHECK(ctl_local(&a, &sink) == 0 && strstr(outbuf, "# Driving Berth") && !errn);
+  CHECK(!ctl_needs_host(CMD_SKILL));
   CHECK(ctl_needs_host(CMD_LS) && !ctl_needs_host(CMD_HELP) && !ctl_needs_host(CMD_VERSION) && ctl_reads_input(CMD_PASTE) && !ctl_reads_input(CMD_SEND));
 }
 

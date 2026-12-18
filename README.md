@@ -71,6 +71,47 @@ after you rebuild, so a new window shows your old sessions; changes to the host'
 own code take effect after `--kill`. Its programs have the environment of the
 window that started it.
 
+## Driving Berth from a program
+
+`berthctl.exe` (built beside `berth.exe`) lets another program, or an agent running in one pane,
+see and drive the panes of a running session. It is a console program, so a shell waits for it
+and sees its exit code.
+
+```
+berthctl ls                          one line per pane: id, size, state, status, title
+berthctl capture 2 --rows 40         the last 40 rows of pane 2 as text
+berthctl send 2 "dir" --enter        type into pane 2
+berthctl wait 2 --timeout 30000      wait for its program to exit; ends with the program's exit code
+berthctl events --json               what happens to the panes, one JSON object per line
+berthctl skill show                  a guide for an agent, made from the program's own command table
+berthctl help                        every command, option and exit code
+```
+
+Every program started in a pane has `BERTH_PANE` (its own pane number) and `BERTH_SESSION` in its
+environment, so it can name itself: `berthctl --session %BERTH_SESSION% capture %BERTH_PANE%`.
+Without `--session`, `berthctl` uses the one session that is running and says so if there are several.
+
+Exit codes: 0 done; 1 the host said no (no such pane, busy, too big, limit); 2 usage; 3 no Berth is
+running; 4 control is off, full or too old; 5 the host cannot do that yet. `wait` ends with the
+program's own exit code, 124 on timeout, 125 if the pane went away; its first line says which.
+
+**Control can be turned off**: setting `control = off` (group Agents) ends every control connection and
+refuses new ones. It is on by default. What it opens, to whom, and what is not checked is in
+[design/control-threat-model.md](design/control-threat-model.md): anything running as you can read and
+type into your panes, as it could before.
+
+### Limits
+
+| What | Limit | Past it |
+| --- | --- | --- |
+| Panes in one session | 64 | the new one fails to start, the window is told |
+| Panes in a tab, tabs in a window | 16, 24 | the window refuses |
+| Sessions started without a name | 8 (numbered 1 to 8) | |
+| Scrollback per pane | 1000, 10000 or 100000 lines, or off, and at most 64 MiB | the oldest lines go |
+| Control connections | 4; 16 waits each; one capture at a time | refused, "limit", "busy" |
+| One capture | 64 MiB of text and 32768 rows read | "too big": ask for fewer rows with `--rows` |
+| One request to the host | 2 MiB | the connection is closed |
+
 ## How to explore
 
 1. **Ctrl+Shift+P**, or a click on "settings" in the bottom right, opens every

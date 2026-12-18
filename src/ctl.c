@@ -1,4 +1,5 @@
 #include "ctl.h"
+#include "envblock.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -35,6 +36,10 @@ static const Command commands[CMD_COUNT] = {
     "Print what happens to the panes, one line each, until interrupted: added, removed, exited, title, "
     "status. Every line starts with a revision; list first, then read the events after it.",
     0, 0, O_JSON },
+  { "skill", "skill [show]",
+    "Print a short guide to driving Berth from a program or an agent: what the commands do, how to find "
+    "your own pane, and the exit codes. Made from this program's own command table.",
+    0, 1, 0 },
   { "version", "version", "Print the control protocol this program speaks.", 0, 0, 0 },
   { "help", "help [COMMAND]", "Show this text, or that of one command.", 0, 1, 0 },
 };
@@ -45,7 +50,7 @@ static const struct { unsigned bit; const char *name; } option_names[] = {
 };
 
 const char *ctl_name(CtlCmd c) { return c < CMD_COUNT ? commands[c].name : ""; }
-bool ctl_needs_host(CtlCmd c) { return c != CMD_VERSION && c != CMD_HELP; }
+bool ctl_needs_host(CtlCmd c) { return c != CMD_VERSION && c != CMD_HELP && c != CMD_SKILL; }
 bool ctl_reads_input(CtlCmd c) { return c == CMD_PASTE; }
 
 static void say(const CtlSink *out, int fd, const char *s) { out->write(out->ctx, fd, s, strlen(s)); }
@@ -202,6 +207,8 @@ bool ctl_parse(int argc, const char *const *argv, CtlArgs *a) {
     snprintf(a->error, sizeof a->error, "usage: berthctl %s", k->usage);
     return false;
   }
+  if (c == CMD_SKILL && args == 1 && strcmp(pos[1], "show")) return fail(a, "only: skill show", pos[1]);
+  if (c == CMD_SKILL) return true;
   if (c == CMD_HELP) {
     if (args == 1) {
       a->help_for = CMD_COUNT;
@@ -457,7 +464,50 @@ int ctl_lost(CtlRun *r, const CtlSink *out) {
   return r->exit_code = CTL_EXIT_FAILED;
 }
 
+void ctl_guide(const CtlSink *out) {
+  say(out, 1,
+      "# Driving Berth\n\n"
+      "Berth is a terminal. Every pane's program runs in a session host that keeps running when the window\n"
+      "is closed. `berthctl` lets another program, such as an agent running in one pane, see and drive the\n"
+      "others. It talks to a host that lets it in; the setting `control = off` closes that door.\n\n"
+      "## Finding your way\n\n"
+      "- Every program started in a pane has `" ENV_PANE "` (its own pane number) and `" ENV_SESSION "` (its\n"
+      "  session) in its environment. `berthctl --session %" ENV_SESSION "% capture %" ENV_PANE "%` reads your\n"
+      "  own pane (in bash: `$" ENV_PANE "`).\n"
+      "- `berthctl ls` lists the panes of the one running session; with several, add `--session NAME`.\n"
+      "- Pane numbers are never reused within a session, so a number you hold means the same pane or no pane.\n\n"
+      "## Commands\n\n");
+  for (int i = 0; i < CMD_COUNT; i++) {
+    if (i == CMD_HELP) continue;
+    say(out, 1, "- `berthctl ");
+    say(out, 1, commands[i].usage);
+    say(out, 1, "`: ");
+    say(out, 1, commands[i].help);
+    say(out, 1, "\n");
+  }
+  say(out, 1,
+      "\n## Patterns\n\n"
+      "- Run something and read the result: `send ID \"cmd\" --enter`, then `wait` is for the pane's program\n"
+      "  to end, not the command; to see a command's output, `capture ID --rows 40` after a pause.\n"
+      "- Follow changes without polling: run `ls` once (it prints a revision), then `events`; every event\n"
+      "  carries a revision one higher than the last. A gap means you missed something: run `ls` again.\n"
+      "- `capture` is a snapshot of text, trimmed. It does not include colors. A pane with more rows than a\n"
+      "  capture may read answers \"too big\": use `--rows`.\n"
+      "- `send` types the text as if you typed it, so a program that reads keys gets the keys. `paste` is a\n"
+      "  paste: a shell with bracketed paste will not run it until Enter.\n"
+      "- What you type goes to the pane next to what the person types, between messages and never in the middle\n"
+      "  of one. Do not type into a pane that is not yours without being asked to.\n\n"
+      "## Exit codes\n\n"
+      "0 done. 1 the host said no (no such pane, busy, too big, a limit). 2 usage. 3 no Berth is running.\n"
+      "4 control is off, full or too old. 5 the host cannot do that yet. `wait` ends with the program's own exit\n"
+      "code, 124 for a timeout, 125 if the pane went away; its first line says which.\n");
+}
+
 int ctl_local(const CtlArgs *a, const CtlSink *out) {
+  if (a->cmd == CMD_SKILL) {
+    ctl_guide(out);
+    return CTL_EXIT_OK;
+  }
   if (a->cmd == CMD_HELP) {
     ctl_help(a->help_for, out);
     return CTL_EXIT_OK;

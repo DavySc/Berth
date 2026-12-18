@@ -1,4 +1,5 @@
 #include "pty.h"
+#include "envblock.h"
 #include "queue.h"
 #include <stdlib.h>
 #include <string.h>
@@ -93,7 +94,8 @@ static BOOL CALLBACK load_apis(PINIT_ONCE once, PVOID arg, PVOID *ctx) {
   return TRUE;
 }
 
-static bool spawn(Pty *p, const wchar_t *cmdline, const wchar_t *folder, int cols, int rows) {
+static bool spawn(Pty *p, const wchar_t *cmdline, const wchar_t *folder, int cols, int rows, int pane,
+                  const wchar_t *session) {
   HANDLE in_r = NULL, out_w = NULL;
   LPPROC_THREAD_ATTRIBUTE_LIST attrs = NULL;
   bool ok = false;
@@ -124,9 +126,24 @@ static bool spawn(Pty *p, const wchar_t *cmdline, const wchar_t *folder, int col
   DWORD hn = GetEnvironmentVariableW(L"USERPROFILE", home, MAX_PATH);
   const wchar_t *start = folder ? folder : hn && hn < MAX_PATH ? home : NULL;
 
-  if (!CreateProcessW(NULL, cmd, NULL, NULL, FALSE, EXTENDED_STARTUPINFO_PRESENT | CREATE_SUSPENDED,
-                      NULL, start, &si.StartupInfo, &pi))
-    goto cleanup;
+  /* the host's own environment, and who this pane is */
+  wchar_t pane_var[40], session_var[64];
+  _snwprintf_s(pane_var, 40, _TRUNCATE, L"" ENV_PANE "=%d", pane);
+  _snwprintf_s(session_var, 64, _TRUNCATE, L"" ENV_SESSION "=%ls", session);
+  const uint16_t *extra[2] = { (const uint16_t *)pane_var, (const uint16_t *)session_var };
+  wchar_t *inherited = GetEnvironmentStringsW();
+  if (!inherited) goto cleanup;
+  size_t room = env_length((const uint16_t *)inherited) + 128;
+  uint16_t *environment = malloc(room * sizeof *environment);
+  size_t made = environment ? env_merge((const uint16_t *)inherited, extra, 2, environment, room) : 0;
+  FreeEnvironmentStringsW(inherited);
+  if (!made) { free(environment); goto cleanup; }
+
+  BOOL started = CreateProcessW(NULL, cmd, NULL, NULL, FALSE,
+                                EXTENDED_STARTUPINFO_PRESENT | CREATE_SUSPENDED | CREATE_UNICODE_ENVIRONMENT,
+                                environment, start, &si.StartupInfo, &pi);
+  free(environment);
+  if (!started) goto cleanup;
   p->proc = pi.hProcess;
 
   /* The job takes the whole process tree down with the pane. */
@@ -152,7 +169,7 @@ cleanup:
 }
 
 bool pty_start(Pty **out, const wchar_t *cmdline, const wchar_t *folder, int cols, int rows, bool bundled,
-               PtyEvents events) {
+               int pane, const wchar_t *session, PtyEvents events) {
   Pty *p = calloc(1, sizeof *p);
   *out = p;
   if (!p) return false;
@@ -160,7 +177,7 @@ bool pty_start(Pty **out, const wchar_t *cmdline, const wchar_t *folder, int col
   InitOnceExecuteOnce(&api_once, load_apis, NULL, NULL);
   p->api = bundled ? &bundled_api : &system_api;
   queue_init(&p->input, INPUT_QUEUE_MAX);
-  if (!spawn(p, cmdline, folder, cols, rows)) goto fail;
+  if (!spawn(p, cmdline, folder, cols, rows, pane, session)) goto fail;
   p->reader = CreateThread(NULL, 0, reader_main, p, 0, NULL);
   p->writer = CreateThread(NULL, 0, writer_main, p, 0, NULL);
   if (!p->reader || !p->writer) goto fail;
