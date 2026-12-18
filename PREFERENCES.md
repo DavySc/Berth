@@ -64,6 +64,7 @@ Run the fake agent, switch to another tab, and notice what you actually see.
 | Interrupt me when blocked? When done? How? | | | |
 | Is "jump to the pane that needs me" useful | | | |
 | May programs set the clipboard | | | |
+| May other programs read and drive panes (`control`, berthctl) | | | |
 
 ## Things berth does not have that I want
 -

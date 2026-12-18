@@ -63,7 +63,8 @@ static struct {
   SRWLOCK view_lock;
   Link *view;
 
-  const wchar_t *name;
+  const wchar_t *name;    /* the pipe's */
+  const wchar_t *session_name; /* the session's, as given: checked by link_session_ok */
   HANDLE quit;
   volatile LONG quitting, connections;
 } host;
@@ -276,7 +277,8 @@ static bool io_spawn(void *ctx, const SessionSpawn *what) {
   g->room = CreateEventW(NULL, FALSE, FALSE, NULL);
   wchar_t folder[MAX_PATH];
   if (!g->room || !pty_start(&g->pty, what->cmdline, start_folder(what->folder, folder, MAX_PATH), what->cols,
-                             what->rows, what->bundled, (PtyEvents){ on_output, on_exited, g })) {
+                             what->rows, what->bundled, what->pane, host.session_name,
+                             (PtyEvents){ on_output, on_exited, g })) {
     if (g->room) CloseHandle(g->room);
     free(g);
     return false;
@@ -382,6 +384,7 @@ int host_run(const wchar_t *session) {
   HANDLE pipe = link_listen(name, true); /* fails if this session has a host */
   if (!pipe) return 1;
   host.name = name;
+  host.session_name = session;
   InitializeSRWLock(&host.view_lock);
   queue_init(&host.inbox, INBOX_MAX);
   static const SessionIo io = { NULL, io_send, io_when_sent, io_hangup, io_spawn,
