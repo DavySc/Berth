@@ -88,7 +88,7 @@ static wchar_t *person_env(void) {
   if (!all) return NULL;
   size_t len = 0;
   while (all[len]) len += wcslen(all + len) + 1;
-  wchar_t *out = malloc((len + 2) * sizeof *out);
+  wchar_t *out = calloc(len + 2, sizeof *out); /* zeroed: the double NUL at the end is already there */
   if (out) {
     size_t at = 0;
     for (const wchar_t *e = all; *e; e += wcslen(e) + 1) {
@@ -97,7 +97,6 @@ static wchar_t *person_env(void) {
       memcpy(out + at, e, n * sizeof *out);
       at += n;
     }
-    out[at] = out[at + 1] = 0;
   }
   FreeEnvironmentStringsW(all);
   return out;

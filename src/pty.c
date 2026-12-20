@@ -1,6 +1,7 @@
 #include "pty.h"
 #include "envblock.h"
 #include "queue.h"
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
