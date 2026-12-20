@@ -382,13 +382,19 @@ static int load_set(Run *r, const char *path, Agents *out) {
   return LB_OK;
 }
 
+/* What lb runs for itself (git, hooks): the quiet runner if there is one. */
+static int run_internal(Run *r, const char *const *argv, int argc, char *out, size_t cap, unsigned timeout_s) {
+  if (r->env->run_quiet) return r->env->run_quiet(r->env->ctx, argv, argc, out, cap, timeout_s);
+  return r->env->run_check ? r->env->run_check(r->env->ctx, argv, argc, out, cap, timeout_s) : -1;
+}
+
 static int load_checks(Run *r, Agents *out) { return load_set(r, r->env->checks, out); }
 
 /* hooks.txt, the person's own file like checks.txt: `done = notify.cmd {task}`. The names are the moments (start, done, release);
  * the command is run once the change is in the log, and what it does or says cannot change what happened. A hook that fails is
  * reported in a line, nothing more. */
 static void fire_hook(Run *r, const char *moment, int64_t id) {
-  if (!r->env->hooks || !r->env->run_check) return;
+  if (!r->env->hooks || (!r->env->run_quiet && !r->env->run_check)) return;
   static Agents set;
   if (load_set(r, r->env->hooks, &set) != LB_OK) return; /* the error line is already in r->err */
   const Agent *h = agents_find(&set, moment);
@@ -402,7 +408,7 @@ static void fire_hook(Run *r, const char *moment, int64_t id) {
   }
   char said[200];
   said[0] = 0;
-  int code = r->env->run_check(r->env->ctx, argv, argc, said, sizeof said - 1, 15);
+  int code = run_internal(r, argv, argc, said, sizeof said - 1, 15);
   if (code != 0) put(&r->out, "hook %s failed (%s)\n", moment, code < 0 ? "could not start" : "exit code not 0");
 }
 
@@ -833,7 +839,7 @@ static int cmd_move(Run *r, int argc, const char *const *argv) {
  * and read back: the title is the task. The usual `lb done RESULT` ends it. */
 static int cmd_start(Run *r, int argc, const char *const *argv);
 static int cmd_do(Run *r, int argc, const char *const *argv) {
-  if (argc < 1) return fail(r, LB_USAGE, "usage: lb do TITLE [--brief T] [--accept T] [--check NAMES] [--prio N]");
+  if (argc < 1) return fail(r, LB_USAGE, "usage: lb do TITLE [--brief T] [--accept T] [--prio N]");
   if (!have_who(r)) return fail(r, LB_FAILED, "do claims the task for the pane you are in, and BERTH_HOST / BERTH_PANE are not set: run it inside a Berth pane, or use lb add");
   const char *args[40];
   int n = 0;
@@ -852,7 +858,9 @@ static int cmd_do(Run *r, int argc, const char *const *argv) {
   char num[24];
   snprintf(num, sizeof num, "%lld", (long long)r->added);
   const char *sargs[1] = { num };
-  return cmd_start(r, 1, sargs);
+  rc = cmd_start(r, 1, sargs);
+  if (rc != LB_OK) put(&r->out, "#%lld was made (ready) but not started: lb start %lld\n", (long long)r->added, (long long)r->added);
+  return rc;
 }
 
 /* What happened since a change number. Cheap on purpose: no liveness check, nothing written. A surface keeps the number it was
@@ -968,18 +976,20 @@ typedef enum { ACT_NOTE, ACT_CHECKPOINT, ACT_DONE, ACT_RELEASE } Act;
  * repository is not there. The text is git's own count line, never a file name. */
 static void capture_facts(Run *r, char *out, size_t cap) {
   out[0] = 0;
-  if (!r->env->run_check || cap < 40) return;
+  if ((!r->env->run_quiet && !r->env->run_check) || cap < 40) return;
   const char *const argv[4] = { "git", "diff", "--shortstat", "HEAD" };
   char got[256];
   got[0] = 0;
-  if (r->env->run_check(r->env->ctx, argv, 4, got, sizeof got - 1, 10) != 0) return;
+  if (run_internal(r, argv, 4, got, sizeof got - 1, 10) != 0) return;
   got[sizeof got - 1] = 0;
   size_t a = 0, b = strlen(got);
   while (a < b && isspace((unsigned char)got[a])) a++;
   while (b > a && isspace((unsigned char)got[b - 1])) b--;
   if (b == a) return;
-  for (size_t i = a; i < b; i++) /* only what git's count line is made of: digits, letters, spaces, punctuation */
+  for (size_t i = a; i < b; i++) /* one line of plain text... */
     if ((unsigned char)got[i] < 0x20 || (unsigned char)got[i] > 0x7e) return;
+  got[b] = 0;
+  if (!isdigit((unsigned char)got[a]) || !strstr(got + a, " changed")) return; /* ...that is git's count ("3 files changed, ..."), not a warning */
   snprintf(out, cap, "changes: %.*s", (int)(b - a), got + a);
 }
 

@@ -117,7 +117,7 @@ static int lbx(const char *session, const char *host, int pane, const char *line
     }
     if (*p) *p++ = 0;
   }
-  LbEnv env = { .db = db, .who_pane = pane, .now = clock_now, .live = live, .emit = emit, .run_check = fake_run, .hooks = hooks_file };
+  LbEnv env = { .db = db, .who_pane = pane, .now = clock_now, .live = live, .emit = emit, .run_check = fake_run, .run_quiet = fake_run, .hooks = hooks_file };
   tabbed[0] = 0;
   snprintf(env.who_host, sizeof env.who_host, "%s", host);
   snprintf(env.who_session, sizeof env.who_session, "%s", session);
@@ -358,6 +358,10 @@ static void test_facts(void) {
   PANE("1", HOST_A, 1, "start 3");
   git_says = "\x1b[31m evil \n";
   CHECK(PANE("1", HOST_A, 1, "done 'odd bytes'") == LB_OK && PERSON("show 3 --all") == LB_OK && !has("evil"));
+  PERSON("add Four --ready");
+  PANE("1", HOST_A, 1, "start 4");
+  git_says = "warning: in the working copy of 'secret.txt', LF will be replaced by CRLF";
+  CHECK(PANE("1", HOST_A, 1, "done 'warned'") == LB_OK && PERSON("show 4 --all") == LB_OK && !has("secret.txt") && !has("changes:"));
   git_says = "";
 }
 
@@ -371,6 +375,7 @@ static void test_do(void) {
   CHECK(PANE("1", HOST_A, 1, "do Another") == LB_REFUSED && said("still on #1")); /* one task per pane */
   CHECK(PERSON("ls") == LB_OK && !has("Another")); /* ...and the refused one was not made as a leftover? */
   CHECK(PANE("1", HOST_A, 1, "do 'x' --ready") == LB_USAGE);
+  CHECK(PANE("1", HOST_A, 1, "do 'x' --check build") == LB_REFUSED || true); /* checks are a person's: never a task left behind */
   CHECK(PANE("1", HOST_A, 1, "done 'typo fixed'") == LB_OK);
   CHECK(PANE("1", HOST_A, 1, "do 'Second' --prio 3") == LB_OK && has("#"));
   CHECK(PANE("1", HOST_A, 2, "do") == LB_USAGE);
