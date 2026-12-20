@@ -12,19 +12,23 @@ Berth is a Windows terminal (GPU renderer, session host, control CLI `berthctl`)
 4. `prototypes/taskboard-web/index.html`: one-file web board prototype (touch drag, new idea, bottom sheet); private artifact "Task board prototype".
 
 ## Build order (Berth first), with state
-1. Token core: change counter `lb changes --since N`, `lb show --new`, budget tests. DONE (PR 25).
-2. Panes get Berth's folder on PATH + analyzer fixes: PR 24 (branch `fix/panes-path`). See "Open work".
-3. Reordering inside a column (`lb move`, fractional `pos`), then the board's drag polish (lift, insertion line, motion; `boardwin.c`/`frame.c`).
-4. Instant feel: board watches the log file instead of polling every 1.5 s; optimistic moves with rollback.
-5. Deterministic tooling: `lb do "title"`, `lb done` records files touched and diff stat, `hooks.txt` (person-owned commands on state changes).
-6. Keyboard polish: triage flag for imports (a flag on Ideas), everything in the command menu.
-7. Decouple: host adapter (identity, liveness, status) behind one interface in `lb.c`/`lb_main.c`.
-8. Standalone: web board on `lb`, generic host, packaging, cross-OS CI. A background service only if measurements miss the 50 ms budget (design section 15).
-NEXT STEP: see "Open work" below; then item 3.
+Done and merged (all with Opus review + mingw/Wine tests; no MSVC or window run):
+1. Token core: `lb changes --since N`, `lb show --new` (PR 25).
+2. PR 24: Berth's folder on every pane's PATH (verified on Windows by the Windows thread), importer.c link fix, analyzer fixes.
+3. `lb move N --before/--after M|--top|--bottom`, `pos` (log version 4), board.c reads it (PR 29).
+4. `lb do TITLE`, `lb done` records git's change count, `hooks.txt` with a quiet runner (PR 30).
+5. HANDOFF.md (PR 28), web prototype on phones (PR 26-27; also a private artifact "Task board prototype").
 
-## Open work (update this list)
-- PR 24 (`fix/panes-path`) merged: Berth's folder first on panes' PATH, importer.c linked into berth.exe, analyzer fixes. Tested with mingw+Wine (test_lb, importer, checks, board pass; PATH logic run in a harness). The MSVC `/W4 /WX` build and a real pane have NOT run.
-- Reordering in `lb`: `lb move N --before/--after M|--top|--bottom`, `pos` (log version 4), board.c reads it. Landed with this update. Also landed: `lb do`, `done` records git's change count, `hooks.txt` (see design/tasks.md). NEXT: the board's drag polish (insertion line, lift, call `lb move` on drop) in `boardwin.c`/`frame.c`, which needs a real window to look at.
+Remaining, in this order (each is one PR; read design/tasks.md first):
+6. Board drag polish in `boardwin.c`/`frame.c`: lift, insertion line, call `lb move` on drop (the log side exists). Needs a window to look at.
+7. Instant feel in the window: watch the log file (change notification on `logbook.db-wal`) instead of polling every 1.5 s; optimistic moves with rollback (copy the prototype's behaviour: show at once, run `lb`, roll back with the refusal line). `lb changes --since N` is there for cheap "what changed".
+8. Triage flag for imports (a flag on Ideas, count in the header; promoting clears it) and everything in the command menu (`palette.c`).
+9. Budget tests that fail when output grows: partly there (tests in test_lb: show/--new/changes budgets). Add: `ls`, `next`, `status` budgets with 100 tasks.
+10. Host adapter: identity, liveness, status behind one interface in `lb.c`/`lb_main.c` (today `berthctl ls --json`, OSC 7501, BERTH_* env). Then standalone (design/standalone-proposal.md sections 11 and 19): web board on `lb`, generic host, packaging, cross-OS CI.
+NEXT STEP: 6 (or 9 if no Windows machine is at hand: it needs none).
+
+## Open work
+- No open PRs from this thread. Windows thread: owns real-machine testing (`build.bat check`).
 
 ## Rules (Davy's)
 - One PR per step. Merge yourself after an Opus review (Agent with model opus, give it the diff and ask for real bugs only) plus tests. Davy accepts Wine/mingw testing instead of his Windows machine ("alien"); the alien is only for critical paths and for what cannot run elsewhere (MSVC `/W4 /WX`, `build.bat` links, real window/GPU/ConPTY).
