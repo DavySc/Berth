@@ -140,12 +140,15 @@ static bool spawn(Pty *p, const wchar_t *cmdline, const wchar_t *folder, int col
     DWORD en = GetModuleFileNameW(NULL, exe, MAX_PATH);
     wchar_t *slash = en && en < MAX_PATH ? wcsrchr(exe, L'\\') : NULL;
     DWORD pn = GetEnvironmentVariableW(L"PATH", NULL, 0);
+    if (pn <= 1) pn = 0; /* unset, or set but empty: nothing to append to */
     if (slash) {
-      *slash = 0;
-      path_cap = 8 + wcslen(exe) + 1 + pn + 1;
+      if (slash == exe + 2 && exe[1] == L':') slash[1] = 0; /* "C:\" keeps its backslash: "C:" alone is the current folder of drive C */
+      else *slash = 0;
+      bool quote = wcschr(exe, L';') != NULL; /* a folder with ';' in it would split into two entries */
+      path_cap = 8 + 2 + wcslen(exe) + 1 + pn + 1;
       path_var = malloc(path_cap * sizeof *path_var);
       if (path_var) {
-        int k = _snwprintf_s(path_var, path_cap, _TRUNCATE, L"PATH=%ls", exe);
+        int k = _snwprintf_s(path_var, path_cap, _TRUNCATE, quote ? L"PATH=\"%ls\"" : L"PATH=%ls", exe);
         DWORD got = pn ? GetEnvironmentVariableW(L"PATH", path_var + k + 1, (DWORD)(path_cap - (size_t)k - 1)) : 0;
         if (k < 0 || (pn && (!got || got >= pn))) { free(path_var); path_var = NULL; }
         else if (got) path_var[k] = L';';
