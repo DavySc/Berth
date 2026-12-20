@@ -243,32 +243,46 @@ static int launch_agent(void *ctx, const char *const *argv, int argc) {
 
 /* Runs gh or az for `lb import` and collects what it prints: stdout apart from stderr (az warns on stderr, and the
  * answer must stay JSON). It gets no window, no console input and 30 seconds. */
-static void drain(HANDLE h, char *buf, size_t cap, size_t *n) {
+static void drain(HANDLE h, char *buf, size_t cap, size_t *n, bool keep_end) {
   DWORD avail = 0;
   while (h && PeekNamedPipe(h, NULL, 0, NULL, &avail, NULL) && avail) {
     DWORD got = 0, want = avail;
     char scratch[4096];
     if (want > sizeof scratch) want = sizeof scratch;
     if (!ReadFile(h, scratch, want, &got, NULL) || !got) break;
-    for (DWORD i = 0; i < got && *n + 1 < cap; i++) buf[(*n)++] = scratch[i]; /* more than cap is dropped */
+    for (DWORD i = 0; i < got; i++) {
+      if (*n + 1 >= cap) { /* full: what came first is dropped for a check (its end is what says why), what came last for the rest */
+        if (!keep_end) break;
+        size_t drop = *n > 4096 ? 4096 : *n;
+        memmove(buf, buf + drop, *n - drop);
+        *n -= drop;
+      }
+      buf[(*n)++] = scratch[i];
+    }
   }
 }
 
-static int fetch_remote(void *ctx, const char *const *argv, int argc, char *out, size_t cap) {
-  (void)ctx;
+/* One program, run without a window, its output collected, a time limit, and a job so that what it starts goes with
+ * it. merge: stderr joins stdout, in the order it came (a check's output); else they stay apart and, if it fails,
+ * what it said on stderr is the answer. Returns its exit code, -1 if it could not be started. */
+static int run_captured(const char *const *argv, int argc, char *out, size_t cap, ULONGLONG limit_ms, bool merge) {
   static Command c;
   if (!build_command(argv, argc, &c)) return -1;
-  SetEnvironmentVariableW(L"GH_PROMPT_DISABLED", L"1"); /* ask nothing: nobody is there to answer */
-  SetEnvironmentVariableW(L"NO_COLOR", L"1");
   SECURITY_ATTRIBUTES sa = { sizeof sa, NULL, TRUE };
   HANDLE out_r = NULL, out_w = NULL, err_r = NULL, err_w = NULL;
-  if (!CreatePipe(&out_r, &out_w, &sa, 0) || !CreatePipe(&err_r, &err_w, &sa, 0)) return -1;
+  if (!CreatePipe(&out_r, &out_w, &sa, 1 << 20)) return -1; /* a big pipe: a chatty check is not held up by our polling */
+  if (merge) {
+    DuplicateHandle(GetCurrentProcess(), out_w, GetCurrentProcess(), &err_w, 0, TRUE, DUPLICATE_SAME_ACCESS);
+  } else if (!CreatePipe(&err_r, &err_w, &sa, 0)) {
+    CloseHandle(out_r);
+    CloseHandle(out_w);
+    return -1;
+  }
   SetHandleInformation(out_r, HANDLE_FLAG_INHERIT, 0);
-  SetHandleInformation(err_r, HANDLE_FLAG_INHERIT, 0);
+  if (err_r) SetHandleInformation(err_r, HANDLE_FLAG_INHERIT, 0);
   HANDLE nul = CreateFileW(L"NUL", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, &sa, OPEN_EXISTING, 0, NULL);
   STARTUPINFOW si = { .cb = sizeof si, .dwFlags = STARTF_USESTDHANDLES, .hStdInput = nul, .hStdOutput = out_w, .hStdError = err_w };
   PROCESS_INFORMATION pi;
-  /* a job, so that what az.cmd starts (python) goes with it when the time is up */
   HANDLE job = CreateJobObjectW(NULL, NULL);
   if (job) {
     JOBOBJECT_EXTENDED_LIMIT_INFORMATION lim = { 0 };
@@ -287,29 +301,47 @@ static int fetch_remote(void *ctx, const char *const *argv, int argc, char *out,
   if (ok) {
     char errtext[2048];
     size_t nout = 0, nerr = 0;
+    bool timed_out = false;
     ULONGLONG start = GetTickCount64();
     for (;;) {
-      drain(out_r, out, cap, &nout);
-      drain(err_r, errtext, sizeof errtext, &nerr);
+      drain(out_r, out, cap, &nout, merge);
+      if (err_r) drain(err_r, errtext, sizeof errtext, &nerr, false);
       if (WaitForSingleObject(pi.hProcess, 20) == WAIT_OBJECT_0) break;
-      if (GetTickCount64() - start > 30000) {
+      if (GetTickCount64() - start > limit_ms) {
+        timed_out = true;
         if (job) TerminateJobObject(job, 1);
         else TerminateProcess(pi.hProcess, 1);
-        snprintf(errtext, sizeof errtext, "no answer in 30 seconds");
-        nerr = strlen(errtext);
         WaitForSingleObject(pi.hProcess, 2000);
         break;
       }
     }
-    drain(out_r, out, cap, &nout);
-    drain(err_r, errtext, sizeof errtext, &nerr);
+    drain(out_r, out, cap, &nout, merge);
+    if (err_r) drain(err_r, errtext, sizeof errtext, &nerr, false);
     DWORD exit_code = 1;
     GetExitCodeProcess(pi.hProcess, &exit_code);
-    code = (int)exit_code;
+    code = exit_code > 0x7FFFFFFF ? 255 : (int)exit_code; /* a crash (0xC0000005) is a failure, not "could not start" */
     out[nout] = 0;
-    errtext[nerr] = 0;
-    if (!code && nerr && !nout) code = 1; /* it said something and gave no answer */
-    if (code && nerr) snprintf(out, cap, "%s", errtext); /* what it complained about */
+    char note[96] = "";
+    if (timed_out) snprintf(note, sizeof note, "\n[no end in %llu seconds: stopped]", limit_ms / 1000);
+    else if (exit_code > 0x7FFFFFFF) snprintf(note, sizeof note, "\n[the program crashed: exit code 0x%08lX]", (unsigned long)exit_code);
+    if (note[0]) {
+      size_t room = cap - 1 - strlen(note);
+      if (nout > room) { /* keep the end, and the note after it */
+        memmove(out, out + nout - room, room);
+        nout = room;
+      }
+      snprintf(out + nout, cap - nout, "%s", note);
+      if (!code) code = 1;
+    }
+    if (timed_out && !merge) { /* an answer that stopped halfway is no answer */
+      snprintf(out, cap, "no answer in %llu seconds", limit_ms / 1000);
+      nerr = 0;
+    }
+    if (!merge) {
+      errtext[nerr] = 0;
+      if (!code && nerr && !nout) code = 1; /* it said something and gave no answer */
+      if (code && nerr) snprintf(out, cap, "%s", errtext); /* what it complained about */
+    }
     CloseHandle(pi.hThread);
     CloseHandle(pi.hProcess);
   } else {
@@ -317,8 +349,21 @@ static int fetch_remote(void *ctx, const char *const *argv, int argc, char *out,
   }
   if (job) CloseHandle(job); /* anything of it still running ends here */
   CloseHandle(out_r);
-  CloseHandle(err_r);
+  if (err_r) CloseHandle(err_r);
   return code;
+}
+
+static int fetch_remote(void *ctx, const char *const *argv, int argc, char *out, size_t cap) {
+  (void)ctx;
+  SetEnvironmentVariableW(L"GH_PROMPT_DISABLED", L"1"); /* ask nothing: nobody is there to answer */
+  SetEnvironmentVariableW(L"NO_COLOR", L"1");
+  return run_captured(argv, argc, out, cap, 30000, false);
+}
+
+/* A check runs where lb was run, in the pane's folder, with the pane's environment. */
+static int run_check_here(void *ctx, const char *const *argv, int argc, char *out, size_t cap, unsigned timeout_s) {
+  (void)ctx;
+  return run_captured(argv, argc, out, cap, (ULONGLONG)timeout_s * 1000, true);
 }
 
 int wmain(int argc, wchar_t **wargv) {
@@ -343,14 +388,25 @@ int wmain(int argc, wchar_t **wargv) {
     return LB_FAILED;
   }
   char agents[1100];
-  env_text(L"LB_AGENTS", agents, sizeof agents);
+  bool in_pane = GetEnvironmentVariableW(L"" ENV_HOST, NULL, 0) || GetEnvironmentVariableW(L"" ENV_PANE, NULL, 0); /* an agent must not point lb at a file of its own */
+  if (!in_pane) env_text(L"LB_AGENTS", agents, sizeof agents);
+  else agents[0] = 0;
   if (!agents[0]) { /* agents.txt beside the log */
     snprintf(agents, sizeof agents, "%s", db);
     char *cut = strrchr(agents, '\\');
     if (cut && (size_t)(cut - agents) + 12 < sizeof agents) strcpy(cut + 1, "agents.txt");
     else agents[0] = 0;
   }
-  LbEnv env = { .db = db, .live = ask_berth, .emit = emit_to_pane, .agents = agents[0] ? agents : NULL, .launch = launch_agent, .prepare = prepare_agent, .fetch = fetch_remote };
+  char checks[1100];
+  if (!in_pane) env_text(L"LB_CHECKS", checks, sizeof checks);
+  else checks[0] = 0;
+  if (!checks[0]) { /* checks.txt beside the log */
+    snprintf(checks, sizeof checks, "%s", db);
+    char *cut = strrchr(checks, '\\');
+    if (cut && (size_t)(cut - checks) + 12 < sizeof checks) strcpy(cut + 1, "checks.txt");
+    else checks[0] = 0;
+  }
+  LbEnv env = { .db = db, .live = ask_berth, .emit = emit_to_pane, .agents = agents[0] ? agents : NULL, .launch = launch_agent, .prepare = prepare_agent, .fetch = fetch_remote, .run_check = run_check_here, .checks = checks[0] ? checks : NULL };
   env_text(L"" ENV_HOST, env.who_host, sizeof env.who_host);
   env_text(L"" ENV_SESSION, env.who_session, sizeof env.who_session);
   char pane[16];

@@ -90,6 +90,11 @@ void board_sub(const BoardTask *t, CardState s, int64_t now, wchar_t *out, int c
     default: wcsncpy(out, L"finished", (size_t)cap); break;
   }
   out[cap - 1] = 0;
+  if (t->check && s != CS_DONE) { /* how its checks last went */
+    size_t used = wcslen(out);
+    _snwprintf(out + used, (size_t)cap - used, t->check == 2 ? L" \x00B7 check failed" : L" \x00B7 checks passed");
+    out[cap - 1] = 0;
+  }
 }
 
 /* ------------------------------------------------------------------ moving */

@@ -20,6 +20,7 @@ typedef struct {
   int64_t id;
   char title[201], status[9], session[33];
   int blockers;   /* tasks it waits for that are not done */
+  int check;      /* the last run of its checks: 0 none, 1 passed, 2 failed */
   int claim_pane; /* 0: nobody */
   int64_t last_seen;
 } BoardTask;

@@ -38,6 +38,9 @@ void agents_defaults(Agents *out);
 /* Adds what the text says to what is in `out` (a name that is there again is replaced). Returns 0, or the number of
  * the first line that is wrong, with the reason in err. */
 int agents_parse(const char *text, Agents *out, char *err, size_t err_cap);
+/* The same file format for any list of named command lines (checks.txt): nothing is built in, and `default` is an
+ * entry like the others (for checks, the words after it are check names). Returns 0 or the line that is wrong. */
+int agents_parse_set(const char *text, Agents *out, char *err, size_t err_cap);
 /* name NULL or "": the default. NULL if there is none like that. */
 const Agent *agents_find(const Agents *a, const char *name);
 /* The words of the command line for task id. store holds them; argv points into it. Returns how many, or -1 if a word
