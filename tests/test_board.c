@@ -231,6 +231,41 @@ int main(void) {
     first[COL_CAN] = 1; /* the first card is scrolled out above */
     CHECK(board_insert_at(&g, &c, first, COL_CAN, b0.y) == 1);
   }
+  /* the guess shown before lb answers */
+  {
+    BoardTask g[6];
+    memset(g, 0, sizeof g);
+    const char *st[6] = { "doing", "ready", "ready", "proposed", "proposed", "done" };
+    for (int i = 0; i < 6; i++) { g[i].id = i + 1; snprintf(g[i].status, sizeof g[i].status, "%s", st[i]); }
+    g[2].blockers = 1; /* #3 waits */
+    char a[4][24];
+    board_apply_op(g, 6, 4, OP_READY); /* an idea becomes ready: it can start, so it sits in Can start before the waiting #3 */
+    CHECK(!strcmp(g[3].status, "ready") && g[1].id == 2 && g[2].id == 4 && g[3].id == 3 && g[4].id == 5 && g[5].id == 6);
+    board_apply_op(g, 6, 1, OP_RELEASE); /* the claim goes: it is ready again, and (with nobody on it) can start */
+    CHECK(!strcmp(g[0].status, "ready") && g[0].claim_pane == 0 && g[2].id == 1 && g[0].id == 2 && g[1].id == 4);
+    board_apply_op(g, 6, 6, OP_REOPEN);
+    int found = 0;
+    for (int i = 0; i < 6; i++) if (g[i].id == 6) found = !strcmp(g[i].status, "ready") && i < 5;
+    CHECK(found); /* the reopened one left the finished end */
+    BoardTask h[4];
+    memset(h, 0, sizeof h);
+    for (int i = 0; i < 4; i++) { h[i].id = 10 + i; snprintf(h[i].status, sizeof h[i].status, "ready"); }
+    snprintf(a[0], 24, "move"); snprintf(a[1], 24, "13"); snprintf(a[2], 24, "--top");
+    board_apply_reorder(h, 4, a, 3);
+    CHECK(h[0].id == 13 && h[1].id == 10 && h[3].id == 12);
+    snprintf(a[1], 24, "13"); snprintf(a[2], 24, "--bottom");
+    board_apply_reorder(h, 4, a, 3);
+    CHECK(h[3].id == 13 && h[0].id == 10);
+    snprintf(a[1], 24, "10"); snprintf(a[2], 24, "--before"); snprintf(a[3], 24, "12");
+    board_apply_reorder(h, 4, a, 4);
+    CHECK(h[0].id == 11 && h[1].id == 10 && h[2].id == 12 && h[3].id == 13);
+    snprintf(a[1], 24, "13"); snprintf(a[3], 24, "11");
+    board_apply_reorder(h, 4, a, 4);
+    CHECK(h[0].id == 13 && h[1].id == 11 && h[2].id == 10 && h[3].id == 12);
+    snprintf(a[1], 24, "12"); snprintf(a[3], 24, "99"); /* an anchor that is not there: unchanged */
+    board_apply_reorder(h, 4, a, 4);
+    CHECK(h[0].id == 13 && h[3].id == 12);
+  }
   printf("%d checks, %d failures\n", checks, failures);
   return failures != 0;
 }

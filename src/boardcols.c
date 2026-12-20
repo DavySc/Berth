@@ -2,6 +2,7 @@
 #include "boardcols.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <wchar.h>
 
@@ -137,6 +138,78 @@ int board_op_args(BoardOp op, int64_t id, char args[4][24]) {
 }
 
 bool board_can_start_on_tab(CardState s) { return s == CS_CAN; }
+
+/* The group a task sorts in, as board_load's ORDER BY: doing, can start, waiting, ideas, finished. */
+static int group_of(const BoardTask *t) {
+  if (!strcmp(t->status, "doing")) return 0;
+  if (!strcmp(t->status, "ready")) return t->blockers == 0 ? 1 : 2;
+  if (!strcmp(t->status, "done")) return 4;
+  return 3;
+}
+
+/* Takes element `from` out and puts it back so that it sits at index `to` of the array without it. */
+static void move_element(BoardTask *t, int n, int from, int to) {
+  BoardTask x = t[from];
+  if (to > from) {
+    for (int i = from; i < to; i++) t[i] = t[i + 1];
+  } else {
+    for (int i = from; i > to; i--) t[i] = t[i - 1];
+  }
+  t[to] = x;
+  (void)n;
+}
+
+void board_apply_op(BoardTask *t, int n, int64_t id, BoardOp op) {
+  int k = -1;
+  for (int i = 0; i < n; i++)
+    if (t[i].id == id) k = i;
+  if (k < 0 || op == OP_NONE) return;
+  BoardTask *x = &t[k];
+  if (op == OP_READY || op == OP_REOPEN) snprintf(x->status, sizeof x->status, "ready");
+  else if (op == OP_PROPOSE) snprintf(x->status, sizeof x->status, "proposed");
+  else if (op == OP_RELEASE) {
+    snprintf(x->status, sizeof x->status, "ready");
+    x->session[0] = 0;
+    x->claim_pane = 0;
+    x->last_seen = 0;
+  }
+  if (op == OP_REOPEN) x->check = 0;
+  /* the end of its new group: take it out, then let each one sink to its group, keeping the others' order */
+  move_element(t, n, k, n - 1);
+  for (int i = 1; i < n; i++) /* insertion sort by group: stable */
+    for (int j = i; j > 0 && group_of(&t[j - 1]) > group_of(&t[j]); j--) {
+      BoardTask s = t[j];
+      t[j] = t[j - 1];
+      t[j - 1] = s;
+    }
+}
+
+void board_apply_reorder(BoardTask *t, int n, char args[4][24], int nargs) {
+  if (nargs < 3 || strcmp(args[0], "move")) return;
+  int64_t id = atoll(args[1]);
+  int k = -1;
+  for (int i = 0; i < n; i++)
+    if (t[i].id == id) k = i;
+  if (k < 0) return;
+  int g = group_of(&t[k]), first = -1, last = -1;
+  for (int i = 0; i < n; i++)
+    if (i != k && group_of(&t[i]) == g) {
+      if (first < 0) first = i;
+      last = i;
+    }
+  if (first < 0) return;
+  int to; /* index in the array without the card */
+  if (!strcmp(args[2], "--top")) to = first > k ? first - 1 : first;
+  else if (!strcmp(args[2], "--bottom")) to = last > k ? last : last + 1;
+  else if (!strcmp(args[2], "--before") && nargs == 4) {
+    int m = -1;
+    for (int i = 0; i < n; i++)
+      if (t[i].id == atoll(args[3])) m = i;
+    if (m < 0 || group_of(&t[m]) != g) return; /* lb would refuse it: leave the picture alone */
+    to = m > k ? m - 1 : m;
+  } else return;
+  move_element(t, n, k, to);
+}
 
 bool board_reorderable(BoardCol col) { return col == COL_IDEAS || col == COL_CAN || col == COL_DOING; }
 

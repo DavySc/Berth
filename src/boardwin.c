@@ -22,6 +22,8 @@ static CardState state[BOARD_MAX];
 static Columns cols;
 static int ntasks = -2; /* -2 not read yet, -1 no log */
 static ULONGLONG read_at, sweep_at;
+static ULONGLONG log_sig; /* what the log file looked like at the last read: a change is noticed in 100 ms, not 1.5 s */
+static bool guessed;      /* the cards show a move lb has not answered yet: no read replaces it until lb is done */
 static int64_t now_s;
 
 static int first[COL_N];
@@ -164,8 +166,30 @@ static void rebuild(void) {
     if (first[c] > cols.col[c].n) first[c] = 0;
 }
 
+/* The size and time of the log and its write-ahead file, from the file itself (a directory entry can lag behind on NTFS). */
+static ULONGLONG file_sig(const wchar_t *path) {
+  HANDLE h = CreateFileW(path, FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, 0, NULL);
+  if (h == INVALID_HANDLE_VALUE) return 0;
+  BY_HANDLE_FILE_INFORMATION i;
+  ULONGLONG sig = 0;
+  if (GetFileInformationByHandle(h, &i))
+    sig = ((ULONGLONG)i.ftLastWriteTime.dwHighDateTime << 32 | i.ftLastWriteTime.dwLowDateTime) * 31 + ((ULONGLONG)i.nFileSizeHigh << 32 | i.nFileSizeLow);
+  CloseHandle(h);
+  return sig;
+}
+
+static ULONGLONG log_signature(void) {
+  char db[1024];
+  wchar_t w[1100];
+  if (!log_path(db, sizeof db) || !MultiByteToWideChar(CP_UTF8, 0, db, -1, w, 1000)) return 0;
+  ULONGLONG a = file_sig(w);
+  wcscat_s(w, 1100, L"-wal");
+  return a * 1000003 + file_sig(w);
+}
+
 /* Read again. Returns whether anything shown changed. */
 static bool reload(void) {
+  log_sig = log_signature();
   static BoardTask fresh[BOARD_MAX];
   char db[1024];
   int n = log_path(db, sizeof db) ? board_load(db, fresh, BOARD_MAX) : -1;
@@ -279,8 +303,8 @@ static void select_at(int col, int k) {
   board_scroll_to(&geom, sel_k, cols.col[col].n, &first[col]);
 }
 
-static void run_args(char a[4][24], int n) {
-  if (!n) return;
+static bool run_args(char a[4][24], int n) {
+  if (!n) return false;
   wchar_t args[96] = L"";
   for (int i = 0; i < n; i++) {
     wchar_t w[24];
@@ -288,13 +312,23 @@ static void run_args(char a[4][24], int n) {
     wcscat_s(args, 96, i ? L" " : L"");
     wcscat_s(args, 96, w);
   }
-  if (lb_proc) { app_toast(L"Still busy with the last move"); return; }
-  if (!run_lb(args, true, 10000)) app_toast(L"Could not start lb.exe. Is it next to berth.exe?");
+  if (lb_proc) { app_toast(L"Still busy with the last move"); return false; }
+  if (!run_lb(args, true, 10000)) {
+    app_toast(L"Could not start lb.exe. Is it next to berth.exe?");
+    return false;
+  }
+  return true;
 }
 
+/* A move shows at once: the cards are rearranged as lb will most likely leave them, and when lb has answered the log is read again,
+ * which keeps the guess or, if lb refused, takes it back (its first line is in a toast). */
 static void do_move(BoardOp op, int64_t id) {
   char a[4][24];
-  run_args(a, board_op_args(op, id, a));
+  if (run_args(a, board_op_args(op, id, a))) {
+    board_apply_op(tasks, ntasks, id, op);
+    guessed = true;
+    rebuild();
+  }
 }
 
 static void ask_release(const BoardTask *t) {
@@ -591,7 +625,11 @@ void tasks_up(int x, int y) {
       tasks_close();
       app_start_task_in(tab, id, agents.a[agent_i].name);
     } else if (drag_col >= 0 && drag_insert >= 0 && reorder_n) {
-      run_args(reorder_args, reorder_n);
+      if (run_args(reorder_args, reorder_n)) {
+        board_apply_reorder(tasks, ntasks, reorder_args, reorder_n);
+        guessed = true;
+        rebuild();
+      }
     } else if (drag_col >= 0) {
       try_move(ti, (BoardCol)drag_col);
     }
@@ -654,12 +692,15 @@ bool tasks_tick(void) {
     } else if (code) {
       app_toast(L"lb could not move it (exit %lu). Is lb.exe next to berth.exe?", (unsigned long)code);
     }
+    guessed = false; /* lb has answered: what the log says now is the truth */
     if (open) {
       reload();
       redraw = true;
     }
   }
-  if (open && GetTickCount64() - read_at >= 1500) redraw |= reload();
+  /* the log file changing (an agent's `lb start`, a note, a move from another window) is seen within a tick; the clock still moves
+   * the cards on (quiet claims turn idle) every few seconds */
+  if (open && !guessed && (log_signature() != log_sig || GetTickCount64() - read_at >= 5000)) redraw |= reload();
   return redraw;
 }
 
