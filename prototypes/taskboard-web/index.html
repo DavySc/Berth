@@ -1,10 +1,11 @@
 <!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><title>Task board prototype</title>
-<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
 <style>
 :root{--bg:#14161a;--panel:#1b1e24;--card:#22262d;--line:#2d323b;--text:#e7e9ee;--dim:#8b93a1;--accent:#7aa2ff;--ok:#5fd39a;--warn:#f1b84b;--bad:#ef6f6f}
 @media (prefers-color-scheme:light){:root{--bg:#f5f6f8;--panel:#eceef2;--card:#fff;--line:#d9dde4;--text:#1a1d23;--dim:#6b7280;--accent:#3b6ef5;--ok:#1f9d63;--warn:#b7791f;--bad:#d64545}}
-*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:14px/1.4 system-ui,-apple-system,"Segoe UI",sans-serif;height:100vh;display:flex;flex-direction:column}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:14px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;height:100vh;height:100dvh;-webkit-tap-highlight-color:transparent;display:flex;flex-direction:column}
 header{display:flex;align-items:center;gap:12px;padding:10px 16px;border-bottom:1px solid var(--line)}
 header h1{font-size:14px;font-weight:600;margin:0}header .sp{flex:1}
 kbd{font:11px ui-monospace,monospace;background:var(--panel);border:1px solid var(--line);border-radius:4px;padding:1px 5px;color:var(--dim)}
@@ -32,10 +33,27 @@ footer .msg{flex:1}footer .err{color:var(--bad)}
 #menu.open{display:flex}#menu .box{width:480px;background:var(--panel);border:1px solid var(--line);border-radius:12px;overflow:hidden;box-shadow:0 20px 60px #0008}
 #menu input{width:100%;background:none;border:0;border-bottom:1px solid var(--line);padding:14px;color:var(--text);font-size:15px;outline:0}
 #menu li{list-style:none;padding:8px 14px;display:flex;justify-content:space-between;cursor:pointer}#menu li.on{background:var(--card)}#menu ul{margin:0;padding:4px 0;max-height:300px;overflow:auto}
+.acts{display:flex;flex-wrap:wrap;gap:6px;margin:12px 0}.acts button{flex:1 1 40%;min-height:44px;background:var(--card);color:var(--text);border:1px solid var(--line);border-radius:8px;font:inherit;cursor:pointer}
+.acts button:disabled{opacity:.4}.acts button:active{border-color:var(--accent)}
+#drawer .x{position:absolute;right:10px;top:10px;min-width:44px;min-height:44px;background:none;border:0;color:var(--dim);font-size:22px;cursor:pointer}
+@media (max-width:720px){
+ header{padding:10px 12px;padding-top:max(10px,env(safe-area-inset-top))}
+ #hint,#open-menu kbd,footer .keys,#drawer .keys{display:none}
+ button.k{min-height:40px;padding:6px 12px}
+ main{display:flex;overflow-x:auto;scroll-snap-type:x mandatory;gap:10px;padding:10px 12px;-webkit-overflow-scrolling:touch}
+ .col{flex:0 0 84vw;scroll-snap-align:center}
+ .card{padding:12px;cursor:pointer;touch-action:manipulation}.card .m{font-size:13px}
+ footer{padding:8px 12px calc(8px + env(safe-area-inset-bottom));flex-wrap:wrap;gap:4px 12px}
+ #drawer{left:0;right:0;top:auto;width:auto;max-height:75dvh;border-left:0;border-top:1px solid var(--line);border-radius:14px 14px 0 0;transform:translateY(105%);padding-bottom:calc(16px + env(safe-area-inset-bottom))}
+ #drawer.open{transform:none;box-shadow:0 -10px 40px #0006}
+ #menu{padding-top:8vh;align-items:flex-start}#menu .box{width:calc(100vw - 24px)}#menu li{padding:14px}#menu input{font-size:16px}
+ #drawer h3{padding-right:44px}
+}
+@media (pointer:coarse){.card{cursor:pointer}}
 </style></head><body>
-<header><h1>Tasks</h1><span id="count" style="color:var(--dim)"></span><span class="sp"></span><span style="color:var(--dim)">simulated agents</span><button class="k" id="open-menu"><kbd>Ctrl K</kbd> commands</button></header>
+<header><h1>Tasks</h1><span id="count" style="color:var(--dim)"></span><span class="sp"></span><span id="hint" style="color:var(--dim)">simulated agents</span><button class="k" id="open-menu"><kbd>Ctrl K</kbd> Commands</button></header>
 <main id="board"></main>
-<footer><span class="msg" id="msg">h j k l move · R ready · P propose · Enter details · drag cards between columns</span><span id="chg"></span></footer>
+<footer><span class="msg" id="msg">Tap a card for actions. Swipe sideways for more columns.</span><span id="chg"></span></footer>
 <aside id="drawer"></aside>
 <div id="menu"><div class="box"><input id="q" placeholder="Type a command…" autocomplete="off"><ul id="list"></ul></div></div>
 <script>
@@ -79,7 +97,7 @@ function render(){const b=document.getElementById("board");b.innerHTML="";
    c.className="card"+(t.id===sel?" sel":"")+(pending.has(t.id)?" pending":"")+(t.waiting?" waiting":"");c.draggable=true;c.dataset.id=t.id;
    const dot=t.state==="done"?"done":quiet(t)?"quiet":t.state==="doing"?"working":"";
    c.innerHTML=`<div class="t"><span class="id">#${t.id}</span><span>${t.title}</span></div><div class="m">${dot?`<span class="dot ${dot}"></span>`:""}${t.agent?`<span class="tag">${t.agent}</span>`:""}${t.waiting?`<span>waits for #${t.waiting}</span>`:""}${quiet(t)?"<span>quiet 30m+</span>":""}</div>`;
-   c.onclick=()=>{sel=t.id;render()};c.ondblclick=()=>openDrawer(t.id);
+   const touch=matchMedia("(pointer:coarse)");c.onclick=()=>{sel=t.id;if(touch.matches)openDrawer(t.id);else render()};c.ondblclick=()=>openDrawer(t.id);
    c.ondragstart=e=>{e.dataTransfer.setData("t",t.id);c.classList.add("drag")};c.ondragend=()=>c.classList.remove("drag");box.appendChild(c)}
   col.ondragover=e=>{e.preventDefault();col.classList.add("over")};col.ondragleave=()=>col.classList.remove("over");
   col.ondrop=e=>{e.preventDefault();col.classList.remove("over");move(+e.dataTransfer.getData("t"),k)};b.appendChild(col)}
@@ -92,10 +110,15 @@ function brief(t){return `#${t.id} ${t.state}${t.agent?" "+t.agent:""} ${t.title
 function resume(t){return brief(t)+"\nsummary: "+(t.summary||"-")+"\n"+t.findings.slice(-5).map(f=>"- "+f).join("\n")}
 function openDrawer(id){sel=id;const t=tasks.find(x=>x.id===id),d=document.getElementById("drawer");
  const text=tier==="brief"?brief(t):resume(t);
- d.innerHTML=`<h3>#${t.id} ${t.title}</h3><div style="color:var(--dim)">what an agent reads, and what it costs</div>
+ const can={ready:t.state==="idea",idea:t.state==="ready",release:t.state==="doing",reopen:t.state==="done"};
+ d.innerHTML=`<button class="x" aria-label="Close">×</button><h3>#${t.id} ${t.title}</h3>
+ <div class="acts"><button data-a="ready" ${can.ready?"":"disabled"}>Mark ready</button><button data-a="idea" ${can.idea?"":"disabled"}>Back to ideas</button><button data-a="release" ${can.release?"":"disabled"}>Release</button><button data-a="reopen" ${can.reopen?"":"disabled"}>Reopen</button>${t.state==="doing"?'<button data-a="finish">Finish (needs result)</button>':""}</div>
+ <div style="color:var(--dim)">what an agent reads, and what it costs</div>
  <div class="seg"><button class="${tier==="brief"?"on":""}" data-t="brief">brief</button><button class="${tier==="resume"?"on":""}" data-t="resume">resume</button></div>
- <pre>${text}</pre><div style="color:var(--dim)">≈ ${tok(text)} tokens · <kbd>Esc</kbd> closes</div>`;
- d.classList.add("open");d.querySelectorAll("[data-t]").forEach(b=>b.onclick=()=>{tier=b.dataset.t;openDrawer(id)});render()}
+ <pre>${text}</pre><div style="color:var(--dim)">≈ ${tok(text)} tokens <span class="keys"> · <kbd>Esc</kbd> closes</span></div>`;
+ d.classList.add("open");d.querySelector(".x").onclick=()=>d.classList.remove("open");
+ d.querySelectorAll("[data-a]").forEach(b=>b.onclick=()=>{const a=b.dataset.a;d.classList.remove("open");move(id,a==="finish"?"done":a==="release"||a==="reopen"?"ready":a)});
+ d.querySelectorAll("[data-t]").forEach(b=>b.onclick=()=>{tier=b.dataset.t;openDrawer(id)});render()}
 // ---- command menu: every action lives here ----
 const cmds=[["Mark ready","R",()=>move(sel,"ready")],["Propose (back to ideas)","P",()=>move(sel,"idea")],["Release (stop claim)","",()=>move(sel,"ready")],["Reopen","",()=>move(sel,"ready")],
  ["Show details","Enter",()=>openDrawer(sel)],["New idea…","N",()=>{newIdea()}]];
