@@ -14,6 +14,7 @@
 #define TITLE_MAX 200
 #define TEXT_MAX 4000
 #define SHOWN_FINDINGS 5
+#define LS_ROWS 30 /* `ls`: rows before "N more"; a long list costs tokens every time an agent looks */
 #define CHANGES_MAX 30   /* `changes`: lines per answer */
 #define IDLE_AFTER_S (30 * 60) /* a claim whose agent has been silent this long is called idle */
 
@@ -591,9 +592,11 @@ static int cmd_add(Run *r, int argc, const char *const *argv) {
 
 static int cmd_ls(Run *r, int argc, const char *const *argv, bool only_next) {
   bool all = false;
+  int64_t limit = LS_ROWS;
   for (int i = 0; i < argc; i++) {
     if (!strcmp(argv[i], "--all") && !only_next) all = true;
-    else return fail(r, LB_USAGE, only_next ? "next takes nothing" : "usage: lb ls [--all]");
+    else if (!strcmp(argv[i], "--limit") && !only_next && i + 1 < argc && parse_id0(argv[i + 1], &limit)) i++; /* 0: every open task */
+    else return fail(r, LB_USAGE, only_next ? "next takes nothing" : "usage: lb ls [--all] [--limit N]");
   }
   sweep(r);
   const char *sql = only_next
@@ -607,8 +610,10 @@ static int cmd_ls(Run *r, int argc, const char *const *argv, bool only_next) {
   if (!st) return fail(r, LB_FAILED, "the task log could not be read: %s", sqlite3_errmsg(r->db));
   int n = 0;
   int64_t now = now_s(r);
+  int64_t more = 0;
   while (sqlite3_step(st) == SQLITE_ROW) {
     n++;
+    if (!all && !only_next && limit && n > limit) { more++; continue; }
     char tmp[TITLE_MAX + 8], who[48] = "", idle[40] = "";
     const char *status = (const char *)sqlite3_column_text(st, 2);
     int64_t blockers = sqlite3_column_int64(st, 7);
@@ -627,6 +632,7 @@ static int cmd_ls(Run *r, int argc, const char *const *argv, bool only_next) {
         clip((const char *)sqlite3_column_text(st, 1), TITLE_MAX, tmp, sizeof tmp), idle);
   }
   sqlite3_finalize(st);
+  if (more) put(&r->out, "... and %lld more (lb ls --limit 0 lists every open task, --all the finished ones too)\n", (long long)more);
   if (!n) put(&r->out, only_next ? "nothing is ready to start\n" : "no tasks\n");
   return LB_OK;
 }
@@ -1376,7 +1382,7 @@ static void print_hooks(Run *r, bool wsl) {
 
 static const char help_text[] =
     "lb: the task log shared by people and agents\n"
-    "  lb ls [--all]                  open tasks, one line each\n"
+    "  lb ls [--all] [--limit N]                  open tasks, one line each\n"
     "  lb next                        up to 3 tasks you may start now\n"
     "  lb show [N] [--all | --new]    brief, criteria, summary, last findings, result; --new: only what you have not read yet\n"
     "  lb changes [--since N]         the newest change number, and what changed after N\n"

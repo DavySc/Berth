@@ -167,6 +167,10 @@ lift, `lb move` on drop) is the next step in `boardwin.c`/`frame.c`.
   `release = ...`. Run after the change is in the log, 15 s at most, output dropped; a failing hook prints one line (`hook done failed`) and changes
   nothing. Person-owned file: agents cannot point `lb` at another one (the file is in the user's profile, like agents.txt and checks.txt).
 
+## Budgets
+
+`lb ls` prints 30 rows, then `... and N more`; `--limit 0` lists every open task, `--all` the finished ones too. `test_budgets` in `tests/test_lb.c` fails when `ls`, `next`, `changes`, `status`, `note` or `show --new` grow past their token limits (4 bytes ~ 1 token).
+
 ## Not done yet
 
 - A "can start" count in the status bar; starting an agent (not just a shell) from the board.
