@@ -21,10 +21,14 @@ built and why it differs from those notes.
   the claims of the dead, putting their task back to `ready`. Nobody has to keep a process running, and
   nothing is lost across a reboot. The board refreshes on Berth's pane events, which is what keeps it
   swept.
-- **Unknown is not dead.** If `berthctl` is missing, refused (control off), or garbled, nothing is
-  released. Only "no Berth is running for that session" (exit 3) or a list that lacks the pane releases.
+- **Unknown is not dead.** If `berthctl` is missing, refused (control off), cannot find a host or answers
+  garbled, nothing is released: berthctl's "no host" also happens when Berth runs with another elevation
+  or account, where every pane lives. Only a list that names the session's host and lacks the pane releases.
+  So claims stay while Berth is down, and are released when a host for that session answers again.
+- **An old answer never releases a new claim.** `lb` notes the newest event before it asks Berth, and
+  releases only claims made at or before it (`claim_ev`). Checks and writes of one command are one transaction.
 - One task per pane, one pane per task. `start` refuses a taken task and says so in a line an agent can act on;
-  `--takeover` is the explicit way past an idle claim. `proposed` tasks cannot be started: a person says `ready`.
+  `--takeover` is the explicit way past a claim you know is stuck. `proposed` tasks cannot be started: a person says `ready`.
 - Findings are only added. `checkpoint` stores a summary and the short read hides what came before it;
   `show --all` has everything. The short read is the last 5 findings after the summary, so resuming costs
   about the same on day 1 and day 30 (tested: under 400 tokens with 40 findings; `--tokens` prints the cost).

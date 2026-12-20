@@ -119,9 +119,9 @@ static const char schema[] =
     "CREATE TABLE IF NOT EXISTS tasks("
     " id INTEGER PRIMARY KEY, title TEXT NOT NULL, brief TEXT NOT NULL DEFAULT '', accept TEXT NOT NULL DEFAULT '',"
     " status TEXT NOT NULL DEFAULT 'proposed' CHECK(status IN('proposed','ready','doing','done')),"
-    " prio INTEGER NOT NULL DEFAULT 0, summary TEXT NOT NULL DEFAULT '', summary_at INTEGER NOT NULL DEFAULT 0,"
+    " prio INTEGER NOT NULL DEFAULT 0, summary TEXT NOT NULL DEFAULT '', summary_at INTEGER NOT NULL DEFAULT 0, summary_fid INTEGER NOT NULL DEFAULT 0,"
     " result TEXT NOT NULL DEFAULT '', created INTEGER NOT NULL, updated INTEGER NOT NULL,"
-    " claim_host TEXT, claim_pane INTEGER, claim_session TEXT, claimed_at INTEGER, last_seen INTEGER,"
+    " claim_host TEXT, claim_pane INTEGER, claim_session TEXT, claim_ev INTEGER, claimed_at INTEGER, last_seen INTEGER,"
     " CHECK((claim_host IS NULL) = (claim_pane IS NULL)));"
     "CREATE UNIQUE INDEX IF NOT EXISTS one_task_per_pane ON tasks(claim_host, claim_pane) WHERE claim_host IS NOT NULL;"
     "CREATE TABLE IF NOT EXISTS deps(task INTEGER NOT NULL, blocker INTEGER NOT NULL, PRIMARY KEY(task, blocker));"
@@ -141,6 +141,10 @@ static void event(Run *r, int64_t task, const char *kind, const char *detail) {
   exec(r, "INSERT INTO events(at, task, kind, detail) VALUES(?,?,?,?)", "iiss", now_s(r), task, kind, detail ? detail : "");
 }
 
+static bool begin(Run *r) { return sqlite3_exec(r->db, "BEGIN IMMEDIATE", NULL, NULL, NULL) == SQLITE_OK; }
+static void end_txn(Run *r, bool commit) { sqlite3_exec(r->db, commit ? "COMMIT" : "ROLLBACK", NULL, NULL, NULL); }
+static int busy(Run *r) { return fail(r, LB_FAILED, "the task log is busy or cannot be written: %s", sqlite3_errmsg(r->db)); }
+
 /* ------------------------------------------------------------------ liveness */
 /* Every Berth window has a session of its own, and a host for it: a claim is checked against
  * its own session's panes, and only that. */
@@ -152,6 +156,7 @@ typedef struct {
 typedef struct {
   SessionLive s[MAX_SESSIONS];
   int n;
+  int64_t ev; /* the newest event before Berth was asked: a claim made after it is not judged by this answer */
 } LiveSet;
 
 static void ask_one(Run *r, LiveSet *set, const char *session) {
@@ -167,6 +172,7 @@ static void ask_one(Run *r, LiveSet *set, const char *session) {
 /* Asks Berth about every session that holds a claim, plus `extra` if given. */
 static void gather(Run *r, LiveSet *set, const char *extra) {
   set->n = 0;
+  set->ev = scalar(r, "SELECT COALESCE(MAX(id), 0) FROM events", "");
   sqlite3_stmt *st = prep(r, "SELECT DISTINCT COALESCE(claim_session,'') FROM tasks WHERE claim_host IS NOT NULL", "");
   while (st && sqlite3_step(st) == SQLITE_ROW) ask_one(r, set, (const char *)sqlite3_column_text(st, 0));
   sqlite3_finalize(st);
@@ -189,7 +195,7 @@ static bool alive(const LiveSet *set, const char *session, const char *host, int
 
 /* In a transaction: release every claim whose pane is surely gone. */
 static void reconcile(Run *r, const LiveSet *set) {
-  sqlite3_stmt *st = prep(r, "SELECT id, claim_host, claim_pane, COALESCE(claim_session,'') FROM tasks WHERE claim_host IS NOT NULL", "");
+  sqlite3_stmt *st = prep(r, "SELECT id, claim_host, claim_pane, COALESCE(claim_session,'') FROM tasks WHERE claim_host IS NOT NULL AND claim_ev <= ?", "i", set->ev);
   if (!st) return;
   int64_t dead[256];
   size_t nd = 0;
@@ -209,9 +215,9 @@ static void sweep(Run *r) {
   if (scalar(r, "SELECT COUNT(*) FROM tasks WHERE claim_host IS NOT NULL", "") <= 0) return;
   LiveSet set;
   gather(r, &set, NULL);
-  sqlite3_exec(r->db, "BEGIN IMMEDIATE", NULL, NULL, NULL);
+  if (!begin(r)) return; /* busy: the next command sweeps */
   reconcile(r, &set);
-  sqlite3_exec(r->db, "COMMIT", NULL, NULL, NULL);
+  end_txn(r, true);
 }
 
 /* ------------------------------------------------------------------ small things */
@@ -311,15 +317,15 @@ static int cmd_add(Run *r, int argc, const char *const *argv) {
     return LB_USAGE;
   for (int k = 0; k < nafter; k++)
     if (scalar(r, "SELECT id FROM tasks WHERE id=?", "i", after[k]) != after[k]) return fail(r, LB_NO_TASK, "--after: no task #%lld", (long long)after[k]);
-  sqlite3_exec(r->db, "BEGIN IMMEDIATE", NULL, NULL, NULL);
+  if (!begin(r)) return busy(r);
   int64_t t = now_s(r);
   bool ok = exec(r, "INSERT INTO tasks(title, brief, accept, status, prio, created, updated) VALUES(?,?,?,?,?,?,?)", "ssssiii", title, brief,
                  accept, ready ? "ready" : "proposed", prio, t, t);
   int64_t id = (int64_t)sqlite3_last_insert_rowid(r->db);
   for (int k = 0; ok && k < nafter; k++) ok = exec(r, "INSERT OR IGNORE INTO deps(task, blocker) VALUES(?,?)", "ii", id, after[k]);
   if (ok) event(r, id, "added", title);
-  sqlite3_exec(r->db, ok ? "COMMIT" : "ROLLBACK", NULL, NULL, NULL);
-  if (!ok) return fail(r, LB_FAILED, "the task log could not be written: %s", sqlite3_errmsg(r->db));
+  end_txn(r, ok);
+  if (!ok) return busy(r);
   put(&r->out, "#%lld %s\n", (long long)id, ready ? "ready" : "proposed");
   return LB_OK;
 }
@@ -383,7 +389,7 @@ static int cmd_show(Run *r, int argc, const char *const *argv) {
     id = task_arg(r, &k, argc, argv);
     if (!id) return LB_USAGE;
   }
-  sqlite3_stmt *st = prep(r, "SELECT title, brief, accept, status, summary, summary_at, result, claim_host, claim_pane, last_seen FROM tasks WHERE id=?", "i", id);
+  sqlite3_stmt *st = prep(r, "SELECT title, brief, accept, status, summary, summary_at, result, claim_host, claim_pane, last_seen, summary_fid FROM tasks WHERE id=?", "i", id);
   if (!st || sqlite3_step(st) != SQLITE_ROW) {
     sqlite3_finalize(st);
     return fail(r, LB_NO_TASK, "no task #%lld", (long long)id);
@@ -401,7 +407,7 @@ static int cmd_show(Run *r, int argc, const char *const *argv) {
   put(&r->out, "#%lld %s: %s%s\n", (long long)id, (const char *)sqlite3_column_text(st, 0), (const char *)sqlite3_column_text(st, 3), who);
   if (*sqlite3_column_text(st, 1)) put(&r->out, "Brief: %s\n", (const char *)sqlite3_column_text(st, 1));
   if (*sqlite3_column_text(st, 2)) put(&r->out, "Accept: %s\n", (const char *)sqlite3_column_text(st, 2));
-  int64_t summary_at = sqlite3_column_int64(st, 5);
+  int64_t summary_at = sqlite3_column_int64(st, 5), summary_fid = sqlite3_column_int64(st, 10);
   char *summary = *sqlite3_column_text(st, 4) ? copy_of((const char *)sqlite3_column_text(st, 4)) : NULL;
   char *result = *sqlite3_column_text(st, 6) ? copy_of((const char *)sqlite3_column_text(st, 6)) : NULL;
   sqlite3_finalize(st);
@@ -422,7 +428,7 @@ static int cmd_show(Run *r, int argc, const char *const *argv) {
   free(summary);
 
   int64_t total = scalar(r, "SELECT COUNT(*) FROM findings WHERE task=?", "i", id);
-  int64_t fresh = all ? total : scalar(r, "SELECT COUNT(*) FROM findings WHERE task=? AND at>?", "ii", id, summary_at);
+  int64_t fresh = all ? total : scalar(r, "SELECT COUNT(*) FROM findings WHERE task=? AND id>?", "ii", id, summary_fid);
   int64_t shown = all || fresh <= SHOWN_FINDINGS ? fresh : SHOWN_FINDINGS;
   if (total) {
     if (shown == total) put(&r->out, "Findings (%lld):\n", (long long)total);
@@ -455,7 +461,7 @@ static int cmd_start(Run *r, int argc, const char *const *argv) {
     return fail(r, LB_FAILED, "start claims a task for the pane you are in, and BERTH_HOST / BERTH_PANE are not set: run it inside a Berth pane");
   static LiveSet set; /* big; the program runs one command */
   gather(r, &set, r->env->who_session);
-  sqlite3_exec(r->db, "BEGIN IMMEDIATE", NULL, NULL, NULL);
+  if (!begin(r)) return busy(r);
   reconcile(r, &set);
   int rc = LB_OK;
   sqlite3_stmt *st = prep(r, "SELECT status, claim_host, claim_pane, title, " OPEN_BLOCKERS " FROM tasks t WHERE id=?", "i", id);
@@ -489,19 +495,21 @@ static int cmd_start(Run *r, int argc, const char *const *argv) {
       rc = fail(r, LB_REFUSED, "this pane is still on #%lld: `lb done` or `lb release` it first", (long long)mine_other);
     } else {
       int64_t t = now_s(r);
-      bool ok = exec(r, "UPDATE tasks SET claim_host=?, claim_pane=?, claim_session=?, claimed_at=?, last_seen=?, status='doing', updated=? WHERE id=?",
+      bool ok = exec(r, "UPDATE tasks SET claim_host=?, claim_pane=?, claim_session=?, claim_ev=(SELECT COALESCE(MAX(id), 0) + 1 FROM events), claimed_at=?, last_seen=?, status='doing',"
+                     " updated=? WHERE id=?",
                      "sisiiii", r->env->who_host, (int64_t)r->env->who_pane, r->env->who_session, t, t, t, id);
       if (ok) event(r, id, "started", takeover ? "taken over" : "");
       else rc = fail(r, LB_FAILED, "could not claim: %s", sqlite3_errmsg(r->db));
     }
   }
-  sqlite3_exec(r->db, rc == LB_OK ? "COMMIT" : "ROLLBACK", NULL, NULL, NULL);
+  end_txn(r, rc == LB_OK);
   if (rc != LB_OK) return rc;
   /* The pane may have died while we wrote: look again, and let go of what is not real. */
   gather(r, &set, r->env->who_session);
-  sqlite3_exec(r->db, "BEGIN IMMEDIATE", NULL, NULL, NULL);
-  reconcile(r, &set);
-  sqlite3_exec(r->db, "COMMIT", NULL, NULL, NULL);
+  if (begin(r)) {
+    reconcile(r, &set);
+    end_txn(r, true);
+  }
   put(&r->out, "#%lld is yours. Brief and findings: lb show\n", (long long)id);
   return LB_OK;
 }
@@ -521,22 +529,28 @@ static int cmd_act(Run *r, Act act, int argc, const char *const *argv) {
   if (act != ACT_RELEASE && !*text) return fail(r, LB_USAGE, "%s: say what: lb %s [N] %s", names[act], names[act], needs[act]);
   if (!fits(r, "the text", text, TEXT_MAX)) return LB_USAGE;
 
+  if (!begin(r)) return busy(r);
+  /* the checks and the write are one transaction: a claim made a moment ago is seen */
   sqlite3_stmt *st = prep(r, "SELECT status, claim_host, claim_pane FROM tasks WHERE id=?", "i", id);
   if (!st || sqlite3_step(st) != SQLITE_ROW) {
     sqlite3_finalize(st);
+    end_txn(r, false);
     return fail(r, LB_NO_TASK, "no task #%lld", (long long)id);
   }
   bool claimed = sqlite3_column_type(st, 1) != SQLITE_NULL, is_mine = claimed && mine(r, st, 1);
   bool is_done = !strcmp((const char *)sqlite3_column_text(st, 0), "done");
   int64_t other_pane = sqlite3_column_int64(st, 2);
   sqlite3_finalize(st);
-  if (claimed && !is_mine && act != ACT_NOTE)
+  if (claimed && !is_mine && act != ACT_NOTE) {
+    end_txn(r, false);
     return fail(r, LB_REFUSED, "#%lld belongs to pane %lld, not to this one. If it is stuck: lb start %lld --takeover", (long long)id,
                 (long long)other_pane, (long long)id);
-  if (is_done && act != ACT_NOTE) return fail(r, LB_REFUSED, "#%lld is already done", (long long)id);
-
+  }
+  if (is_done && act != ACT_NOTE) {
+    end_txn(r, false);
+    return fail(r, LB_REFUSED, "#%lld is already done", (long long)id);
+  }
   int64_t t = now_s(r);
-  sqlite3_exec(r->db, "BEGIN IMMEDIATE", NULL, NULL, NULL);
   bool ok = true;
   const char *line = "";
   switch (act) {
@@ -545,8 +559,8 @@ static int cmd_act(Run *r, Act act, int argc, const char *const *argv) {
       line = "noted";
       break;
     case ACT_CHECKPOINT:
-      ok = exec(r, "UPDATE tasks SET summary=?, summary_at=? WHERE id=?", "sii", text, t, id) &&
-           exec(r, "INSERT INTO findings(task, at, text) VALUES(?,?,?)", "iis", id, t, "checkpoint: summary replaced the earlier findings in the short read");
+      ok = exec(r, "INSERT INTO findings(task, at, text) VALUES(?,?,?)", "iis", id, t, "checkpoint: summary replaced the earlier findings in the short read") &&
+           exec(r, "UPDATE tasks SET summary=?, summary_at=?, summary_fid=? WHERE id=?", "siii", text, t, (int64_t)sqlite3_last_insert_rowid(r->db), id);
       line = "checkpointed: the next session reads the summary, not the earlier findings";
       break;
     case ACT_DONE:
@@ -554,15 +568,16 @@ static int cmd_act(Run *r, Act act, int argc, const char *const *argv) {
       line = "done";
       break;
     case ACT_RELEASE:
-      ok = exec(r, "UPDATE tasks SET status='ready', claim_host=NULL, claim_pane=NULL, claim_session=NULL, claimed_at=NULL, last_seen=NULL WHERE id=?", "i", id);
+      ok = exec(r, "UPDATE tasks SET status=CASE WHEN status='doing' THEN 'ready' ELSE status END, claim_host=NULL, claim_pane=NULL,"
+                   " claim_session=NULL, claimed_at=NULL, last_seen=NULL WHERE id=?", "i", id);
       line = "released";
       break;
   }
   if (ok && is_mine && act != ACT_DONE && act != ACT_RELEASE) ok = exec(r, "UPDATE tasks SET last_seen=? WHERE id=?", "ii", t, id);
   if (ok) ok = exec(r, "UPDATE tasks SET updated=? WHERE id=?", "ii", t, id);
   if (ok) event(r, id, names[act], act == ACT_RELEASE ? "" : text);
-  sqlite3_exec(r->db, ok ? "COMMIT" : "ROLLBACK", NULL, NULL, NULL);
-  if (!ok) return fail(r, LB_FAILED, "the task log could not be written: %s", sqlite3_errmsg(r->db));
+  end_txn(r, ok);
+  if (!ok) return busy(r);
   put(&r->out, "#%lld %s\n", (long long)id, line);
   return LB_OK;
 }
@@ -577,13 +592,20 @@ static int cmd_touch(Run *r) {
 static int cmd_set(Run *r, int argc, const char *const *argv, const char *status) {
   int64_t id;
   if (argc != 1 || !parse_id(argv[0], &id)) return fail(r, LB_USAGE, "usage: lb %s N", status);
-  if (scalar(r, "SELECT id FROM tasks WHERE id=?", "i", id) != id) return fail(r, LB_NO_TASK, "no task #%lld", (long long)id);
-  if (scalar(r, "SELECT COUNT(*) FROM tasks WHERE id=? AND claim_host IS NOT NULL", "i", id) > 0)
-    return fail(r, LB_REFUSED, "#%lld is being worked on; it cannot be moved back", (long long)id);
-  exec(r, "UPDATE tasks SET status=?, updated=? WHERE id=?", "sii", status, now_s(r), id);
-  event(r, id, status, "");
-  put(&r->out, "#%lld %s\n", (long long)id, status);
-  return LB_OK;
+  if (!begin(r)) return busy(r);
+  sqlite3_stmt *st = prep(r, "SELECT status, claim_host IS NOT NULL FROM tasks WHERE id=?", "i", id);
+  int rc = LB_OK;
+  if (!st || sqlite3_step(st) != SQLITE_ROW) rc = fail(r, LB_NO_TASK, "no task #%lld", (long long)id);
+  else if (sqlite3_column_int(st, 1)) rc = fail(r, LB_REFUSED, "#%lld is being worked on; it cannot be moved back", (long long)id);
+  else if (!strcmp((const char *)sqlite3_column_text(st, 0), "done")) rc = fail(r, LB_REFUSED, "#%lld is done", (long long)id);
+  sqlite3_finalize(st);
+  if (rc == LB_OK) {
+    exec(r, "UPDATE tasks SET status=?, updated=? WHERE id=?", "sii", status, now_s(r), id);
+    event(r, id, status, "");
+    put(&r->out, "#%lld %s\n", (long long)id, status);
+  }
+  end_txn(r, rc == LB_OK);
+  return rc;
 }
 
 static int cmd_edit(Run *r, int argc, const char *const *argv) {

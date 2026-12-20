@@ -5,6 +5,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+static const char *db = "test-lb.db";
 static int checks, failures;
 #define CHECK(x) do { checks++; if (!(x)) { failures++; printf("FAIL %s:%d  %s\n", __FILE__, __LINE__, #x); } } while (0)
 
@@ -18,6 +19,8 @@ static struct {
   int asked;                  /* how many times Berth was asked */
   int die_after_asks;         /* >0: the pane in `die_pane` goes away once this many questions were asked */
   uint32_t die_pane;
+  const char *during_session, *during_host, *during_line; /* run once, in the middle of the first question */
+  int during_pane;
 } world;
 
 static int64_t clock_now(void *ctx) { (void)ctx; return world.now; }
@@ -25,6 +28,16 @@ static int64_t clock_now(void *ctx) { (void)ctx; return world.now; }
 static void live(void *ctx, const char *session, LbLive *out) {
   (void)ctx;
   world.asked++;
+  if (world.during_line) { /* somebody else acts while Berth is being asked */
+    LbEnv inner = { .db = db, .who_pane = world.during_pane, .now = clock_now };
+    snprintf(inner.who_host, sizeof inner.who_host, "%s", world.during_host);
+    snprintf(inner.who_session, sizeof inner.who_session, "%s", world.during_session);
+    const char *argv[3] = { "start", world.during_line, NULL };
+    FILE *o = tmpfile(), *e = tmpfile();
+    lb_run(2, argv, &inner, o, e);
+    fclose(o); fclose(e);
+    world.during_line = NULL;
+  }
   if (world.die_after_asks && world.asked > world.die_after_asks)
     for (int i = 0; i < 3; i++)
       for (int k = 0; k < world.s[i].n; k++)
@@ -52,7 +65,6 @@ static void berth(int slot, const char *session, const char *host, int npanes, .
   for (int i = 0; i < npanes; i++) world.s[slot].pane[i] = (uint32_t)(i + 1);
 }
 
-static const char *db = "test-lb.db";
 static void wipe(void) {
   char f[64];
   remove(db);
@@ -257,6 +269,36 @@ static void test_findings(void) {
   CHECK(PANE("1", HOST_A, 1, line) == LB_USAGE && said("most is 4000"));
 }
 
+/* What the review of the first version found. */
+static void test_races_and_edges(void) {
+  wipe();
+  berth(0, "1", HOST_A, 3);
+  PERSON("add One --ready"); PERSON("add Two --ready"); PERSON("add Idea");
+  PANE("1", HOST_A, 1, "start 1");
+  /* pane 2 claims #2 while a list of the panes is on its way: that list is older than the claim */
+  world.during_session = "1"; world.during_host = HOST_A; world.during_pane = 2; world.during_line = "2";
+  world.s[0].n = 1; /* the stale answer knows only pane 1 */
+  CHECK(PERSON("ls") == LB_OK);
+  world.s[0].n = 3;
+  CHECK(PERSON("ls") == LB_OK && has("#2 doing    p2"));
+
+  /* release does not promote an idea, and ready does not reopen a done task */
+  CHECK(PERSON("release 3") == LB_OK && PERSON("show 3") == LB_OK && has("Idea: proposed"));
+  PANE("1", HOST_A, 1, "done fine");
+  CHECK(PERSON("ready 1") == LB_REFUSED && said("is done"));
+  CHECK(PERSON("propose 1") == LB_REFUSED);
+
+  /* a note in the second of a checkpoint is not hidden by it */
+  wipe();
+  berth(0, "1", HOST_A, 1);
+  PERSON("add One --ready");
+  PANE("1", HOST_A, 1, "start 1");
+  PANE("1", HOST_A, 1, "note 'before'");
+  PANE("1", HOST_A, 1, "checkpoint 'Summed up'");
+  PANE("1", HOST_A, 1, "note 'same second'");
+  CHECK(PANE("1", HOST_A, 1, "show") == LB_OK && has("same second") && !has("before") && !has("last 0"));
+}
+
 static void test_live_parse(void) {
   LbLive l;
   CHECK(lb_live_parse("{\"host\":\"0123456789abcdef\",\"revision\":4,\"panes\":[]}\n", &l) && l.known && l.berth_up && l.count == 0 &&
@@ -287,6 +329,7 @@ int main(void) {
   test_died_during_claim();
   test_sessions();
   test_findings();
+  test_races_and_edges();
   test_live_parse();
   wipe();
   printf("%d checks, %d failures\n", checks, failures);

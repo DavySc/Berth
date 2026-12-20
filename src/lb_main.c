@@ -46,11 +46,14 @@ static void ask_berth(void *ctx, const char *session, LbLive *out) {
   HANDLE rd = NULL, wr = NULL;
   if (!CreatePipe(&rd, &wr, &sa, 0)) return;
   SetHandleInformation(rd, HANDLE_FLAG_INHERIT, 0);
+  /* what berthctl complains about (control off, no host) is not for the agent that ran lb */
+  HANDLE nul = CreateFileW(L"NUL", GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, &sa, OPEN_EXISTING, 0, NULL);
   STARTUPINFOW si = { .cb = sizeof si, .dwFlags = STARTF_USESTDHANDLES, .hStdOutput = wr,
-                      .hStdError = GetStdHandle(STD_ERROR_HANDLE), .hStdInput = INVALID_HANDLE_VALUE };
+                      .hStdError = nul != INVALID_HANDLE_VALUE ? nul : GetStdHandle(STD_ERROR_HANDLE), .hStdInput = INVALID_HANDLE_VALUE };
   PROCESS_INFORMATION pi = { 0 };
   BOOL ok = CreateProcessW(NULL, cmd, NULL, NULL, TRUE, CREATE_NO_WINDOW, NULL, NULL, &si, &pi);
   CloseHandle(wr);
+  if (nul != INVALID_HANDLE_VALUE) CloseHandle(nul);
   if (!ok) {
     CloseHandle(rd);
     return; /* no berthctl beside us: unknown */
@@ -84,10 +87,9 @@ static void ask_berth(void *ctx, const char *session, LbLive *out) {
   if (code == 0) {
     LbLive l;
     if (have && lb_live_parse(text, &l)) *out = l; /* else: unknown */
-  } else if (code == 3) {
-    out->known = true; /* no Berth is running for that session: nothing is alive */
   }
-  /* any other code (control off, full, too old): unknown, so no claim is released */
+  /* Any other code is "unknown", so no claim is released: berthctl's 3 (no host found) also
+   * comes from a window running with another elevation or account, where every pane lives. */
 }
 
 static void env_text(const wchar_t *name, char *out, size_t cap) {
