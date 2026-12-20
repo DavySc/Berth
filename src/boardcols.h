@@ -39,6 +39,12 @@ BoardOp board_move(CardState s, BoardCol to, const wchar_t **why);
 int board_op_args(BoardOp op, int64_t id, char args[4][24]);
 bool board_can_start_on_tab(CardState s); /* dropping it on a tab starts it there */
 
+/* ---- putting a card in order inside its own column (a drop in the same column) */
+bool board_reorderable(BoardCol col); /* the finished column is ordered by when they finished, not by hand */
+/* The lb arguments for dropping the card at index `from` of `ids[0..n)` so that it lands at insert position `at` (0..n, counted before it
+ * is taken out): `move ID --top|--bottom|--before M`. Returns how many (0: it would stay where it is). */
+int board_reorder_args(const int64_t *ids, int n, int from, int at, char args[4][24]);
+
 /* ---- the keys */
 /* Moves the selection one step (dx columns, dy cards). Empty columns are stepped over. */
 void board_step(const Columns *c, int *col, int *k, int dx, int dy);
@@ -53,6 +59,8 @@ typedef struct {
 } BoardGeom;
 void board_geom(BoardGeom *g, Box area, int dpi, bool drawer);
 Box board_card_box(const BoardGeom *g, int col, int k, int first); /* first: the card at the top */
+/* Where a card dropped at height y goes in column `col`: 0..n, n being after the last card. */
+int board_insert_at(const BoardGeom *g, const Columns *c, const int first[COL_N], int col, int y);
 /* The column x is in, or -1. Then the card y is on (k) or -1 for the empty part. */
 int board_col_at(const BoardGeom *g, int x);
 int board_card_at(const BoardGeom *g, const Columns *c, const int first[COL_N], int x, int y, int *col);

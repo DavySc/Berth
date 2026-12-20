@@ -204,6 +204,33 @@ int main(void) {
     CHECK(n2 == 2 && t2[0].id == 1 && t2[1].id == 2); /* no pos: by number again */
   }
 
+  /* dropping a card inside its own column: where it goes, in lb's words */
+  {
+    int64_t ids[4] = { 10, 11, 12, 13 };
+    char a[4][24];
+    CHECK(board_reorder_args(ids, 4, 1, 1, a) == 0 && board_reorder_args(ids, 4, 1, 2, a) == 0); /* the gaps next to it */
+    CHECK(board_reorder_args(ids, 4, 2, 0, a) == 3 && !strcmp(a[0], "move") && !strcmp(a[1], "12") && !strcmp(a[2], "--top"));
+    CHECK(board_reorder_args(ids, 4, 0, 4, a) == 3 && !strcmp(a[1], "10") && !strcmp(a[2], "--bottom"));
+    CHECK(board_reorder_args(ids, 4, 0, 3, a) == 4 && !strcmp(a[2], "--before") && !strcmp(a[3], "13")); /* between 12 and 13 */
+    CHECK(board_reorder_args(ids, 4, 3, 1, a) == 4 && !strcmp(a[1], "13") && !strcmp(a[2], "--before") && !strcmp(a[3], "11"));
+    CHECK(board_reorder_args(ids, 1, 0, 0, a) == 0 && board_reorder_args(ids, 4, 4, 0, a) == 0 && board_reorder_args(ids, 4, -1, 0, a) == 0);
+    CHECK(board_reorder_args(ids, 4, 1, 99, a) == 3 && !strcmp(a[2], "--bottom") && board_reorder_args(ids, 4, 1, -5, a) == 3 && !strcmp(a[2], "--top"));
+    CHECK(board_reorderable(COL_IDEAS) && board_reorderable(COL_CAN) && board_reorderable(COL_DOING) && !board_reorderable(COL_DONE));
+    BoardGeom g;
+    board_geom(&g, (Box){ 0, 0, 1200, 700 }, 96, false);
+    Columns c;
+    memset(&c, 0, sizeof c);
+    c.col[COL_CAN].n = 3;
+    for (int i = 0; i < 3; i++) c.col[COL_CAN].idx[i] = i;
+    int first[COL_N] = { 0 };
+    Box b0 = board_card_box(&g, COL_CAN, 0, 0), b1 = board_card_box(&g, COL_CAN, 1, 0), b2 = board_card_box(&g, COL_CAN, 2, 0);
+    CHECK(board_insert_at(&g, &c, first, COL_CAN, b0.y) == 0);
+    CHECK(board_insert_at(&g, &c, first, COL_CAN, b0.y + b0.h) == 1);
+    CHECK(board_insert_at(&g, &c, first, COL_CAN, b1.y + b1.h / 2 + 1) == 2);
+    CHECK(board_insert_at(&g, &c, first, COL_CAN, b2.y + b2.h + 50) == 3);
+    first[COL_CAN] = 1; /* the first card is scrolled out above */
+    CHECK(board_insert_at(&g, &c, first, COL_CAN, b0.y) == 1);
+  }
   printf("%d checks, %d failures\n", checks, failures);
   return failures != 0;
 }

@@ -20,7 +20,7 @@ Done and merged (all with Opus review + mingw/Wine tests; no MSVC or window run)
 5. HANDOFF.md (PR 28), web prototype on phones (PR 26-27; also a private artifact "Task board prototype").
 
 Remaining, in this order (each is one PR; read design/tasks.md first):
-6. Board drag polish in `boardwin.c`/`frame.c`: lift, insertion line, call `lb move` on drop (the log side exists). Needs a window to look at.
+6. DONE blind (PR 33): board drag polish: dropping in the same column draws an insertion line and runs `lb move` (logic tested under Wine, drawing not looked at).
 7. Instant feel in the window: watch the log file (change notification on `logbook.db-wal`) instead of polling every 1.5 s; optimistic moves with rollback (copy the prototype's behaviour: show at once, run `lb`, roll back with the refusal line). `lb changes --since N` is there for cheap "what changed".
 8. Triage flag for imports (a flag on Ideas, count in the header; promoting clears it) and everything in the command menu (`palette.c`).
 9. DONE: output budgets in test_lb (`test_budgets`: `ls` is capped at 30 rows with "... and N more", `ls --limit 0` lists all; next/changes/status/note/show --new have token limits).
@@ -51,7 +51,8 @@ Run `build.bat check` first (MSVC `/W4 /WX`, links, all tests). Then by hand:
 5. In a pane inside a git repo: `lb do "try it"`, edit a file, `lb done ok`, then `lb show --all`: a `changes: N files changed...` finding is there. In a WSL folder too (untested).
 6. Put `done = cmd /c echo {task} >> %TEMP%\hook.txt` in `%LOCALAPPDATA%\Berth\hooks.txt`, finish a task: the file gets a line. (Check the quoting of `>>`; if it fails, use a .cmd file.)
 7. `lb move 3 --top` then open the board: the card order matches `lb ls`.
-8. (Add here for each new step: what to click, what to expect.)
+8. Board (Ctrl+Shift+K): drag a card within Ideas / Can start / Doing: an accent line shows the gap, the footer says "Drop to put it here", on release the card lands there and `lb ls` agrees. Dragging a waiting (dimmed) card among the others should toast a refusal. Done column cards do not reorder.
+9. (Add here for each new step: what to click, what to expect.)
 
 ## Not verified anywhere yet
 Board look and drag on screen; MSVC strict build of lb files and the board; `build.bat` link of board.c + sqlite3.obj; CONOUT$/WSL tty bytes reaching Berth; real Android keyboard on the web prototype.
