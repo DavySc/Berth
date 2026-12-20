@@ -1,0 +1,182 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Task board prototype</title>
+<meta name="claude:search" content="A kanban-style task board prototype with four columns (ideas, can start, doing, recently done). Tap or drag cards to move them, see optimistic updates and refusals, and open a drawer showing what an AI agent would read and its token cost. Works with keyboard, touch and a command menu. Resembles Linear or Trello with simulated agents.">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
+<meta name="color-scheme" content="light dark">
+<style>
+:root{--bg:#14161a;--panel:#1b1e24;--card:#22262d;--line:#2d323b;--text:#e7e9ee;--dim:#8b93a1;--accent:#7aa2ff;--ok:#5fd39a;--warn:#f1b84b;--bad:#ef6f6f}
+@media (prefers-color-scheme:light){:root{--bg:#f5f6f8;--panel:#eceef2;--card:#fff;--line:#d9dde4;--text:#1a1d23;--dim:#6b7280;--accent:#3b6ef5;--ok:#1f9d63;--warn:#b7791f;--bad:#d64545}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:14px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;height:100vh;height:100dvh;-webkit-tap-highlight-color:transparent;display:flex;flex-direction:column}
+header{display:flex;align-items:center;gap:12px;padding:10px 16px;border-bottom:1px solid var(--line)}
+header h1{font-size:14px;font-weight:600;margin:0}header .sp{flex:1}
+kbd{font:11px ui-monospace,monospace;background:var(--panel);border:1px solid var(--line);border-radius:4px;padding:1px 5px;color:var(--dim)}
+button.k{background:var(--panel);color:var(--dim);border:1px solid var(--line);border-radius:6px;padding:4px 8px;cursor:pointer}
+main{flex:1;display:grid;grid-template-columns:repeat(4,1fr);gap:12px;padding:12px 16px;min-height:0}
+.col{background:var(--panel);border-radius:10px;display:flex;flex-direction:column;min-height:0;transition:outline-color .12s;outline:2px solid transparent}
+.col.over{outline-color:var(--accent)}
+.col h2{font-size:12px;font-weight:600;color:var(--dim);margin:0;padding:10px 12px;display:flex;justify-content:space-between;text-transform:uppercase;letter-spacing:.04em}
+.cards{padding:0 8px 8px;overflow:auto;display:flex;flex-direction:column;gap:6px;flex:1}
+.card{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:8px 10px;cursor:grab;transition:transform .12s,opacity .12s,border-color .12s}
+.card:hover{border-color:var(--dim)}.card.sel{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent)}
+.card{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}.ghost{position:fixed;z-index:50;pointer-events:none;width:78vw;max-width:320px;opacity:.95;transform:rotate(2deg) scale(1.03);box-shadow:0 12px 30px #0007;margin:0}.card.pending{opacity:.6}.card.drag{opacity:.35}.card.waiting{opacity:.55}
+.card .t{display:flex;gap:8px;align-items:baseline}.card .id{color:var(--dim);font:12px ui-monospace,monospace}
+.card .m{display:flex;gap:8px;margin-top:4px;color:var(--dim);font-size:12px;align-items:center}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--dim);display:inline-block}
+.dot.working{background:var(--ok);animation:p 1.6s infinite}.dot.blocked{background:var(--warn)}.dot.quiet{background:var(--bad)}.dot.done{background:var(--accent)}
+@keyframes p{50%{opacity:.35}}@media(prefers-reduced-motion:reduce){.dot.working{animation:none}}
+.tag{background:var(--panel);border-radius:4px;padding:0 5px}
+footer{padding:8px 16px;border-top:1px solid var(--line);color:var(--dim);font-size:12px;display:flex;gap:16px}
+footer .msg{flex:1}footer .err{color:var(--bad)}
+#drawer{position:fixed;right:0;top:0;bottom:0;width:380px;background:var(--panel);border-left:1px solid var(--line);transform:translateX(100%);transition:transform .15s;padding:16px;overflow:auto}
+#drawer.open{transform:none}#drawer h3{margin:0 0 4px}#drawer pre{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:10px;white-space:pre-wrap;font:12px/1.5 ui-monospace,monospace}
+.seg{display:flex;gap:4px;margin:10px 0}.seg button{flex:1;background:var(--card);color:var(--text);border:1px solid var(--line);border-radius:6px;padding:4px;cursor:pointer}.seg button.on{border-color:var(--accent);color:var(--accent)}
+#menu{position:fixed;inset:0;background:#0006;display:none;align-items:flex-start;justify-content:center;padding-top:14vh}
+#menu.open{display:flex}#menu .box{width:480px;background:var(--panel);border:1px solid var(--line);border-radius:12px;overflow:hidden;box-shadow:0 20px 60px #0008}
+#menu input{width:100%;background:none;border:0;border-bottom:1px solid var(--line);padding:14px;color:var(--text);font-size:15px;outline:0}
+#menu li{list-style:none;padding:8px 14px;display:flex;justify-content:space-between;cursor:pointer}#menu li.on{background:var(--card)}#menu ul{margin:0;padding:4px 0;max-height:300px;overflow:auto}
+.acts{display:flex;flex-wrap:wrap;gap:6px;margin:12px 0}.acts button{flex:1 1 40%;min-height:44px;background:var(--card);color:var(--text);border:1px solid var(--line);border-radius:8px;font:inherit;cursor:pointer}
+.acts button:disabled{opacity:.4}.acts button:active{border-color:var(--accent)}
+#drawer .x{position:absolute;right:10px;top:10px;min-width:44px;min-height:44px;background:none;border:0;color:var(--dim);font-size:22px;cursor:pointer}
+@media (max-width:720px){
+ header{padding:10px 12px;padding-top:max(10px,env(safe-area-inset-top))}
+ #hint,#open-menu kbd,footer .keys,#drawer .keys{display:none}
+ header{gap:8px}header h1{flex:0}#count{display:none}
+ button.k{min-height:40px;padding:6px 12px}
+ main{display:flex;overflow-x:auto;scroll-snap-type:x mandatory;gap:10px;padding:10px 12px;-webkit-overflow-scrolling:touch}
+ .col{flex:0 0 84vw;scroll-snap-align:center}
+ main.dragging{scroll-snap-type:none}
+ .card{padding:12px;cursor:pointer;touch-action:manipulation}.card .m{font-size:13px}
+ footer{padding:8px 12px calc(8px + env(safe-area-inset-bottom));flex-wrap:wrap;gap:4px 12px}
+ #drawer{left:0;right:0;top:auto;width:auto;max-height:75dvh;border-left:0;border-top:1px solid var(--line);border-radius:14px 14px 0 0;transform:translateY(105%);padding-bottom:calc(16px + env(safe-area-inset-bottom))}
+ #drawer.open{transform:none;box-shadow:0 -10px 40px #0006}
+ #menu{padding-top:8vh;align-items:flex-start}#menu .box{width:calc(100vw - 24px)}#menu li{padding:14px}#menu input{font-size:16px}
+ #drawer h3{padding-right:44px}
+}
+@media (pointer:coarse){.card{cursor:pointer}}
+#composer{position:fixed;left:0;right:0;bottom:0;display:none;gap:8px;padding:12px 12px calc(12px + env(safe-area-inset-bottom));background:var(--panel);border-top:1px solid var(--line);box-shadow:0 -10px 40px #0005;z-index:60}
+#composer.open{display:flex}#composer input{flex:1;min-width:0;min-height:44px;font:16px system-ui,sans-serif;background:var(--card);color:var(--text);border:1px solid var(--line);border-radius:8px;padding:0 12px;outline:0}
+#composer input:focus{border-color:var(--accent)}#composer button{min-height:44px;padding:0 16px;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--text);font:inherit;cursor:pointer}#composer button.go{background:var(--accent);border-color:var(--accent);color:#fff}
+.col h2 .add{background:none;border:0;color:var(--accent);font:inherit;text-transform:none;letter-spacing:0;cursor:pointer;min-height:32px;padding:0 4px}
+</style></head><body>
+<header><h1>Tasks</h1><span id="count" style="color:var(--dim)"></span><span class="sp"></span><span id="hint" style="color:var(--dim)">simulated agents</span><button class="k" id="new-idea">+ New idea</button><button class="k" id="open-menu"><kbd>Ctrl K</kbd> Commands</button></header>
+<main id="board"></main>
+<footer><span class="msg" id="msg">Tap a card for actions. Swipe sideways for more columns.</span><span id="chg"></span></footer>
+<aside id="drawer"></aside>
+<form id="composer" autocomplete="off"><input id="ctitle" type="text" enterkeyhint="done" placeholder="New idea…" maxlength="200" aria-label="New idea"><button type="submit" class="go">Add</button><button type="button" id="cancel">Cancel</button></form>
+<div id="menu"><div class="box"><input id="q" placeholder="Type a command…" autocomplete="off"><ul id="list"></ul></div></div>
+<script>
+// ---- the "log": the source of truth, with a change counter like the real lb would have ----
+const COLS=[["idea","Ideas"],["ready","Can start"],["doing","Doing"],["done","Recently done"]];
+let change=0,tasks=[
+ {id:57,title:"Fix exporter crash on empty file",state:"doing",agent:"claude",last:Date.now()-60e3,pane:"3",findings:["reproduced with 0-byte input","guard added in export.c:88"],summary:"Crash is a null deref when the file has no rows."},
+ {id:58,title:"Import issues from Azure DevOps",state:"ready",findings:[],summary:""},
+ {id:59,title:"Keyboard shortcuts overlay",state:"ready",waiting:57,findings:[],summary:""},
+ {id:60,title:"Status bar count of startable tasks",state:"idea",findings:[],summary:""},
+ {id:61,title:"Put lb on panes' PATH",state:"idea",findings:[],summary:""},
+ {id:62,title:"Checks: run from board",state:"doing",agent:"codex",last:Date.now()-45*60e3,pane:"5",findings:["wrote runner","tests pending"],summary:"Runner done, waiting on test suite."},
+ {id:55,title:"Drawer shows check output",state:"done",findings:["merged"],summary:"Shipped as PR 23."}];
+const log=[]; // change feed: {n,id}
+function commit(fn,id){fn();change++;log.push({n:change,id});}
+// ---- the "lb" the board talks to: async, can refuse ----
+function lb(cmd,id,from){return new Promise((res,rej)=>setTimeout(()=>{const t=tasks.find(x=>x.id===id);
+ const rules={ready:from==="idea",propose:from==="ready",release:from==="doing",reopen:from==="done"};
+ if(cmd==="finish")return rej("lb: done needs a result and passing checks. Run `lb done "+id+"` in the pane");
+ if(!rules[cmd])return rej("lb: cannot "+cmd+" #"+id+" from "+from);
+ const to={ready:"ready",propose:"idea",release:"ready",reopen:"ready"}[cmd];
+ commit(()=>{t.state=to;if(to!=="doing")delete t.agent},id);res();},260))}
+const MOVES={"idea>ready":"ready","ready>idea":"propose","doing>ready":"release","done>ready":"reopen","ready>doing":"start","doing>done":"finish"};
+// ---- optimistic move: show now, reconcile when lb answers ----
+let sel=57,pending=new Set();
+async function move(id,to){const t=tasks.find(x=>x.id===id),from=t.state;if(from===to)return;
+ const cmd=MOVES[from+">"+to];if(!cmd)return say("No direct move from "+from+" to "+to,1);
+ if(cmd==="start"){return say("Enter on a card starts it: opens a tab and types `lb start "+id+"`");}
+ const prev=structuredClone(t);t.state=to;pending.add(id);render();
+ try{await lb(cmd,id,from);say("#"+id+" → "+to)}catch(e){Object.assign(t,prev);say(String(e),1)}
+ pending.delete(id);render();}
+function say(m,err){const e=document.getElementById("msg");e.textContent=m;e.className=err?"err":"";}
+// ---- render ----
+function quiet(t){return t.state==="doing"&&Date.now()-t.last>30*60e3}
+function render(){const b=document.getElementById("board");b.innerHTML="";
+ for(const [k,name] of COLS){const col=document.createElement("section");col.className="col";col.dataset.k=k;
+  const list=tasks.filter(t=>t.state===k).sort((a,b)=>a.id-b.id);
+  col.innerHTML=`<h2><span>${name}</span><span>${k==="idea"?`<button class="add" data-add aria-label="New idea">+ New</button> `:""}${list.length}</span></h2><div class="cards"></div>`;
+  const box=col.querySelector(".cards");
+  for(const t of list){const c=document.createElement("div");
+   c.className="card"+(t.id===sel?" sel":"")+(pending.has(t.id)?" pending":"")+(t.waiting?" waiting":"");c.draggable=true;c.dataset.id=t.id;
+   const dot=t.state==="done"?"done":quiet(t)?"quiet":t.state==="doing"?"working":"";
+   c.innerHTML=`<div class="t"><span class="id">#${t.id}</span><span>${t.title}</span></div><div class="m">${dot?`<span class="dot ${dot}"></span>`:""}${t.agent?`<span class="tag">${t.agent}</span>`:""}${t.waiting?`<span>waits for #${t.waiting}</span>`:""}${quiet(t)?"<span>quiet 30m+</span>":""}</div>`;
+   const touch=matchMedia("(pointer:coarse)");c.onclick=()=>{if(Date.now()-noClick<400)return;sel=t.id;if(touch.matches)openDrawer(t.id);else render()};c.ondblclick=()=>openDrawer(t.id);
+   c.onpointerdown=e=>{if(e.pointerType!=="mouse"){c.draggable=false;press(e,t,c)}};c.oncontextmenu=e=>{if(touch.matches)e.preventDefault()};c.ondragstart=e=>{e.dataTransfer.setData("t",t.id);c.classList.add("drag")};c.ondragend=()=>c.classList.remove("drag");box.appendChild(c)}
+  col.ondragover=e=>{e.preventDefault();col.classList.add("over")};col.ondragleave=()=>col.classList.remove("over");
+  col.ondrop=e=>{e.preventDefault();col.classList.remove("over");move(+e.dataTransfer.getData("t"),k)};b.appendChild(col)}
+ document.querySelectorAll("[data-add]").forEach(b=>b.onclick=()=>composer(true));
+ document.getElementById("count").textContent=tasks.filter(t=>t.state==="ready"&&!t.waiting).length+" can start";
+ document.getElementById("chg").textContent="change #"+change;}
+// ---- touch drag: long-press picks a card up, drag across columns (the strip scrolls at the edges), release to drop ----
+let pr=null,dr=null,lastX=0,lastY=0,noClick=0;
+function press(e,t,c){if(pr||dr)return;pr={id:t.id,x:e.clientX,y:e.clientY,el:c,timer:setTimeout(()=>pickUp(),350)}}
+function pickUp(){if(!pr)return;const c=pr.el,r=c.getBoundingClientRect(),g=c.cloneNode(true);g.classList.add("ghost");g.classList.remove("sel");
+ dr={id:pr.id,g,dx:pr.x-r.left,dy:pr.y-r.top};lastX=pr.x;lastY=pr.y;pr=null;c.classList.add("drag");document.getElementById("board").classList.add("dragging");document.body.appendChild(g);place();try{navigator.vibrate&&navigator.vibrate(15)}catch(_){}
+ requestAnimationFrame(auto)}
+function place(){dr.g.style.left=(lastX-dr.dx)+"px";dr.g.style.top=(lastY-dr.dy)+"px";
+ const el=document.elementFromPoint(lastX,lastY),col=el&&el.closest(".col");document.querySelectorAll(".col.over").forEach(x=>x.classList.remove("over"));if(col)col.classList.add("over")}
+function auto(){if(!dr)return;const m=document.getElementById("board"),w=innerWidth;
+ if(lastX<56)m.scrollLeft-=10;else if(lastX>w-56)m.scrollLeft+=10;
+ const box=document.elementFromPoint(lastX,lastY),cards=box&&box.closest(".cards");if(cards){const r=cards.getBoundingClientRect();if(lastY<r.top+40)cards.scrollTop-=10;else if(lastY>r.bottom-40)cards.scrollTop+=10}
+ place();requestAnimationFrame(auto)}
+function endPress(drop){if(pr){clearTimeout(pr.timer);pr=null}
+ if(dr){const d=dr;dr=null;d.g.remove();document.getElementById("board").classList.remove("dragging");const el=document.elementFromPoint(lastX,lastY),col=el&&el.closest(".col");
+  document.querySelectorAll(".col.over").forEach(x=>x.classList.remove("over"));noClick=Date.now();
+  if(drop&&col)move(d.id,col.dataset.k);else render()}}
+addEventListener("pointermove",e=>{lastX=e.clientX;lastY=e.clientY;if(pr&&Math.hypot(e.clientX-pr.x,e.clientY-pr.y)>8){clearTimeout(pr.timer);pr=null}});
+addEventListener("pointerup",()=>endPress(true));addEventListener("pointercancel",()=>endPress(false));
+addEventListener("touchmove",e=>{if(dr)e.preventDefault()},{passive:false});
+// ---- details drawer; shows what each read tier would cost an agent ----
+let tier="brief";
+const tok=s=>Math.ceil(s.length/4);
+function brief(t){return `#${t.id} ${t.state}${t.agent?" "+t.agent:""} ${t.title}`}
+function resume(t){return brief(t)+"\nsummary: "+(t.summary||"-")+"\n"+t.findings.slice(-5).map(f=>"- "+f).join("\n")}
+function openDrawer(id){sel=id;const t=tasks.find(x=>x.id===id),d=document.getElementById("drawer");
+ const text=tier==="brief"?brief(t):resume(t);
+ const can={ready:t.state==="idea",idea:t.state==="ready",release:t.state==="doing",reopen:t.state==="done"};
+ d.innerHTML=`<button class="x" aria-label="Close">×</button><h3>#${t.id} ${t.title}</h3>
+ <div class="acts"><button data-a="ready" ${can.ready?"":"disabled"}>Mark ready</button><button data-a="idea" ${can.idea?"":"disabled"}>Back to ideas</button><button data-a="release" ${can.release?"":"disabled"}>Release</button><button data-a="reopen" ${can.reopen?"":"disabled"}>Reopen</button>${t.state==="doing"?'<button data-a="finish">Finish (needs result)</button>':""}</div>
+ <div style="color:var(--dim)">what an agent reads, and what it costs</div>
+ <div class="seg"><button class="${tier==="brief"?"on":""}" data-t="brief">brief</button><button class="${tier==="resume"?"on":""}" data-t="resume">resume</button></div>
+ <pre>${text}</pre><div style="color:var(--dim)">≈ ${tok(text)} tokens <span class="keys"> · <kbd>Esc</kbd> closes</span></div>`;
+ d.classList.add("open");d.querySelector(".x").onclick=()=>d.classList.remove("open");
+ d.querySelectorAll("[data-a]").forEach(b=>b.onclick=()=>{const a=b.dataset.a;d.classList.remove("open");move(id,a==="finish"?"done":a==="release"||a==="reopen"?"ready":a)});
+ d.querySelectorAll("[data-t]").forEach(b=>b.onclick=()=>{tier=b.dataset.t;openDrawer(id)});render()}
+// ---- command menu: every action lives here ----
+const cmds=[["Mark ready","R",()=>move(sel,"ready")],["Propose (back to ideas)","P",()=>move(sel,"idea")],["Release (stop claim)","",()=>move(sel,"ready")],["Reopen","",()=>move(sel,"ready")],
+ ["Show details","Enter",()=>openDrawer(sel)],["New idea…","N",()=>composer(true)]];
+function newIdea(title){title=(title||"").trim();if(!title)return;const id=Math.max(...tasks.map(t=>t.id))+1;commit(()=>tasks.push({id,title,state:"idea",findings:[],summary:""}),id);sel=id;render();say("Added #"+id+" as an idea")}
+const comp=document.getElementById("composer"),ct=document.getElementById("ctitle");
+function composer(open){comp.classList.toggle("open",open);if(open){document.getElementById("drawer").classList.remove("open");ct.value="";ct.focus()}else ct.blur()}
+comp.onsubmit=e=>{e.preventDefault();newIdea(ct.value);composer(false)};
+document.getElementById("cancel").onclick=()=>composer(false);ct.onkeydown=e=>{e.stopPropagation();if(e.key==="Escape")composer(false)};
+document.getElementById("new-idea").onclick=()=>composer(true);
+let mi=0;function menu(open){const m=document.getElementById("menu");m.classList.toggle("open",open);if(open){q.value="";mi=0;draw();q.focus()}}
+function draw(){const f=q.value.toLowerCase();const items=cmds.filter(c=>c[0].toLowerCase().includes(f));
+ list.innerHTML=items.map((c,i)=>`<li class="${i===mi?"on":""}" data-i="${i}"><span>${c[0]}</span><kbd>${c[1]}</kbd></li>`).join("");
+ list.querySelectorAll("li").forEach(li=>li.onclick=()=>{menu(false);items[li.dataset.i][2]()});return items}
+q.oninput=()=>{mi=0;draw()};document.getElementById("open-menu").onclick=()=>menu(true);
+// ---- keyboard ----
+addEventListener("keydown",e=>{
+ if(e.key==="k"&&(e.ctrlKey||e.metaKey)){e.preventDefault();return menu(true)}
+ if(document.getElementById("menu").classList.contains("open")){const it=draw();
+  if(e.key==="Escape")menu(false);else if(e.key==="ArrowDown"){mi=Math.min(mi+1,it.length-1);draw()}else if(e.key==="ArrowUp"){mi=Math.max(mi-1,0);draw()}
+  else if(e.key==="Enter"&&it[mi]){menu(false);it[mi][2]()}return}
+ if(e.key==="Escape"){document.getElementById("drawer").classList.remove("open");return}
+ const t=tasks.find(x=>x.id===sel);const ci=COLS.findIndex(c=>c[0]===t.state);
+ const col=k=>tasks.filter(x=>x.state===k).sort((a,b)=>a.id-b.id);
+ if(e.key==="j"||e.key==="k"){const l=col(t.state),i=l.indexOf(t),n=l[i+(e.key==="j"?1:-1)];if(n)sel=n.id}
+ else if(e.key==="h"||e.key==="l"){const l=col(COLS[Math.max(0,Math.min(3,ci+(e.key==="l"?1:-1)))][0]);if(l.length)sel=l[0].id}
+ else if(e.key==="r")return move(sel,"ready");else if(e.key==="p")return move(sel,"idea");
+ else if(e.key==="n"){e.preventDefault();return composer(true)}else if(e.key==="Enter")return openDrawer(sel);
+ render()});
+// ---- simulated agents + the change feed: surfaces ask "changes since N", not "everything" ----
+let seen=0;setInterval(()=>{const t=tasks.find(x=>x.id===57);if(t&&t.state==="doing"){commit(()=>{t.last=Date.now();t.findings.push("step "+(t.findings.length+1)+" done")},57)}
+ const d=log.filter(c=>c.n>seen);if(d.length&&!dr){seen=change;render()}},2500);
+render();
+</script></body></html>

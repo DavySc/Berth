@@ -134,6 +134,17 @@ The runner (`lb_main.c`) gives a check no window and no input, merges stderr int
 after 30 minutes, and passes `{task}` for a check that wants it.
 Not done: checks that run in a clean worktree; per-check timeouts; running a check from the board.
 
+## Change feed and reads of only what is new
+
+Every write already records an event with a growing number, so the number is the change counter. `lb changes` prints the newest number;
+`lb changes --since N` prints what happened after N (30 lines at most, then `more: lb changes --since M`), without asking Berth and without
+writing, so a surface can call it often. A surface keeps the last number and asks again; it never has to re-read the log.
+`lb show N --new` (inside a pane) is the same idea for an agent: the table `reads` remembers, per (host, pane, task), the last finding,
+summary and status that pane saw. The first `--new` is the whole short read; later ones print the header and only new findings (20 at most),
+a new checkpoint, or the result when the task finished, else "Nothing new since your last read." (about 15 tokens). `lb start` clears the
+pane's marks, a person outside a pane always gets the whole read, and plain `lb show` is unchanged, so an agent that lost its context
+(/clear) still gets everything. Budgets are tests in `tests/test_lb.c` (`test_new_and_changes`, `test_findings`).
+
 ## Not done yet
 
 - A "can start" count in the status bar; starting an agent (not just a shell) from the board.

@@ -14,6 +14,7 @@
 #define TITLE_MAX 200
 #define TEXT_MAX 4000
 #define SHOWN_FINDINGS 5
+#define CHANGES_MAX 30   /* `changes`: lines per answer */
 #define IDLE_AFTER_S (30 * 60) /* a claim whose agent has been silent this long is called idle */
 
 /* ------------------------------------------------------------------ a growing output */
@@ -135,7 +136,10 @@ static const char schema[] =
     "CREATE TABLE IF NOT EXISTS deps(task INTEGER NOT NULL, blocker INTEGER NOT NULL, PRIMARY KEY(task, blocker));"
     "CREATE TABLE IF NOT EXISTS findings(id INTEGER PRIMARY KEY, task INTEGER NOT NULL, at INTEGER NOT NULL, text TEXT NOT NULL);"
     "CREATE INDEX IF NOT EXISTS findings_by_task ON findings(task, id);"
-    "CREATE TABLE IF NOT EXISTS events(id INTEGER PRIMARY KEY, at INTEGER NOT NULL, task INTEGER, kind TEXT NOT NULL, detail TEXT NOT NULL DEFAULT '');";
+    "CREATE TABLE IF NOT EXISTS events(id INTEGER PRIMARY KEY, at INTEGER NOT NULL, task INTEGER, kind TEXT NOT NULL, detail TEXT NOT NULL DEFAULT '');"
+    /* what a pane has already read of a task, for `lb show N --new`. A new table needs no version bump: older programs never look at it */
+    "CREATE TABLE IF NOT EXISTS reads(host TEXT NOT NULL, pane INTEGER NOT NULL, task INTEGER NOT NULL, fid INTEGER NOT NULL, sumfid INTEGER NOT NULL,"
+    " status TEXT NOT NULL, ev INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(host, pane, task));";
 
 /* Version 2: where a task came from, so the same issue is one card. The board only reads columns it knows, so an
  * older berth.exe keeps working on a newer log. */
@@ -275,6 +279,11 @@ static bool parse_id(const char *s, int64_t *id) {
   }
   *id = v;
   return v > 0;
+}
+
+static bool parse_id0(const char *s, int64_t *v) { /* like parse_id, but 0 is allowed: "from the start" */
+  if (!strcmp(s, "0")) { *v = 0; return true; }
+  return parse_id(s, v);
 }
 
 static const char *clip(const char *s, size_t max, char *tmp, size_t cap) {
@@ -575,12 +584,13 @@ static int cmd_ls(Run *r, int argc, const char *const *argv, bool only_next) {
 
 static int cmd_show(Run *r, int argc, const char *const *argv) {
   int i = 0;
-  bool all = false;
+  bool all = false, newer = false;
   int64_t id = 0;
   for (; i < argc; i++) {
     if (!strcmp(argv[i], "--all")) all = true;
+    else if (!strcmp(argv[i], "--new")) newer = true;
     else if (!id && parse_id(argv[i], &id)) continue;
-    else return fail(r, LB_USAGE, "usage: lb show N [--all]");
+    else return fail(r, LB_USAGE, "usage: lb show N [--all | --new]");
   }
   sweep(r);
   if (!id) {
@@ -593,6 +603,26 @@ static int cmd_show(Run *r, int argc, const char *const *argv) {
     sqlite3_finalize(st);
     return fail(r, LB_NO_TASK, "no task #%lld", (long long)id);
   }
+  /* --new: what this pane has not read yet. The first read (or one outside a pane) is the whole short read. */
+  newer = newer && !all && have_who(r);
+  int64_t cur_fid = 0, cur_sumfid = 0;
+  bool delta = false;
+  /* What the mark will say, taken before anything is read: whatever is written after this is newer than the mark, so at worst
+   * it is shown twice and never skipped. */
+  int64_t mark_fid = scalar(r, "SELECT COALESCE(MAX(id), 0) FROM findings WHERE task=?", "i", id);
+  int64_t mark_ev = scalar(r, "SELECT COALESCE(MAX(id), 0) FROM events", "");
+  if (newer) {
+    sqlite3_stmt *cs = prep(r, "SELECT fid, sumfid, ev FROM reads WHERE host=? AND pane=? AND task=?", "sii", r->env->who_host, (int64_t)r->env->who_pane, id);
+    if (cs && sqlite3_step(cs) == SQLITE_ROW) {
+      delta = true;
+      cur_fid = sqlite3_column_int64(cs, 0);
+      cur_sumfid = sqlite3_column_int64(cs, 1);
+      /* Only findings and checkpoints are "just news". Anything else done to the task since (edited, taken over, finished,
+       * reopened, released, ...) could change what the agent must do, so it gets the short read again. */
+      if (scalar(r, "SELECT COUNT(*) FROM events WHERE task=? AND id>? AND kind NOT IN('note','checkpoint')", "ii", id, sqlite3_column_int64(cs, 2)) != 0) delta = false;
+    }
+    sqlite3_finalize(cs);
+  }
   char who[64] = "", t[16], when[16];
   if (sqlite3_column_type(st, 7) != SQLITE_NULL) {
     snprintf(who, sizeof who, ", %spane %lld", mine(r, st, 7) ? "your " : "", (long long)sqlite3_column_int64(st, 8));
@@ -604,8 +634,10 @@ static int cmd_show(Run *r, int argc, const char *const *argv) {
     }
   }
   put(&r->out, "#%lld %s: %s%s\n", (long long)id, (const char *)sqlite3_column_text(st, 0), (const char *)sqlite3_column_text(st, 3), who);
-  if (*sqlite3_column_text(st, 1)) put(&r->out, "Brief: %s\n", (const char *)sqlite3_column_text(st, 1));
-  if (*sqlite3_column_text(st, 2)) put(&r->out, "Accept: %s\n", (const char *)sqlite3_column_text(st, 2));
+  if (*sqlite3_column_text(st, 1) && !delta) put(&r->out, "Brief: %s\n", (const char *)sqlite3_column_text(st, 1));
+  if (*sqlite3_column_text(st, 2) && !delta) put(&r->out, "Accept: %s\n", (const char *)sqlite3_column_text(st, 2));
+  char status_now[16];
+  snprintf(status_now, sizeof status_now, "%s", (const char *)sqlite3_column_text(st, 3));
   int64_t summary_at = sqlite3_column_int64(st, 5), summary_fid = sqlite3_column_int64(st, 10);
   char *summary = *sqlite3_column_text(st, 4) ? copy_of((const char *)sqlite3_column_text(st, 4)) : NULL;
   char *result = *sqlite3_column_text(st, 6) ? copy_of((const char *)sqlite3_column_text(st, 6)) : NULL;
@@ -613,36 +645,81 @@ static int cmd_show(Run *r, int argc, const char *const *argv) {
 
   st = prep(r, "SELECT b.id, b.status FROM deps d JOIN tasks b ON b.id=d.blocker WHERE d.task=? ORDER BY b.id", "i", id);
   bool first = true;
-  while (st && sqlite3_step(st) == SQLITE_ROW) {
+  while (!delta && st && sqlite3_step(st) == SQLITE_ROW) {
     put(&r->out, "%s#%lld %s", first ? "Needs: " : ", ", (long long)sqlite3_column_int64(st, 0),
         !strcmp((const char *)sqlite3_column_text(st, 1), "done") ? "done" : "open");
     first = false;
   }
   sqlite3_finalize(st);
   if (!first) put(&r->out, "\n");
-  if (summary) {
+  bool quiet_read = delta && summary_fid == cur_sumfid;
+  if (summary && (!delta || summary_fid != cur_sumfid)) {
+    quiet_read = false;
     stamp(summary_at, when, sizeof when);
     put(&r->out, "Summary (%s): %s\n", when, summary);
   }
   free(summary);
 
-  int64_t total = scalar(r, "SELECT COUNT(*) FROM findings WHERE task=?", "i", id);
-  int64_t fresh = all ? total : scalar(r, "SELECT COUNT(*) FROM findings WHERE task=? AND id>?", "ii", id, summary_fid);
-  int64_t shown = all || fresh <= SHOWN_FINDINGS ? fresh : SHOWN_FINDINGS;
-  if (total) {
+  int64_t total = scalar(r, "SELECT COUNT(*) FROM findings WHERE task=? AND id<=?", "ii", id, mark_fid);
+  int64_t fresh = all ? total : scalar(r, "SELECT COUNT(*) FROM findings WHERE task=? AND id>? AND id<=?", "iii", id, delta ? cur_fid : summary_fid, mark_fid);
+  int64_t shown = all || fresh <= SHOWN_FINDINGS ? fresh : SHOWN_FINDINGS; /* never more than the plain read */
+  if (delta && fresh) {
+    quiet_read = false;
+    if (shown == fresh) put(&r->out, "New findings (%lld):\n", (long long)fresh);
+    else put(&r->out, "New findings (last %lld of %lld; `lb show %lld --all` for the rest):\n", (long long)shown, (long long)fresh, (long long)id);
+  } else if (total && !delta) {
     if (shown == total) put(&r->out, "Findings (%lld):\n", (long long)total);
     else put(&r->out, "Findings (last %lld of %lld; `lb show %lld --all` for the rest):\n", (long long)shown, (long long)total, (long long)id);
   }
   if (shown) {
-    st = prep(r, "SELECT at, text FROM (SELECT id, at, text FROM findings WHERE task=? ORDER BY id DESC LIMIT ?) ORDER BY id", "ii", id, shown);
+    st = prep(r, "SELECT at, text FROM (SELECT id, at, text FROM findings WHERE task=? AND id<=? ORDER BY id DESC LIMIT ?) ORDER BY id", "iii", id, mark_fid, shown);
     while (st && sqlite3_step(st) == SQLITE_ROW) {
       stamp(sqlite3_column_int64(st, 0), when, sizeof when);
       put(&r->out, " %s %s\n", when, (const char *)sqlite3_column_text(st, 1));
     }
     sqlite3_finalize(st);
   }
-  if (result) put(&r->out, "Result: %s\n", result);
+  if (result) put(&r->out, "Result: %s\n", result); /* a result only changes with a status change, which is a full read */
   free(result);
+  if (delta && quiet_read) put(&r->out, "Nothing new since your last read.\n");
+  if (newer) /* a failed write only means the next --new reads more */
+    exec(r, "INSERT OR REPLACE INTO reads(host, pane, task, fid, sumfid, status, ev) VALUES(?,?,?,?,?,?,?)", "siiiisi",
+         r->env->who_host, (int64_t)r->env->who_pane, id, mark_fid, summary_fid, status_now, mark_ev);
+  return LB_OK;
+}
+
+/* What happened since a change number. Cheap on purpose: no liveness check, nothing written. A surface keeps the number it was
+ * given and asks again, so it never has to read the whole log. */
+static int cmd_changes(Run *r, int argc, const char *const *argv) {
+  int64_t since = -1;
+  for (int i = 0; i < argc; i++) {
+    if (!strcmp(argv[i], "--since") && i + 1 < argc && parse_id0(argv[i + 1], &since)) i++;
+    else return fail(r, LB_USAGE, "usage: lb changes [--since N]");
+  }
+  int64_t now = scalar(r, "SELECT COALESCE(MAX(id), 0) FROM events", "");
+  if (now < 0) return fail(r, LB_FAILED, "the task log could not be read: %s", sqlite3_errmsg(r->db));
+  put(&r->out, "change %lld\n", (long long)now);
+  if (since > now) { /* a log that is older than the caller's number: it was replaced or restored */
+    put(&r->out, "reset: this log is older than %lld, read everything again\n", (long long)since);
+    return LB_OK;
+  }
+  if (since < 0 || since == now) return LB_OK;
+  sqlite3_stmt *st = prep(r, "SELECT id, task, kind, detail FROM events WHERE id>? ORDER BY id LIMIT ?", "ii", since, (int64_t)CHANGES_MAX);
+  int64_t last = since;
+  while (st && sqlite3_step(st) == SQLITE_ROW) {
+    char d[64];
+    const char *src = (const char *)sqlite3_column_text(st, 3);
+    size_t n = 0;
+    for (; src[n] && n < 60; n++) d[n] = (unsigned char)src[n] < 0x20 || src[n] == 0x7f ? ' ' : src[n];
+    while (src[n] && n && ((unsigned char)src[n] & 0xC0) == 0x80) n--; /* do not cut a character in two */
+    d[n] = 0;
+    for (size_t k = 0; k + 1 < n; k++) /* C1 controls (U+0080..U+009F) are CSI and friends on some terminals */
+      if ((unsigned char)d[k] == 0xC2 && (unsigned char)d[k + 1] < 0xA0 && (unsigned char)d[k + 1] >= 0x80) d[k] = d[k + 1] = ' ';
+    last = sqlite3_column_int64(st, 0);
+    put(&r->out, "%lld #%lld %s%s%s\n", (long long)last, (long long)sqlite3_column_int64(st, 1), (const char *)sqlite3_column_text(st, 2), n ? " " : "", d);
+  }
+  sqlite3_finalize(st);
+  if (last < now) put(&r->out, "more: lb changes --since %lld\n", (long long)last);
   return LB_OK;
 }
 
@@ -671,6 +748,7 @@ static int cmd_start(Run *r, int argc, const char *const *argv) {
     bool claimed = sqlite3_column_type(st, 1) != SQLITE_NULL;
     if (claimed && mine(r, st, 1)) {
       /* ours already: nothing changes, and that is the answer */
+      exec(r, "DELETE FROM reads WHERE host=? AND pane=?", "si", r->env->who_host, (int64_t)r->env->who_pane); /* a fresh agent here reads everything */
     } else if (!strcmp(status, "done")) {
       rc = fail(r, LB_REFUSED, "#%lld is done", (long long)id);
     } else if (!strcmp(status, "proposed")) {
@@ -697,6 +775,7 @@ static int cmd_start(Run *r, int argc, const char *const *argv) {
       bool ok = exec(r, "UPDATE tasks SET claim_host=?, claim_pane=?, claim_session=?, claim_ev=(SELECT COALESCE(MAX(id), 0) + 1 FROM events), claimed_at=?, last_seen=?, status='doing',"
                      " updated=? WHERE id=?",
                      "sisiiii", r->env->who_host, (int64_t)r->env->who_pane, r->env->who_session, t, t, t, id);
+      if (ok) exec(r, "DELETE FROM reads WHERE host=? AND pane=?", "si", r->env->who_host, (int64_t)r->env->who_pane); /* a new claim reads everything */
       if (ok) event(r, id, "started", takeover ? "taken over" : "");
       else rc = fail(r, LB_FAILED, "could not claim: %s", sqlite3_errmsg(r->db));
     }
@@ -1096,7 +1175,8 @@ static const char help_text[] =
     "lb: the task log shared by people and agents\n"
     "  lb ls [--all]                  open tasks, one line each\n"
     "  lb next                        up to 3 tasks you may start now\n"
-    "  lb show [N] [--all]            brief, criteria, summary, last findings, result\n"
+    "  lb show [N] [--all | --new]    brief, criteria, summary, last findings, result; --new: only what you have not read yet\n"
+    "  lb changes [--since N]         the newest change number, and what changed after N\n"
     "  lb start N [--takeover]        claim a task for this pane\n"
     "  lb status STATE [--kind K]     hooks: heartbeat, and the tab says what this pane is on\n"
     "  lb note [N] TEXT               append a finding\n"
@@ -1147,6 +1227,7 @@ int lb_run(int argc, const char *const *argv, const LbEnv *env, FILE *out, FILE 
   else if (!strcmp(cmd, "ls")) rc = cmd_ls(&r, ac, av, false);
   else if (!strcmp(cmd, "next")) rc = cmd_ls(&r, ac, av, true);
   else if (!strcmp(cmd, "show")) rc = cmd_show(&r, ac, av);
+  else if (!strcmp(cmd, "changes")) rc = cmd_changes(&r, ac, av);
   else if (!strcmp(cmd, "start")) rc = cmd_start(&r, ac, av);
   else if (!strcmp(cmd, "check")) rc = cmd_check(&r, ac, av);
   else if (!strcmp(cmd, "import")) rc = cmd_import(&r, ac, av);
@@ -1192,6 +1273,7 @@ const char *lb_skill_text(void) {
     "Work comes from the shared task log. Run `lb.exe` (in WSL too; never open the database file yourself).\n"
     "- `lb next` shows what you may start. `lb start N` claims it for this pane; if it refuses, pick another.\n"
     "- `lb show` reads your task: brief, criteria, summary, last findings. Read nothing else about it.\n"
+    "- Looking again in the same session: `lb show --new` prints only what you have not read. After /clear use plain `lb show`.\n"
     "- Learned something the next session needs? `lb note \"...\"`. Short, dated, one fact each.\n"
     "- Context getting long? `lb checkpoint \"what is done, what is next\"`, then /clear. `lb show` brings you back.\n"
     "- Finished? Check the acceptance criteria, then `lb done \"what changed, in a line or two\"`.\n"

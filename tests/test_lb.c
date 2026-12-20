@@ -296,6 +296,89 @@ static void test_findings(void) {
   CHECK(PANE("1", HOST_A, 1, line) == LB_USAGE && said("most is 4000"));
 }
 
+/* Coming back to a task: only what is new, and a feed of changes by number. Both have token budgets. */
+static void test_new_and_changes(void) {
+  wipe();
+  berth(0, "1", HOST_A, 2);
+  PERSON("add One --ready --brief 'Do it' --accept 'It works'");
+  PERSON("add Two --ready");
+  PANE("1", HOST_A, 1, "start 1");
+  PANE("1", HOST_A, 1, "note 'first'");
+  /* the first --new is the whole short read; it also marks what was read */
+  CHECK(PANE("1", HOST_A, 1, "show --new") == LB_OK && has("Brief: Do it") && has("first"));
+  CHECK(PANE("1", HOST_A, 1, "show --new") == LB_OK && has("Nothing new") && !has("Brief") && strlen(out) / 4 < 30);
+  PANE("1", HOST_A, 1, "note 'second'");
+  CHECK(PANE("1", HOST_A, 1, "show --new") == LB_OK && has("New findings (1)") && has("second") && !has("first") && !has("Brief"));
+  CHECK(PANE("1", HOST_A, 1, "show --new") == LB_OK && has("Nothing new"));
+  /* another pane keeps its own mark, and a person (no pane) always gets the whole read */
+  PANE("1", HOST_A, 2, "start 2");
+  CHECK(PANE("1", HOST_A, 2, "show 1 --new") == LB_OK && has("Brief: Do it") && has("second"));
+  CHECK(PERSON("show 1 --new") == LB_OK && has("Brief: Do it") && has("second"));
+  /* a checkpoint is news; so is the end of the task */
+  PANE("1", HOST_A, 1, "checkpoint 'A and B done'");
+  CHECK(PANE("1", HOST_A, 1, "show --new") == LB_OK && has("A and B done") && !has("Nothing new"));
+  CHECK(PANE("1", HOST_A, 1, "show --all --new") == LB_OK && has("Brief: Do it")); /* --all wins */
+  /* a long absence is capped, and a new claim starts from the beginning */
+  for (int i = 0; i < 30; i++) {
+    char line[64];
+    snprintf(line, sizeof line, "note 'later %d'", i);
+    PANE("1", HOST_A, 1, line);
+  }
+  CHECK(PANE("1", HOST_A, 1, "show --new") == LB_OK && has("last 5 of 30") && strlen(out) / 4 < 150);
+  PANE("1", HOST_A, 1, "release");
+  PANE("1", HOST_A, 1, "start 1");
+  CHECK(PANE("1", HOST_A, 1, "show --new") == LB_OK && has("Brief: Do it"));
+  PANE("1", HOST_A, 1, "done 'all fine'");
+  CHECK(PANE("1", HOST_A, 2, "show 1 --new") == LB_OK && has("Result: all fine"));
+
+  /* what the review found: edits, takeovers and reopened results are never "nothing new" */
+  wipe();
+  berth(0, "1", HOST_A, 2);
+  PERSON("add One --ready --brief 'Do it' --accept 'It works'");
+  PANE("1", HOST_A, 1, "start 1");
+  PANE("1", HOST_A, 1, "show --new");
+  PERSON("edit 1 --brief 'Do it DIFFERENTLY'");
+  CHECK(PANE("1", HOST_A, 1, "show --new") == LB_OK && has("Do it DIFFERENTLY") && !has("Nothing new"));
+  CHECK(PANE("1", HOST_A, 1, "show --new") == LB_OK && has("Nothing new"));
+  PANE("1", HOST_A, 2, "start 1 --takeover");
+  CHECK(PANE("1", HOST_A, 1, "show 1 --new") == LB_OK && has("pane 2") && !has("Nothing new"));
+  PANE("1", HOST_A, 2, "done 'r1'");
+  PANE("1", HOST_A, 1, "show 1 --new");
+  PERSON("reopen 1");
+  PANE("1", HOST_A, 2, "start 1");
+  PANE("1", HOST_A, 2, "done 'r2 DIFFERENT'");
+  CHECK(PANE("1", HOST_A, 1, "show 1 --new") == LB_OK && has("r2 DIFFERENT") && !has("Nothing new"));
+  /* --new never costs more than the plain read, even with long findings */
+  wipe();
+  berth(0, "1", HOST_A, 1);
+  PERSON("add One --ready");
+  PANE("1", HOST_A, 1, "start 1");
+  PANE("1", HOST_A, 1, "show --new");
+  static char longf[4000], cmdl[4100];
+  memset(longf, 'y', sizeof longf - 1);
+  for (int i = 0; i < 12; i++) { snprintf(cmdl, sizeof cmdl, "note %s", longf); PANE("1", HOST_A, 1, cmdl); }
+  PANE("1", HOST_A, 1, "show");
+  size_t plain = strlen(out);
+  PANE("1", HOST_A, 1, "show --new");
+  CHECK(strlen(out) <= plain + 8); /* the heading says "New findings" */
+
+  /* changes: a number, then what happened after it */
+  wipe();
+  berth(0, "1", HOST_A, 1);
+  CHECK(PERSON("changes") == LB_OK && !strcmp(out, "change 0\n"));
+  PERSON("add One --ready");
+  PANE("1", HOST_A, 1, "start 1");
+  PANE("1", HOST_A, 1, "note 'line one\nline two'");
+  CHECK(PERSON("changes") == LB_OK && has("change 3") && !has("#1 added"));
+  CHECK(PERSON("changes --since 0") == LB_OK && has("1 #1 added One") && has("2 #1 started") && has("3 #1 note line one line two") && !has("\n  "));
+  CHECK(PERSON("changes --since 2") == LB_OK && !has("added") && has("3 #1 note") && strlen(out) / 4 < 40);
+  CHECK(PERSON("changes --since 3") == LB_OK && !strcmp(out, "change 3\n"));
+  CHECK(PERSON("changes --since x") == LB_USAGE);
+  CHECK(PERSON("changes --since 99") == LB_OK && has("reset:"));
+  for (int i = 0; i < 40; i++) PANE("1", HOST_A, 1, "note 'n'");
+  CHECK(PERSON("changes --since 0") == LB_OK && has("more: lb changes --since 30") && strlen(out) / 4 < 450);
+}
+
 /* What the review of the first version found. */
 static void test_races_and_edges(void) {
   wipe();
@@ -411,6 +494,7 @@ int main(void) {
   test_died_during_claim();
   test_sessions();
   test_findings();
+  test_new_and_changes();
   test_races_and_edges();
   test_tab();
   test_hooks();
