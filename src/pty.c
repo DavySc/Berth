@@ -95,7 +95,7 @@ static BOOL CALLBACK load_apis(PINIT_ONCE once, PVOID arg, PVOID *ctx) {
 }
 
 static bool spawn(Pty *p, const wchar_t *cmdline, const wchar_t *folder, int cols, int rows, int pane,
-                  const wchar_t *session) {
+                  const wchar_t *session, uint64_t host) {
   HANDLE in_r = NULL, out_w = NULL;
   LPPROC_THREAD_ATTRIBUTE_LIST attrs = NULL;
   bool ok = false;
@@ -178,7 +178,7 @@ bool pty_start(Pty **out, const wchar_t *cmdline, const wchar_t *folder, int col
   InitOnceExecuteOnce(&api_once, load_apis, NULL, NULL);
   p->api = bundled ? &bundled_api : &system_api;
   queue_init(&p->input, INPUT_QUEUE_MAX);
-  if (!spawn(p, cmdline, folder, cols, rows, pane, session)) goto fail;
+  if (!spawn(p, cmdline, folder, cols, rows, pane, session, host)) goto fail;
   p->reader = CreateThread(NULL, 0, reader_main, p, 0, NULL);
   p->writer = CreateThread(NULL, 0, writer_main, p, 0, NULL);
   if (!p->reader || !p->writer) goto fail;

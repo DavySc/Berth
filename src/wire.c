@@ -23,7 +23,7 @@ static const Shape shapes[] = {
   { MSG_CTL_LIST, "t", false },       { MSG_CTL_CAPTURE, "tikga", false }, { MSG_CTL_SEND, "ti", true },
   { MSG_CTL_KEY, "tiakg", false },    { MSG_CTL_PASTE, "ti", true },       { MSG_CTL_WAIT, "tia", false },
   { MSG_CTL_KILL, "ti", false },      { MSG_CTL_WATCH, "ta", false },      { MSG_CTL_UNWATCH, "t", false },
-  { MSG_CTL_LISTED, "trh", true },     { MSG_CTL_DATA, "t", true },         { MSG_CTL_DATA_END, "ta", false },
+  { MSG_CTL_LISTED, "trh", true },    { MSG_CTL_DATA, "t", true },         { MSG_CTL_DATA_END, "ta", false },
   { MSG_CTL_WAITED, "tikv", false },  { MSG_CTL_EVENT, "rkiv", false },    { MSG_CTL_RESULT, "tk", false },
 };
 
