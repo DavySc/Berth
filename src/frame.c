@@ -990,6 +990,15 @@ static void board(Canvas *c, const BoardView *v) {
       }
       card(c, v, ti, b, col == v->sel_col && k == v->sel_k && !v->dragging, false, surface);
     }
+    if (v->dragging && target && v->drag_insert >= 0) { /* where the card would go: a line in the gap */
+      int at = v->drag_insert, y = -1;
+      if (at < cl->n && at >= v->first[col] && at < v->first[col] + g->visible) y = board_card_box(g, col, at, v->first[col]).y - g->gap / 2;
+      else if (at > 0 && at - 1 >= v->first[col] && at - 1 < v->first[col] + g->visible && at - 1 < cl->n) { /* below the last card shown */
+        Box last = board_card_box(g, col, at - 1, v->first[col]);
+        y = last.y + last.h + g->gap / 2;
+      }
+      if (y >= 0) fill(c, g->col[col].x + g->gap, y - scale(c, 1), g->col[col].w - 2 * g->gap, scale(c, 3), accent);
+    }
     if (v->first[col] > 0) label(c, (Box){ g->col[col].x, g->col[col].y, g->col[col].w - scale(c, 12), g->head_h }, L"\x25B2", false, muted, ALIGN_RIGHT);
     if (v->first[col] + g->visible < cl->n)
       label(c, (Box){ g->col[col].x, g->col[col].y + g->col[col].h - scale(c, 22), g->col[col].w, scale(c, 20) }, L"\x25BC", false, muted, ALIGN_CENTER);
@@ -1012,7 +1021,7 @@ static void board(Canvas *c, const BoardView *v) {
     card(c, v, v->drag_task, ghost, true, true, surface);
   }
   const wchar_t *foot = v->note ? v->note
-      : v->dragging ? (v->drag_why ? v->drag_why : v->drag_ok ? L"Drop to move it    Esc keeps it where it was" : L"Esc keeps it where it was")
+      : v->dragging ? (v->drag_why ? v->drag_why : v->drag_ok ? (v->drag_insert >= 0 ? L"Drop to put it here    Esc keeps it where it was" : L"Drop to move it    Esc keeps it where it was") : L"Esc keeps it where it was")
       : v->adding ? L"Enter adds it (a GitHub or Azure DevOps link is imported)    Ctrl+V pastes    Esc cancel"
       : v->filtering ? L"Type to filter    Enter keep    Esc clear"
       : L"\x2190\x2192\x2191\x2193 pick    Enter jump or start    Space details    R ready    P idea    N new    A agent    / filter    Esc close";

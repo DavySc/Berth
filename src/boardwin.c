@@ -51,6 +51,9 @@ static int drag_x, drag_y, drag_col = -1, drag_tab = -1;
 static BoardOp drag_op;
 static const wchar_t *drag_why;
 static bool drag_ok;
+static int drag_insert = -1; /* a drop in the card's own column: the gap it would go to, or -1 */
+static char reorder_args[4][24];
+static int reorder_n;
 static ULONGLONG click_at;
 static int64_t click_id;
 
@@ -276,9 +279,7 @@ static void select_at(int col, int k) {
   board_scroll_to(&geom, sel_k, cols.col[col].n, &first[col]);
 }
 
-static void do_move(BoardOp op, int64_t id) {
-  char a[4][24];
-  int n = board_op_args(op, id, a);
+static void run_args(char a[4][24], int n) {
   if (!n) return;
   wchar_t args[96] = L"";
   for (int i = 0; i < n; i++) {
@@ -289,6 +290,11 @@ static void do_move(BoardOp op, int64_t id) {
   }
   if (lb_proc) { app_toast(L"Still busy with the last move"); return; }
   if (!run_lb(args, true, 10000)) app_toast(L"Could not start lb.exe. Is it next to berth.exe?");
+}
+
+static void do_move(BoardOp op, int64_t id) {
+  char a[4][24];
+  run_args(a, board_op_args(op, id, a));
 }
 
 static void ask_release(const BoardTask *t) {
@@ -484,6 +490,8 @@ static void drag_target(int x, int y) {
   drag_op = OP_NONE;
   drag_why = NULL;
   drag_ok = false;
+  drag_insert = -1;
+  reorder_n = 0;
   int ti = index_of(press_id);
   if (ti < 0) { tasks_cancel_drag(); ReleaseCapture(); return; } /* it is gone from the log */
   int tab = render_tab_at(x, y);
@@ -498,6 +506,34 @@ static void drag_target(int x, int y) {
   drag_col = c;
   drag_op = board_move(state[ti], (BoardCol)c, &drag_why);
   drag_ok = drag_op != OP_NONE;
+  if (drag_op == OP_NONE && !drag_why && board_reorderable((BoardCol)c)) { /* the same column: put it in order */
+    /* Can start holds two groups (waiting cards sort after the others, and lb orders them apart): only the dragged card's own group
+     * is the list, and the gap is kept inside it */
+    static int64_t ids[BOARD_MAX];
+    const ColList *cl = &cols.col[c];
+    bool mine_waiting = state[ti] == CS_WAITING;
+    int from = -1, n = 0, lo = -1, hi = -1, at = board_insert_at(&geom, &cols, first, c, y);
+    for (int k = 0; k < cl->n; k++) {
+      if ((state[cl->idx[k]] == CS_WAITING) != mine_waiting) continue;
+      if (lo < 0) lo = k;
+      hi = k;
+      ids[n] = tasks[cl->idx[k]].id;
+      if (ids[n] == press_id) from = n;
+      n++;
+    }
+    if (from >= 0) {
+      if (at < lo) at = lo; /* the gap, inside the group */
+      if (at > hi + 1) at = hi + 1;
+      int at_group = 0;
+      for (int k = 0; k < at; k++)
+        if ((state[cl->idx[k]] == CS_WAITING) == mine_waiting) at_group++;
+      reorder_n = board_reorder_args(ids, n, from, at_group, reorder_args);
+      if (reorder_n) {
+        drag_insert = at;
+        drag_ok = true;
+      }
+    }
+  }
 }
 
 bool tasks_down(int x, int y, bool right) {
@@ -554,6 +590,8 @@ void tasks_up(int x, int y) {
       int tab = drag_tab;
       tasks_close();
       app_start_task_in(tab, id, agents.a[agent_i].name);
+    } else if (drag_col >= 0 && drag_insert >= 0 && reorder_n) {
+      run_args(reorder_args, reorder_n);
     } else if (drag_col >= 0) {
       try_move(ti, (BoardCol)drag_col);
     }
@@ -649,7 +687,7 @@ void tasks_view(BoardView *v, int width, int height) {
   MultiByteToWideChar(CP_UTF8, 0, agents.a[agent_i].name, -1, agent, AGENT_NAME);
   *v = (BoardView){ .g = geom, .tasks = tasks, .state = state, .cols = &cols, .ntasks = ntasks, .sel_col = sel_col,
                     .sel_k = sel_k, .drawer = drawer_open, .filter = filter, .filtering = filtering, .now = now_s,
-                    .note = note[0] ? note : NULL, .dragging = dt >= 0, .drag_task = dt, .drag_x = drag_x,
+                    .note = note[0] ? note : NULL, .dragging = dt >= 0, .drag_task = dt, .drag_insert = drag_insert, .drag_x = drag_x,
                     .drag_y = drag_y, .drag_col = drag_col, .drag_tab = drag_tab, .drag_op = drag_op,
                     .drag_why = drag_why, .drag_ok = drag_ok, .adding = adding, .title = title, .detail = detail };
   wcscpy_s(v->agent, AGENT_NAME, agent);

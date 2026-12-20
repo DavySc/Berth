@@ -153,6 +153,7 @@ typedef struct {
   BoardOp drag_op;
   const wchar_t *drag_why; /* why dropping here is refused, or NULL */
   bool drag_ok;           /* dropping here does something */
+  int drag_insert;        /* dropping in its own column: the gap it goes to (0..n), or -1 */
 } BoardView;
 
 typedef struct {

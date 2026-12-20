@@ -138,6 +138,29 @@ int board_op_args(BoardOp op, int64_t id, char args[4][24]) {
 
 bool board_can_start_on_tab(CardState s) { return s == CS_CAN; }
 
+bool board_reorderable(BoardCol col) { return col == COL_IDEAS || col == COL_CAN || col == COL_DOING; }
+
+int board_reorder_args(const int64_t *ids, int n, int from, int at, char args[4][24]) {
+  if (n < 2 || from < 0 || from >= n) return 0;
+  if (at < 0) at = 0;
+  if (at > n) at = n;
+  if (at == from || at == from + 1) return 0; /* the gap right before or right after the card: nowhere to go */
+  int k = at > from ? at - 1 : at; /* where it lands among the others: index into the list without it */
+  snprintf(args[0], 24, "move");
+  snprintf(args[1], 24, "%lld", (long long)ids[from]);
+  if (k == 0) {
+    snprintf(args[2], 24, "--top");
+    return 3;
+  }
+  if (k == n - 1) {
+    snprintf(args[2], 24, "--bottom");
+    return 3;
+  }
+  snprintf(args[2], 24, "--before");
+  snprintf(args[3], 24, "%lld", (long long)ids[at]); /* the card that stays in front of the drop point */
+  return 4;
+}
+
 /* ------------------------------------------------------------------ keys */
 void board_step(const Columns *c, int *col, int *k, int dx, int dy) {
   if (dx) {
@@ -208,6 +231,17 @@ Box board_card_box(const BoardGeom *g, int col, int k, int first) {
   const Box *c = &g->col[col];
   int inset = g->gap;
   return (Box){ c->x + inset, c->y + g->head_h + (k - first) * (g->card_h + g->gap), c->w - 2 * inset, g->card_h };
+}
+
+int board_insert_at(const BoardGeom *g, const Columns *c, const int first[COL_N], int col, int y) {
+  int n = c->col[col].n, at = 0;
+  for (int k = 0; k < n; k++) {
+    if (k < first[col]) { at++; continue; } /* scrolled out above: before the pointer */
+    Box b = board_card_box(g, col, k, first[col]);
+    if (y > b.y + b.h / 2) at++;
+    else break;
+  }
+  return at;
 }
 
 int board_col_at(const BoardGeom *g, int x) {

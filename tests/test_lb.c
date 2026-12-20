@@ -455,6 +455,12 @@ static void test_move(void) {
   CHECK(PERSON("move 1 --after 3") == LB_REFUSED && said("not in the same column"));
   CHECK(PERSON("move 4 --top") == LB_OK && order_of("ready", o, 8) == 4 && o[0] == 1 && o[1] == 2 && o[2] == 4 && o[3] == 3);
   CHECK(PERSON("move 2 --top") == LB_OK && order_of("ready", o, 8) == 4 && o[0] == 2 && o[1] == 1 && o[2] == 4);
+  /* the waiting/can-start split is only for ready tasks: ideas and doing cards are one list, blocked or not */
+  wipe();
+  berth(0, "1", HOST_A, 1);
+  PERSON("add I1"); PERSON("add I2 --after 1"); PERSON("add I3");
+  CHECK(PERSON("move 1 --after 2") == LB_OK && order_of("proposed", o, 8) == 3 && o[0] == 2 && o[1] == 1 && o[2] == 3);
+  CHECK(PERSON("move 3 --before 2") == LB_OK && order_of("proposed", o, 8) == 3 && o[0] == 3 && o[1] == 2 && o[2] == 1);
   /* many drops in one spot: the positions run out of room and the column is numbered afresh, the order stays */
   wipe();
   berth(0, "1", HOST_A, 1);

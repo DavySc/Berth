@@ -782,9 +782,11 @@ static int cmd_move(Run *r, int argc, const char *const *argv) {
       rc = fail(r, LB_REFUSED, "more than %d tasks are %s: too many to order by hand", MOVE_MAX, status);
   }
   if (rc == LB_OK) {
-    /* tasks that wait for others are a group of their own, as on the board: only the same group is the neighbourhood */
-    st = prep(r, "SELECT t.id, t.prio, t.pos FROM tasks t WHERE t.status=? AND t.id<>? AND (" OPEN_BLOCKERS " > 0) = (SELECT COUNT(*) FROM deps d JOIN tasks b ON b.id=d.blocker WHERE d.task=? AND b.status<>'done') > 0"
-                   " ORDER BY t.prio DESC, t.pos, t.id", "sii", status, id, id);
+    /* ready tasks that wait for others are a group of their own, as on the board (the other columns have no such split): only the
+     * same group is the neighbourhood */
+    int64_t waiting = scalar(r, "SELECT t.status='ready' AND " OPEN_BLOCKERS " > 0 FROM tasks t WHERE t.id=?", "i", id) > 0;
+    st = prep(r, "SELECT t.id, t.prio, t.pos FROM tasks t WHERE t.status=? AND t.id<>? AND (t.status='ready' AND " OPEN_BLOCKERS " > 0) = ?"
+                   " ORDER BY t.prio DESC, t.pos, t.id", "sii", status, id, waiting);
     while (st && sqlite3_step(st) == SQLITE_ROW && n < MOVE_MAX) {
       col[n].id = sqlite3_column_int64(st, 0);
       col[n].prio = sqlite3_column_int64(st, 1);

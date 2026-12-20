@@ -95,7 +95,7 @@ and types `lb start N`, so the claim is the pane's and you see it happen. A clai
 runs, so while the board is open `lb.exe ls` runs in the background (at most every 5 s). The window does not know its host's id,
 so in the seconds after a host restart a stale claim could still point at a new pane with the same number (the sweep clears it);
 passing the id to the window would close that, at the price of a window protocol change.
-No insertion line while dragging: the order inside a column is `lb`'s (priority, then number), not the user's.
+Dropping a card in its own column puts it in order: `board_insert_at` (pointer height to a gap) and `board_reorder_args` (gap to `lb move ID --top|--bottom|--before M`) are pure and tested; the frame draws an accent line in the gap and the footer says "Drop to put it here". Refusals (a waiting card dropped among the others, a column of finished tasks) come back as lb's first line in a toast.
 The details drawer shows the card and the command that picks the task up again; it does not show the findings (`lb show N`).
 Not verified here: how it looks and drags (no Windows), the build.bat link lines, and that `lb` is on the shell's PATH in a new pane.
 

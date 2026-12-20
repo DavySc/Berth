@@ -311,7 +311,7 @@ static void test_board(void) {
   CardState st[3] = { CS_CAN, CS_IDEA, CS_HERE };
   Columns cols;
   board_split(t, st, 3, L"", &cols);
-  BoardView v = { .tasks = t, .state = st, .cols = &cols, .ntasks = 3, .sel_col = COL_CAN, .sel_k = 0, .filter = L"", .now = 1100,
+  BoardView v = { .drag_insert = -1, .tasks = t, .state = st, .cols = &cols, .ntasks = 3, .sel_col = COL_CAN, .sel_k = 0, .filter = L"", .now = 1100,
                   .drag_col = -1, .drag_tab = -1 };
   FrameBoxes f = frame_boxes(&w.set, 800, 400, 96, 1);
   board_geom(&v.g, f.area, 96, false);
@@ -372,6 +372,10 @@ static void test_board(void) {
   v.drag_ok = true;
   draw(&w, &hits);
   CHECK(wrote("Drop to move it"));
+  v.drag_insert = 1; /* the same column: a line shows where it goes, and the footer says so */
+  draw(&w, &hits);
+  CHECK(wrote("Drop to put it here"));
+  v.drag_insert = -1;
   v.drag_col = -1;
   v.drag_tab = 0;
   draw(&w, &hits);
