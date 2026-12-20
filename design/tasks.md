@@ -145,6 +145,10 @@ a new checkpoint, or the result when the task finished, else "Nothing new since 
 pane's marks, a person outside a pane always gets the whole read, and plain `lb show` is unchanged, so an agent that lost its context
 (/clear) still gets everything. Budgets are tests in `tests/test_lb.c` (`test_new_and_changes`, `test_findings`).
 
+## Instant feel in the window
+
+The board notices a change of the log within a tick: every 100 ms it compares the size and write time of `logbook.db` and `logbook.db-wal`, taken from the file handle (a directory entry can lag on NTFS), and reads when they moved; a read every 5 s remains so that the clock moves cards on. A move is shown first: `board_apply_op` and `board_apply_reorder` (pure, tested) rearrange the cards as lb will most likely leave them, no read replaces that while lb runs, and when lb has answered the log is read again, which keeps the guess or takes it back if lb refused (with lb's first line as a toast).
+
 ## Order inside a column
 
 A column is the tasks of one status; their order is priority, then `pos`, then number. `pos` is a real number (log version 4, set to

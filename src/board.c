@@ -8,7 +8,7 @@
 
 #define BLOCKERS "(SELECT COUNT(*) FROM deps d JOIN tasks b ON b.id=d.blocker WHERE d.task=t.id AND b.status<>'done')"
 /* check_state exists from log version 3; a log lb has not touched yet since then reads as "no checks run" */
-#define COLUMNS_WITH(check) "t.id, t.title, t.status, COALESCE(t.claim_session,''), COALESCE(t.claim_pane,0), COALESCE(t.last_seen,0), " BLOCKERS ", " check
+#define COLUMNS_WITH(check, posx) "t.id, t.title, t.status, COALESCE(t.claim_session,''), COALESCE(t.claim_pane,0), COALESCE(t.last_seen,0), " BLOCKERS ", " check ", t.prio, " posx
 
 static int collect(sqlite3_stmt *st, BoardTask *out, int at, int cap) {
   while (at < cap && sqlite3_step(st) == SQLITE_ROW) {
@@ -22,6 +22,8 @@ static int collect(sqlite3_stmt *st, BoardTask *out, int at, int cap) {
     t->last_seen = sqlite3_column_int64(st, 5);
     t->blockers = sqlite3_column_int(st, 6);
     t->check = sqlite3_column_int(st, 7);
+    t->prio = sqlite3_column_int64(st, 8);
+    t->pos = sqlite3_column_double(st, 9);
   }
   return at;
 }
@@ -37,13 +39,13 @@ int board_load(const char *db, BoardTask *out, int cap) {
   sqlite3_stmt *st = NULL;
   const char *check = "COALESCE(t.check_state,0)";
   char sql[1300];
-  const char *pos = "t.pos,";
+  const char *pos = "t.pos,", *posx = "t.pos";
   for (int attempt = 0;; attempt++) { /* newest log first; a log lb has not opened since is older */
-    snprintf(sql, sizeof sql, "SELECT " COLUMNS_WITH("%s") " FROM tasks t WHERE t.status<>'done' ORDER BY CASE"
+    snprintf(sql, sizeof sql, "SELECT " COLUMNS_WITH("%s", "%s") " FROM tasks t WHERE t.status<>'done' ORDER BY CASE"
              " WHEN t.status='doing' THEN 0 WHEN t.status='ready' AND " BLOCKERS "=0 THEN 1 WHEN t.status='ready' THEN 2 ELSE 3 END,"
-             " t.prio DESC, %s t.id", check, pos);
+             " t.prio DESC, %s t.id", check, posx, pos);
     if (sqlite3_prepare_v2(h, sql, -1, &st, NULL) == SQLITE_OK) break;
-    if (attempt == 0) pos = "";
+    if (attempt == 0) pos = "", posx = "0";
     else if (attempt == 1) check = "0";
     else {
       sqlite3_close(h);
@@ -52,7 +54,7 @@ int board_load(const char *db, BoardTask *out, int cap) {
   }
   n = collect(st, out, 0, cap);
   sqlite3_finalize(st);
-  snprintf(sql, sizeof sql, "SELECT " COLUMNS_WITH("%s") " FROM tasks t WHERE t.status='done' ORDER BY t.updated DESC, t.id DESC LIMIT ?", check);
+  snprintf(sql, sizeof sql, "SELECT " COLUMNS_WITH("%s", "%s") " FROM tasks t WHERE t.status='done' ORDER BY t.updated DESC, t.id DESC LIMIT ?", check, posx);
   if (n < cap && sqlite3_prepare_v2(h, sql, -1, &st, NULL) == SQLITE_OK) {
     int room = cap - n < BOARD_DONE_SHOWN ? cap - n : BOARD_DONE_SHOWN;
     sqlite3_bind_int(st, 1, room);

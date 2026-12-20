@@ -39,6 +39,12 @@ BoardOp board_move(CardState s, BoardCol to, const wchar_t **why);
 int board_op_args(BoardOp op, int64_t id, char args[4][24]);
 bool board_can_start_on_tab(CardState s); /* dropping it on a tab starts it there */
 
+/* ---- what the window shows before lb has answered (the next read of the log is the truth and replaces it) */
+/* The array as board_load would deliver it after `lb ready|propose|release|reopen ID`. */
+void board_apply_op(BoardTask *t, int n, int64_t id, BoardOp op);
+/* The same for the args of board_reorder_args (`move ID --top|--bottom|--before M`). */
+void board_apply_reorder(BoardTask *t, int n, char args[4][24], int nargs);
+
 /* ---- putting a card in order inside its own column (a drop in the same column) */
 bool board_reorderable(BoardCol col); /* the finished column is ordered by when they finished, not by hand */
 /* The lb arguments for dropping the card at index `from` of `ids[0..n)` so that it lands at insert position `at` (0..n, counted before it
