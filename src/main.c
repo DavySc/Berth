@@ -368,7 +368,10 @@ static void close_pane_ex(int id, bool undoable) {
       Pane *dying = pane_by_id(id);
       undoable = undoable && dying && !dying->exited && (n > 1 || app.ntabs > 1);
       UndoClose item = { .pane = id, .tab = ti };
-      if (undoable) undoclose_where(&t->layout, id, &item);
+      if (undoable) {
+        undoclose_where(&t->layout, id, &item);
+        if (n == 1) wcsncpy_s(item.tab_name, TAB_NAME_MAX, t->name, _TRUNCATE);
+      }
       int next = layout_remove(&t->layout, id);
       if (undoable) end_pane(undoclose_put(&undo_slot, &item, GetTickCount64()));
       else pane_kill(dying);
@@ -417,6 +420,7 @@ static void undo_close(void) {
   Tab *t = &app.tab[at];
   memset(t, 0, sizeof *t);
   layout_init(&t->layout, it.pane);
+  wcsncpy_s(t->name, TAB_NAME_MAX, it.tab_name, _TRUNCATE);
   t->focus = it.pane;
   app.ntabs++;
   app.cur = at;

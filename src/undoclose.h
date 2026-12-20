@@ -14,6 +14,7 @@
 #include <stdint.h>
 
 #include "layout.h"
+#include "workspace.h"
 
 #define UNDO_CLOSE_MS 10000
 
@@ -22,7 +23,9 @@ typedef struct {
   int pane;           /* still running, in no tab */
   int tab;            /* where its tab was */
   int neighbor;       /* the pane it sat next to; 0: it was alone in its tab */
-  bool side_by_side;  /* neighbor on its left (true) or above (false) */
+  bool side_by_side;  /* how it splits the neighbor: next to it (true) or below it (false); it
+                         comes back right of or below the neighbor, whichever side it was on */
+  wchar_t tab_name[TAB_NAME_MAX]; /* the name of the tab it was alone in, or empty */
   uint64_t expires;
 } UndoClose;
 
