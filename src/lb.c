@@ -344,7 +344,7 @@ static int load_checks(Run *r, Agents *out) {
   if (!r->env->checks) return LB_OK;
   FILE *f = fopen(r->env->checks, "rb");
   if (!f) return LB_OK;
-  static char text[AGENTS_FILE_MAX + 1];
+  static char text[AGENTS_FILE_MAX + 2]; /* one more than the most, to see that there is more */
   size_t n = fread(text, 1, sizeof text - 1, f);
   fclose(f);
   text[n] = 0;
@@ -362,6 +362,9 @@ static bool valid_checks(Run *r, const char *list, int *rc) {
   if ((*rc = load_checks(r, &set)) != LB_OK) return false;
   char buf[TEXT_MAX + 1];
   snprintf(buf, sizeof buf, "%s", list);
+  int count = 1;
+  for (const char *c = list; *c; c++) count += *c == ',';
+  if (count > AGENT_ARGS) { *rc = fail(r, LB_USAGE, "a task can name %d checks at most", AGENT_ARGS); return false; }
   for (char *p = buf; *list; ) {
     char *comma = strchr(p, ',');
     if (comma) *comma = 0;
@@ -391,18 +394,25 @@ static const char *tail_of(const char *s, char *tmp, size_t cap) {
 }
 
 /* Runs the checks of task id. *ran false: there are none. LB_REFUSED: one failed, and what it said is in err and in the findings. */
-static int run_checks(Run *r, int64_t id, bool *ran) {
+static int run_checks(Run *r, int64_t id, bool *ran, bool *done_out) {
   *ran = false;
-  sqlite3_stmt *st = prep(r, "SELECT checks, status FROM tasks WHERE id=?", "i", id);
+  *done_out = false;
+  sqlite3_stmt *st = prep(r, "SELECT checks, status, claim_host, claim_pane FROM tasks WHERE id=?", "i", id);
   char own[TEXT_MAX + 1] = "";
-  bool done = false, exists = false;
+  bool done = false, exists = false, theirs = false;
+  int64_t other_pane = 0;
   if (st && sqlite3_step(st) == SQLITE_ROW) {
     exists = true;
     snprintf(own, sizeof own, "%s", (const char *)sqlite3_column_text(st, 0));
     done = !strcmp((const char *)sqlite3_column_text(st, 1), "done");
+    theirs = sqlite3_column_type(st, 2) != SQLITE_NULL && !mine(r, st, 2) && !person_here(r);
+    other_pane = sqlite3_column_int64(st, 3);
   }
   sqlite3_finalize(st);
-  if (!exists || done) return LB_OK; /* the command that follows says so */
+  if (!exists) return LB_OK; /* the command that follows says so */
+  if (done) { *done_out = true; return LB_OK; }
+  if (theirs) /* before anything runs: its pane's folder is the one that counts, and its result is not ours to write */
+    return fail(r, LB_REFUSED, "#%lld belongs to pane %lld, not to this one. If it is stuck: lb start %lld --takeover", (long long)id, (long long)other_pane, (long long)id);
   Agents set;
   int rc = load_checks(r, &set);
   if (rc) return rc;
@@ -420,11 +430,19 @@ static int run_checks(Run *r, int64_t id, bool *ran) {
     const Agent *def = agents_find(&set, "default");
     for (int i = 0; def && i < def->n; i++) names[n++] = def->arg[i];
   }
-  if (!n) return LB_OK;
+  if (own[0]) { /* more than fit would be dropped without a word, and the task finished unchecked */
+    int count = 1;
+    for (const char *c = own; *c; c++) count += *c == ',';
+    if (count > n) return fail(r, LB_FAILED, "#%lld names %d checks; the most is %d", (long long)id, count, AGENT_ARGS);
+  }
+  if (!n) {
+    exec(r, "UPDATE tasks SET check_state=0 WHERE id=?", "i", id); /* an old result is not about what is asked now */
+    return LB_OK;
+  }
   if (!r->env->run_check) return fail(r, LB_FAILED, "this lb cannot run checks");
   *ran = true;
   static char output[100000];
-  char passed[256] = "";
+  char passed[AGENT_ARGS * (AGENT_NAME + 2) + 1] = "";
   for (int i = 0; i < n; i++) {
     const Agent *c = strcmp(names[i], "default") ? agents_find(&set, names[i]) : NULL;
     if (!c) return fail(r, LB_FAILED, "check \"%s\" is not in checks.txt", names[i]);
@@ -461,9 +479,10 @@ static int cmd_check(Run *r, int argc, const char *const *argv) {
   int64_t id = task_arg(r, &i, argc, argv);
   if (!id) return LB_USAGE;
   if (i < argc) return fail(r, LB_USAGE, "usage: lb check [N]");
-  bool ran;
-  int rc = run_checks(r, id, &ran);
-  if (rc == LB_OK && !ran) put(&r->out, "#%lld has no checks: name some with lb edit N --check build,tests, or put `default = build` in checks.txt\n", (long long)id);
+  bool ran, was_done;
+  int rc = run_checks(r, id, &ran, &was_done);
+  if (rc == LB_OK && was_done) put(&r->out, "#%lld is done\n", (long long)id);
+  else if (rc == LB_OK && !ran) put(&r->out, "#%lld has no checks: name some with lb edit N --check build,tests, or put `default = build` in checks.txt\n", (long long)id);
   return rc;
 }
 
@@ -710,8 +729,8 @@ static int cmd_act(Run *r, Act act, int argc, const char *const *argv) {
   if (act != ACT_RELEASE && !*text) return fail(r, LB_USAGE, "%s: say what: lb %s [N] %s", names[act], names[act], needs[act]);
   if (!fits(r, "the text", text, TEXT_MAX)) return LB_USAGE;
   if (act == ACT_DONE && !r->no_check) { /* the checks first: a task is not done because somebody says so */
-    bool ran;
-    int crc = run_checks(r, id, &ran);
+    bool ran, was_done;
+    int crc = run_checks(r, id, &ran, &was_done);
     if (crc) return crc;
   }
 
@@ -807,7 +826,7 @@ static int cmd_reopen(Run *r, int argc, const char *const *argv) {
   else if (strcmp((const char *)sqlite3_column_text(st, 0), "done")) rc = fail(r, LB_REFUSED, "#%lld is not done", (long long)id);
   sqlite3_finalize(st);
   if (rc == LB_OK) {
-    exec(r, "UPDATE tasks SET status='ready', updated=? WHERE id=?", "ii", now_s(r), id);
+    exec(r, "UPDATE tasks SET status='ready', check_state=0, updated=? WHERE id=?", "ii", now_s(r), id);
     event(r, id, "reopened", "");
     put(&r->out, "#%lld ready (reopened)\n", (long long)id);
   }
@@ -914,7 +933,7 @@ static int load_agents(Run *r, Agents *out) {
   if (!r->env->agents) return LB_OK;
   FILE *f = fopen(r->env->agents, "rb");
   if (!f) return LB_OK; /* no file: claude */
-  static char text[AGENTS_FILE_MAX + 1];
+  static char text[AGENTS_FILE_MAX + 2];
   size_t n = fread(text, 1, sizeof text - 1, f);
   bool big = n > AGENTS_FILE_MAX;
   fclose(f);

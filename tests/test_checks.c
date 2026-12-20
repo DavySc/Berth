@@ -1,4 +1,5 @@
 /* test_checks.c - checks.txt, `lb check`, `lb done` running checks first, who may name checks, and the board's view of them. */
+#include "../src/agents.h"
 #include "../src/board.h"
 #include "../src/boardcols.h"
 #include "../src/lb.h"
@@ -91,10 +92,32 @@ static void test_flow(void) {
   CHECK(PANE("done x --no-check") == LB_USAGE && nran == 0); /* a pane does not get the flag: it is just a stray word */
   CHECK(PERSON("release 3 --force") == LB_OK);
   CHECK(PERSON("done 3 by_hand --no-check") == LB_OK && nran == 0 && strstr(out, "#3 done"));
+  /* another pane's task: nothing is run, nothing is written */
+  PERSON("add Five --ready");
+  PANE("start 4");
+  nran = 0;
+  CHECK(lbx("done x", 1, true) == LB_OK && nran == 2); /* ours: runs */
+  PERSON("add Six --ready");
+  PERSON("add Seven --ready");
+  PANE("start 6");
+  nran = 0;
+  {
+    LbEnv other = { .db = db, .checks = file, .run_check = run_check };
+    snprintf(other.who_host, sizeof other.who_host, "0123456789abcdef");
+    snprintf(other.who_session, sizeof other.who_session, "1");
+    other.who_pane = 2;
+    const char *done6[] = { "done", "6", "x" }, *check6[] = { "check", "6" };
+    FILE *fo = tmpfile(), *fe = tmpfile();
+    CHECK(lb_run(3, done6, &other, fo, fe) == LB_REFUSED && nran == 0);
+    CHECK(lb_run(2, check6, &other, fo, fe) == LB_REFUSED && nran == 0);
+    fclose(fo); fclose(fe);
+  }
+  CHECK(PERSON("show 6 --all") == LB_OK && !strstr(out, "checks passed")); /* no result written for it */
+  PANE("release");
   /* no runner, but checks wanted: refuse rather than finish unchecked */
   PERSON("add Four --ready");
-  PANE("start 4");
-  CHECK(lbx("done 4 x", 1, false) == LB_FAILED && strstr(err, "cannot run checks"));
+  PANE("start 7");
+  CHECK(lbx("done 7 x", 1, false) == LB_FAILED && strstr(err, "cannot run checks"));
 }
 
 static void test_naming(void) {
@@ -126,6 +149,12 @@ static void test_naming(void) {
   CHECK(PERSON("check 3") == LB_REFUSED && strstr(err, "boom"));
   CHECK(PERSON("check 2") == LB_OK); /* done: nothing to do */
   { int rc = PERSON("check 99"); CHECK(rc == LB_OK || rc == LB_NO_TASK || rc == LB_USAGE); }
+  /* more names than lb can run is refused when set, not dropped when run */
+  CHECK(PERSON("edit 3 --check build,build,build,build,build,build,build,build,build,build,build,build,build") == LB_USAGE && strstr(err, "at most"));
+  /* a file of exactly the limit is read; one byte more is refused, never cut */
+  { char *big = malloc(AGENTS_FILE_MAX + 100); memset(big, ' ', AGENTS_FILE_MAX + 99); big[AGENTS_FILE_MAX + 99] = 0; memcpy(big, "build = build\n#", 15); 
+    FILE *bf = fopen(file, "wb"); fputs(big, bf); fclose(bf); free(big); }
+  CHECK(PERSON("check 3") == LB_FAILED && strstr(err, "too big"));
   /* a broken file says where; a missing one means no checks */
   write_file("build = \"unclosed\n");
   CHECK(PERSON("check 3") == LB_FAILED && strstr(err, "line 1"));

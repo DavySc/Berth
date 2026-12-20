@@ -203,7 +203,7 @@ static bool agents_path(wchar_t *out, size_t cap) {
 }
 
 static void load_agents(void) {
-  static char text[AGENTS_FILE_MAX + 1];
+  static char text[AGENTS_FILE_MAX + 2];
   agents_defaults(&agents);
   wchar_t path[MAX_PATH];
   FILE *f = agents_path(path, MAX_PATH) ? _wfopen(path, L"rb") : NULL;

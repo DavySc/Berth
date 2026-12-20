@@ -241,14 +241,22 @@ static int launch_agent(void *ctx, const char *const *argv, int argc) {
 
 /* Runs gh or az for `lb import` and collects what it prints: stdout apart from stderr (az warns on stderr, and the
  * answer must stay JSON). It gets no window, no console input and 30 seconds. */
-static void drain(HANDLE h, char *buf, size_t cap, size_t *n) {
+static void drain(HANDLE h, char *buf, size_t cap, size_t *n, bool keep_end) {
   DWORD avail = 0;
   while (h && PeekNamedPipe(h, NULL, 0, NULL, &avail, NULL) && avail) {
     DWORD got = 0, want = avail;
     char scratch[4096];
     if (want > sizeof scratch) want = sizeof scratch;
     if (!ReadFile(h, scratch, want, &got, NULL) || !got) break;
-    for (DWORD i = 0; i < got && *n + 1 < cap; i++) buf[(*n)++] = scratch[i]; /* more than cap is dropped */
+    for (DWORD i = 0; i < got; i++) {
+      if (*n + 1 >= cap) { /* full: what came first is dropped for a check (its end is what says why), what came last for the rest */
+        if (!keep_end) break;
+        size_t drop = *n > 4096 ? 4096 : *n;
+        memmove(buf, buf + drop, *n - drop);
+        *n -= drop;
+      }
+      buf[(*n)++] = scratch[i];
+    }
   }
 }
 
@@ -260,7 +268,7 @@ static int run_captured(const char *const *argv, int argc, char *out, size_t cap
   if (!build_command(argv, argc, &c)) return -1;
   SECURITY_ATTRIBUTES sa = { sizeof sa, NULL, TRUE };
   HANDLE out_r = NULL, out_w = NULL, err_r = NULL, err_w = NULL;
-  if (!CreatePipe(&out_r, &out_w, &sa, 0)) return -1;
+  if (!CreatePipe(&out_r, &out_w, &sa, 1 << 20)) return -1; /* a big pipe: a chatty check is not held up by our polling */
   if (merge) {
     DuplicateHandle(GetCurrentProcess(), out_w, GetCurrentProcess(), &err_w, 0, TRUE, DUPLICATE_SAME_ACCESS);
   } else if (!CreatePipe(&err_r, &err_w, &sa, 0)) {
@@ -294,8 +302,8 @@ static int run_captured(const char *const *argv, int argc, char *out, size_t cap
     bool timed_out = false;
     ULONGLONG start = GetTickCount64();
     for (;;) {
-      drain(out_r, out, cap, &nout);
-      if (err_r) drain(err_r, errtext, sizeof errtext, &nerr);
+      drain(out_r, out, cap, &nout, merge);
+      if (err_r) drain(err_r, errtext, sizeof errtext, &nerr, false);
       if (WaitForSingleObject(pi.hProcess, 20) == WAIT_OBJECT_0) break;
       if (GetTickCount64() - start > limit_ms) {
         timed_out = true;
@@ -305,17 +313,27 @@ static int run_captured(const char *const *argv, int argc, char *out, size_t cap
         break;
       }
     }
-    drain(out_r, out, cap, &nout);
-    if (err_r) drain(err_r, errtext, sizeof errtext, &nerr);
+    drain(out_r, out, cap, &nout, merge);
+    if (err_r) drain(err_r, errtext, sizeof errtext, &nerr, false);
     DWORD exit_code = 1;
     GetExitCodeProcess(pi.hProcess, &exit_code);
-    code = (int)exit_code;
+    code = exit_code > 0x7FFFFFFF ? 255 : (int)exit_code; /* a crash (0xC0000005) is a failure, not "could not start" */
     out[nout] = 0;
-    if (timed_out) {
-      char note[80];
-      snprintf(note, sizeof note, "\n[no end in %llu seconds: stopped]", limit_ms / 1000);
+    char note[96] = "";
+    if (timed_out) snprintf(note, sizeof note, "\n[no end in %llu seconds: stopped]", limit_ms / 1000);
+    else if (exit_code > 0x7FFFFFFF) snprintf(note, sizeof note, "\n[the program crashed: exit code 0x%08lX]", (unsigned long)exit_code);
+    if (note[0]) {
+      size_t room = cap - 1 - strlen(note);
+      if (nout > room) { /* keep the end, and the note after it */
+        memmove(out, out + nout - room, room);
+        nout = room;
+      }
       snprintf(out + nout, cap - nout, "%s", note);
       if (!code) code = 1;
+    }
+    if (timed_out && !merge) { /* an answer that stopped halfway is no answer */
+      snprintf(out, cap, "no answer in %llu seconds", limit_ms / 1000);
+      nerr = 0;
     }
     if (!merge) {
       errtext[nerr] = 0;
@@ -368,7 +386,9 @@ int wmain(int argc, wchar_t **wargv) {
     return LB_FAILED;
   }
   char agents[1100];
-  env_text(L"LB_AGENTS", agents, sizeof agents);
+  bool in_pane = GetEnvironmentVariableW(L"" ENV_HOST, NULL, 0) || GetEnvironmentVariableW(L"" ENV_PANE, NULL, 0); /* an agent must not point lb at a file of its own */
+  if (!in_pane) env_text(L"LB_AGENTS", agents, sizeof agents);
+  else agents[0] = 0;
   if (!agents[0]) { /* agents.txt beside the log */
     snprintf(agents, sizeof agents, "%s", db);
     char *cut = strrchr(agents, '\\');
@@ -376,7 +396,8 @@ int wmain(int argc, wchar_t **wargv) {
     else agents[0] = 0;
   }
   char checks[1100];
-  env_text(L"LB_CHECKS", checks, sizeof checks);
+  if (!in_pane) env_text(L"LB_CHECKS", checks, sizeof checks);
+  else checks[0] = 0;
   if (!checks[0]) { /* checks.txt beside the log */
     snprintf(checks, sizeof checks, "%s", db);
     char *cut = strrchr(checks, '\\');

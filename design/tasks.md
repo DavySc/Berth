@@ -139,3 +139,5 @@ Not done: checks that run in a clean worktree; per-check timeouts; running a che
 - A "can start" count in the status bar; starting an agent (not just a shell) from the board.
 - Putting Berth's folder on the panes' PATH so `lb` and `berthctl` are always found.
 - `berthctl status` for Claude Code on native Windows.
+
+Limits and caveats: a task names at most 12 checks. `LB_CHECKS` and `LB_AGENTS` are ignored inside a Berth pane, so an agent cannot point `lb` at a different file. A check may run up to 30 minutes, but an agent's own tool call often times out sooner; then nothing is recorded and the agent should run `lb check` again, or a person can run it. Checks run in the folder `lb` was started from.
