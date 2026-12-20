@@ -86,7 +86,9 @@ void session_closed(Session *s, int conn);
 /* Time passes: now_ms is any clock that only goes up. Waits time out here, and a control
  * that stops reading is dropped here. Call it at least every second or so. */
 void session_tick(Session *s, uint64_t now_ms);
-/* Whether a program other than the window may be let in at all (it is, to begin with). */
+/* Whether a program other than the window may be let in at all. It may not until the window's
+ * settings (MSG_CONFIG) have said so, or this is called: a session never opens up before the
+ * setting that closes it has been read. Turning it off ends the controls that are there. */
 void session_allow_control(Session *s, bool on);
 /* From a program. Unknown panes are ignored: news can outlive them. */
 void session_output(Session *s, int pane, const uint8_t *data, size_t len);

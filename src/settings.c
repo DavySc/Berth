@@ -35,6 +35,7 @@ LIST(c_swhere, "tab", "tab+border", "tab+statusbar", "everywhere");
 LIST(c_flash, "on-blocked", "on-blocked+done", "off");
 LIST(c_bell, "visual", "sound", "taskbar", "off");
 LIST(c_clip, "deny", "allow");
+LIST(c_control, "on", "off");
 
 #define MAX_FONTS 64
 static const char *c_fonts[MAX_FONTS] = { "Consolas" };
@@ -98,6 +99,7 @@ static SettingDef defs[] = {
   CH(flash, "Agents", "Flash taskbar", c_flash, FLASH_BLOCKED),
   CH(bell, "Agents", "Terminal bell", c_bell, BELL_VISUAL),
   CH(clipboard_write, "Agents", "Programs may set clipboard", c_clip, 0),
+  CH(control, "Agents", "Other programs may read and drive panes (berthctl)", c_control, 0),
 };
 
 int settings_count(void) { return COUNT(defs); }

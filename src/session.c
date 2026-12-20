@@ -78,6 +78,7 @@ static void view_send(Session *s, const WireMsg *m, const void *data, size_t len
 }
 
 static void event(Session *s, uint8_t kind, uint32_t id, uint32_t value);
+static void set_control(Session *s, bool on);
 static void wait_fire(Session *s, uint32_t pane, uint8_t outcome, uint32_t code);
 
 /* ------------------------------------------------------------------ terminal callbacks */
@@ -251,6 +252,7 @@ static void apply_config(Session *s, const uint8_t *text, size_t len) {
   settings_defaults(&new);
   if (len) settings_parse(&new, (const char *)text, len);
   s->set = new;
+  set_control(s, new.control == 0); /* "on" is the first choice of the list */
   bool colors = old.theme != new.theme;
   bool cursor = old.cursor_style != new.cursor_style || old.cursor_blink != new.cursor_blink;
   if (!colors && !cursor) return;
@@ -491,7 +493,6 @@ Session *session_new(const SessionIo *io) {
   if (!s) return NULL;
   s->io = *io;
   s->next_id = 1;
-  s->control_on = true;
   settings_defaults(&s->set);
   return s;
 }
@@ -532,7 +533,15 @@ int session_panes(const Session *s, int *ids, int cap) {
 }
 
 /* ------------------------------------------------------------------ control */
-void session_allow_control(Session *s, bool on) { s->control_on = on; }
+/* Off ends every control at once. */
+static void set_control(Session *s, bool on) {
+  s->control_on = on;
+  if (on) return;
+  for (int i = 0; i < CTL_CONNS; i++)
+    if (s->ctl[i].conn) ctl_end(s, &s->ctl[i], false);
+}
+
+void session_allow_control(Session *s, bool on) { set_control(s, on); }
 
 static Ctl *ctl_of(const Session *s, int conn) {
   for (int i = 0; i < CTL_CONNS; i++)

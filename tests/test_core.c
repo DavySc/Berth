@@ -1,6 +1,7 @@
 /* test_core.c - unit tests for the parts with no Windows in them. */
 #include "../src/focushist.h"
 #include "../src/queue.h"
+#include "../src/envblock.h"
 #include "../src/layout.h"
 #include "../src/settings.h"
 #include "../src/status.h"
@@ -282,7 +283,7 @@ static void test_wire_control(void) {
   static const uint8_t bytes[] = "hello";
   const WireMsg all[] = {
     { .type = MSG_CTL_LIST, .tag = 1 },
-    { .type = MSG_CTL_CAPTURE, .tag = 2, .id = 3, .kind = CTLCAP_VT, .flags = CTLCAPF_TRIM | CTLCAPF_SCROLLBACK, .arg = 500 },
+    { .type = MSG_CTL_CAPTURE, .tag = 2, .id = 3, .kind = CTLCAP_HTML, .flags = CTLCAPF_TRIM | CTLCAPF_SCROLLBACK, .arg = 500 },
     { .type = MSG_CTL_SEND, .tag = 0xFFFFFFFFu, .id = 4, .data = bytes, .len = 5 },
     { .type = MSG_CTL_KEY, .tag = 5, .id = 6, .arg = 0x1F600, .kind = CTLKEY_RELEASE, .flags = CTLMOD_CTRL | CTLMOD_SUPER },
     { .type = MSG_CTL_PASTE, .tag = 7, .id = 8, .data = bytes, .len = 5 },
@@ -315,7 +316,7 @@ static void test_wire_control(void) {
 
   /* values the enumerations do not name */
   WireMsg bad[] = {
-    { .type = MSG_CTL_CAPTURE, .kind = CTLCAP_VT + 1 },
+    { .type = MSG_CTL_CAPTURE, .kind = CTLCAP_HTML + 1 },
     { .type = MSG_CTL_CAPTURE, .flags = 4 },
     { .type = MSG_CTL_KEY, .kind = CTLKEY_RELEASE + 1 },
     { .type = MSG_CTL_KEY, .flags = 16 },
@@ -415,6 +416,85 @@ static void test_wire_panes(void) {
     copy[flip[i].at] = flip[i].to;
     CHECK(!wire_ctl_panes(copy, n, out, MAX_PANES, &count));
   }
+}
+
+
+/* A block from "A=1|B=2": the '|' marks each end of an entry. */
+static size_t block_of(const char *s, uint16_t *out) {
+  size_t n = 0;
+  for (; *s; s++) out[n++] = *s == '|' ? 0 : (uint16_t)(unsigned char)*s;
+  if (n && out[n - 1] != 0) out[n++] = 0;
+  out[n++] = 0;
+  if (n == 1) out[n++] = 0;
+  return n;
+}
+
+/* A block back as "A=1|B=2|" for comparing. */
+static void text_of(const uint16_t *b, char *out) {
+  size_t n = 0;
+  for (; *b; b++) {
+    while (*b) out[n++] = (char)*b++;
+    out[n++] = '|';
+  }
+  out[n] = 0;
+}
+
+static bool merged(const char *base, const char *const *set, int nset, const char *want) {
+  uint16_t b[512], o[512];
+  uint16_t s[8][64];
+  const uint16_t *sp[8];
+  block_of(base, b);
+  for (int i = 0; i < nset; i++) {
+    size_t k = 0;
+    for (; set[i][k]; k++) s[i][k] = (uint16_t)(unsigned char)set[i][k];
+    s[i][k] = 0;
+    sp[i] = s[i];
+  }
+  size_t n = env_merge(b, sp, nset, o, 512);
+  if (!want) return n == 0;
+  char got[512];
+  text_of(o, got);
+  return n == env_length(o) && n > 0 && o[n - 1] == 0 && !strcmp(got, want);
+}
+
+static void test_envblock(void) {
+  const char *two[] = { "BERTH_SESSION=3", "BERTH_PANE=12" }; /* given out of order */
+  CHECK(merged("ALPHA=1|PATH=x|ZED=9|", two, 2, "ALPHA=1|BERTH_PANE=12|BERTH_SESSION=3|PATH=x|ZED=9|"));
+  CHECK(merged("", two, 2, "BERTH_PANE=12|BERTH_SESSION=3|"));
+  CHECK(merged("A=1|", two, 2, "A=1|BERTH_PANE=12|BERTH_SESSION=3|"));
+  CHECK(merged("Z=1|", two, 2, "BERTH_PANE=12|BERTH_SESSION=3|Z=1|"));
+  /* an old value of the same name goes, whatever its case, and so does a repeat */
+  CHECK(merged("berth_pane=old|PATH=x|Berth_Session=old|", two, 2, "BERTH_PANE=12|BERTH_SESSION=3|PATH=x|"));
+  const char *pane[] = { "BERTH_PANE=7" };
+  CHECK(merged("BERTH_PANE=a|BERTH_PANE=b|X=1|", pane, 1, "BERTH_PANE=7|X=1|"));
+  /* a name that only starts like ours stays */
+  CHECK(merged("BERTH=2|BERTH_PANES=1|", pane, 1, "BERTH=2|BERTH_PANE=7|BERTH_PANES=1|"));
+  /* drive folders ("=C:=C:\x") and entries without '=' are kept in place */
+  CHECK(merged("=C:=C:\\x|PATH=x|", pane, 1, "=C:=C:\\x|BERTH_PANE=7|PATH=x|"));
+  /* nothing to add */
+  CHECK(merged("A=1|B=2|", NULL, 0, "A=1|B=2|"));
+  /* a value may be empty or hold '=' */
+  const char *odd[] = { "X=", "Y=a=b" };
+  CHECK(merged("", odd, 2, "X=|Y=a=b|"));
+  /* what is refused */
+  const char *bad1[] = { "NOEQUALS" }, *bad2[] = { "=X=1" }, *bad3[] = { "=" }, *bad4[] = { "" };
+  CHECK(merged("A=1|", bad1, 1, NULL) && merged("A=1|", bad2, 1, NULL) && merged("A=1|", bad3, 1, NULL) && merged("A=1|", bad4, 1, NULL));
+  /* too small: never writes past cap, and says so */
+  uint16_t b[64], o[16];
+  block_of("AAAAAAAAAA=1|BBBBBBBBBB=2|", b);
+  const uint16_t one[] = { 'C', '=', '1', 0 };
+  const uint16_t *set[] = { one };
+  size_t need = env_merge(b, set, 1, (uint16_t[64]){ 0 }, 64);
+  CHECK(need == 13 + 13 + 4 + 1);
+  for (size_t cap = 0; cap < need; cap++) {
+    uint16_t guard[80];
+    memset(guard, 0x55, sizeof guard);
+    CHECK(env_merge(b, set, 1, guard, cap) == 0);
+    for (size_t i = cap; i < 80; i++) CHECK(guard[i] == 0x5555);
+  }
+  CHECK(env_merge(b, set, 1, o, 16) == 0);
+  CHECK(env_length(b) == 13 + 13 + 1 && env_length(NULL) == 2);
+  CHECK(env_merge(NULL, NULL, 0, o, 2) == 2 && o[0] == 0 && o[1] == 0 && env_merge(NULL, NULL, 0, o, 1) == 0);
 }
 
 static void test_pane_state(void) {
@@ -780,6 +860,7 @@ int main(void) {
   test_wire();
   test_wire_control();
   test_wire_panes();
+  test_envblock();
   test_pane_state();
   test_dropped();
   test_workspace();
