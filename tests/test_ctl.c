@@ -80,7 +80,7 @@ static void test_help(void) {
   static CtlArgs a;
   clear();
   parse(&a, "version");
-  CHECK(ctl_local(&a, &sink) == 0 && strstr(outbuf, "43540001"));
+  CHECK(ctl_local(&a, &sink) == 0 && strstr(outbuf, "43540002"));
   /* the guide is made from the table: nothing can be in the table and missing from it */
   clear();
   ctl_guide(&sink);
@@ -168,6 +168,7 @@ static void test_answers(void) {
   size_t n = wire_ctl_panes_put(panes, 2, put);
   m = msg(MSG_CTL_LISTED);
   m.revision = 17;
+  m.host = 0xA1B2C3D4E5F60718ull;
   m.data = put;
   m.len = n;
   parse(&a, "ls");
@@ -178,7 +179,7 @@ static void test_answers(void) {
   parse(&a, "ls --json");
   run(&r, &a);
   CHECK(ctl_reply(&r, &m, &sink) == CTL_DONE);
-  CHECK(strstr(outbuf, "{\"revision\":17,\"panes\":[{\"id\":1,") && strstr(outbuf, "\"title\":\"pwsh \\u001b[31m\\\"x\\\"\"") &&
+  CHECK(strstr(outbuf, "{\"host\":\"a1b2c3d4e5f60718\",\"revision\":17,\"panes\":[{\"id\":1,") && strstr(outbuf, "\"title\":\"pwsh \\u001b[31m\\\"x\\\"\"") &&
         strstr(outbuf, "\"exited\":true,\"exit_code\":3") && strstr(outbuf, "\"status\":\"working\"") && outbuf[outn - 1] == '\n' &&
         !strchr(outbuf, 0x1b));
   /* a list that is not one */

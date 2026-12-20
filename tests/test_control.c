@@ -89,7 +89,7 @@ static void reset(void) {
   memset(&w, 0, sizeof w);
   static const SessionIo io = { NULL, io_send, io_when_sent, io_hangup, io_spawn, io_input, io_resize,
                                 io_end, io_busy, io_alive, io_terminate, io_pending, io_drop };
-  w.s = session_new(&io);
+  w.s = session_new(&io, 0x1234abcdULL);
   w.spawn_ok = true;
   w.now = 1000;
   session_allow_control(w.s, true);
@@ -222,7 +222,7 @@ static void test_list_events(void) {
   const Rec *r = nth(2, MSG_CTL_LISTED, 0);
   static CtlPane panes[MAX_PANES];
   size_t n = 99;
-  CHECK(r && r->m.tag == 10 && r->m.revision == 0 && wire_ctl_panes(r->m.data, r->m.len, panes, MAX_PANES, &n) && n == 0);
+  CHECK(r && r->m.tag == 10 && r->m.revision == 0 && r->m.host == 0x1234abcdULL && wire_ctl_panes(r->m.data, r->m.len, panes, MAX_PANES, &n) && n == 0);
 
   frame(2, (WireMsg){ .type = MSG_CTL_WATCH, .tag = 11, .arg = (1u << CTLEV_COUNT) - 1 }, NULL, 0);
   CHECK(result_of(2, 11) == CTL_OK);
@@ -733,7 +733,7 @@ static void test_setting_and_limits(void) {
   session_free(w.s);
   static const SessionIo io = { NULL, io_send, io_when_sent, io_hangup, io_spawn, io_input, io_resize,
                                 io_end, io_busy, io_alive, io_terminate, io_pending, io_drop };
-  w.s = session_new(&io);
+  w.s = session_new(&io, 0x1234abcdULL);
   hello_ctl(2, WIRE_CTL_PROTOCOL_MAX);
   CHECK(nth(2, MSG_WELCOME, 0)->m.value == WELCOME_REFUSED && w.hung[2] == 1);
   hello_view(1);

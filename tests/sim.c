@@ -602,7 +602,7 @@ static const char *history(uint64_t seed) {
   rng = seed * 2654435761u + 1;
   ntrace = 0;
   for (int i = 0; i < 4; i++) pick(2);
-  world.s = session_new(&io);
+  world.s = session_new(&io, 0x1234abcdULL);
   ASSERT(world.s);
   for (int i = 0; i < STEPS && !world.broken && !session_quit(world.s); i++) {
     step();

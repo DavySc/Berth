@@ -274,13 +274,14 @@ static void test_wire(void) {
 
 /* The control messages: each one makes the trip, and so does nothing it should not. */
 static bool same_control(const WireMsg *a, const WireMsg *b) {
-  return a->type == b->type && a->tag == b->tag && a->revision == b->revision && a->arg == b->arg &&
+  return a->type == b->type && a->tag == b->tag && a->revision == b->revision && a->host == b->host && a->arg == b->arg &&
          a->kind == b->kind && a->flags == b->flags && a->id == b->id && a->value == b->value &&
          a->len == b->len;
 }
 
 static void test_wire_control(void) {
   static const uint8_t bytes[] = "hello";
+  static const uint8_t no_panes[2] = { 0, 0 };
   const WireMsg all[] = {
     { .type = MSG_CTL_LIST, .tag = 1 },
     { .type = MSG_CTL_CAPTURE, .tag = 2, .id = 3, .kind = CTLCAP_HTML, .flags = CTLCAPF_TRIM | CTLCAPF_SCROLLBACK, .arg = 500 },
@@ -295,6 +296,7 @@ static void test_wire_control(void) {
     { .type = MSG_CTL_DATA_END, .tag = 16, .arg = 64u << 20 },
     { .type = MSG_CTL_WAITED, .tag = 17, .id = 18, .kind = CTLWAIT_EXITED, .value = 0xC000013Au },
     { .type = MSG_CTL_WAITED, .tag = 17, .id = 18, .kind = CTLWAIT_TIMEOUT },
+    { .type = MSG_CTL_LISTED, .tag = 22, .revision = 5, .host = 0xFEDCBA9876543210ull, .data = no_panes, .len = 2 },
     { .type = MSG_CTL_EVENT, .revision = 0x0102030405060708ull, .kind = CTLEV_STATUS, .id = 19, .value = 20 },
     { .type = MSG_CTL_RESULT, .tag = 21, .kind = CTL_UNSUPPORTED },
   };
@@ -331,6 +333,16 @@ static void test_wire_control(void) {
     size_t n = wire_fixed(&bad[i], buf);
     CHECK(!wire_parse(bad[i].type, buf, n, &out));
   }
+
+  /* a list from a host that has no name is not a list */
+  WireMsg nameless = { .type = MSG_CTL_LISTED, .tag = 1, .revision = 1, .host = 0 };
+  size_t nn = wire_fixed(&nameless, buf);
+  memcpy(buf + nn, no_panes, 2);
+  CHECK(!wire_parse(MSG_CTL_LISTED, buf, nn + 2, &out));
+  nameless.host = 1;
+  nn = wire_fixed(&nameless, buf);
+  memcpy(buf + nn, no_panes, 2);
+  CHECK(wire_parse(MSG_CTL_LISTED, buf, nn + 2, &out) && out.host == 1);
 
   /* data: some, and not too much */
   static uint8_t big[8 + WIRE_CTL_SEND_MAX + 1];

@@ -24,7 +24,8 @@
  *   - there is a connection waiting only while there is a view
  *   - a pane the window has been sent gets every later change sent too, and one
  *     it has not been sent gets nothing: so no output is lost or sent twice
- *   - pane ids are unique, and next_id is above every id ever used
+ *   - pane ids are unique, and next_id is above every id ever used; a pane is named by
+ *     (host_id, id), since the next host starts at 1 again
  *   - programs that ended well are removed while there is no window
  *   - the revision goes up by one for every pane added, removed, exited, retitled or
  *     given a new status; a watching control is told each such change in that order,
@@ -76,7 +77,9 @@ typedef struct {
   void (*drop)(void *ctx, int conn);
 } SessionIo;
 
-Session *session_new(const SessionIo *io);
+/* host_id: names this host process (never 0, and different for every start, so that a pane
+ * number from an earlier host is not taken for one of this host's). NULL if it is 0. */
+Session *session_new(const SessionIo *io, uint64_t host_id);
 void session_free(Session *s); /* ends every program */
 
 /* From a connection: one frame, the news that it is all sent, its end. */

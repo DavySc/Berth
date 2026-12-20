@@ -267,7 +267,7 @@ def t_control():
     r = run("ls")
     check("ls lists the pane", r.returncode == 0 and re.search(r"^1\s", r.stdout, re.M) is not None, r)
     r = run("ls", "--json")
-    check("ls --json says so", r.returncode == 0 and r.stdout.startswith('{"revision":') and '"id":1' in r.stdout, r)
+    check("ls --json says so", r.returncode == 0 and re.match(r'\{"host":"[0-9a-f]{16}","revision":', r.stdout) is not None and '"id":1' in r.stdout, r)
     r = run("capture", "1")
     check("capture shows what was typed", r.returncode == 0 and "CTL-ONE" in r.stdout, r)
     r = run("send", "1", "echo CTL-TWO", "--enter")

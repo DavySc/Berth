@@ -78,6 +78,7 @@ typedef struct {
   uint8_t exited;    /* pane */
   uint32_t tag;      /* control: ties a reply to its request */
   uint64_t revision; /* control: counts changes to the set of panes */
+  uint64_t host;     /* control: which host process answered (listed); never 0 */
   uint32_t arg;      /* control: a number the type defines (timeout, key code, mask, length) */
   uint8_t kind, flags; /* control: a small enumeration, a few bits */
   const uint8_t *data;
@@ -119,7 +120,7 @@ enum {
   MSG_CTL_WATCH = 'u',   /* tag, arg: mask of 1 << CTLEV_* */
   MSG_CTL_UNWATCH = 'n', /* tag */
   /* host -> control */
-  MSG_CTL_LISTED = 'm',  /* tag, revision; data: panes, see wire_ctl_panes_put */
+  MSG_CTL_LISTED = 'm',  /* tag, revision, host; data: panes, see wire_ctl_panes_put */
   MSG_CTL_DATA = 'd',    /* tag; data: 1..WIRE_CTL_CHUNK bytes of a capture */
   MSG_CTL_DATA_END = 'e',/* tag, arg: bytes in all */
   MSG_CTL_WAITED = 'x',  /* tag, id, kind: CTLWAIT_*, value: exit code (CTLWAIT_EXITED only) */
@@ -137,8 +138,8 @@ enum { CTLMOD_SHIFT = 1, CTLMOD_ALT = 2, CTLMOD_CTRL = 4, CTLMOD_SUPER = 8 };
  * and WELCOME.next_id (its lowest). Never equal to WIRE_PROTOCOL: a host built before control
  * existed answers an unknown purpose with a window's rules, and a different protocol number makes
  * it say WELCOME_WRONG_VERSION and hang up instead of treating the client as a window. */
-#define WIRE_CTL_PROTOCOL_MIN 0x43540001u
-#define WIRE_CTL_PROTOCOL_MAX 0x43540001u
+#define WIRE_CTL_PROTOCOL_MIN 0x43540002u /* 2: MSG_CTL_LISTED carries the host's id */
+#define WIRE_CTL_PROTOCOL_MAX 0x43540002u
 
 enum { CTLWAIT_EXITED, CTLWAIT_TIMEOUT, CTLWAIT_GONE };
 /* The numbers are on the wire: add at the end only. */

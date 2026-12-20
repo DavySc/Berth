@@ -369,7 +369,8 @@ static CtlStep list(CtlRun *r, const WireMsg *m, const CtlSink *out) {
   }
   char line[8192];
   if (r->a->json) {
-    int k = snprintf(line, sizeof line, "{\"revision\":%llu,\"panes\":[", (unsigned long long)m->revision);
+    int k = snprintf(line, sizeof line, "{\"host\":\"%016llx\",\"revision\":%llu,\"panes\":[", (unsigned long long)m->host,
+                     (unsigned long long)m->revision);
     out->write(out->ctx, 1, line, (size_t)k);
     for (size_t i = 0; i < n; i++) {
       char title[WIRE_CTL_TITLE_MAX * 6 + 4];
@@ -473,9 +474,11 @@ void ctl_guide(const CtlSink *out) {
       "## Finding your way\n\n"
       "- Every program started in a pane has `" ENV_PANE "` (its own pane number) and `" ENV_SESSION "` (its\n"
       "  session) in its environment. `berthctl --session %" ENV_SESSION "% capture %" ENV_PANE "%` reads your\n"
-      "  own pane (in bash: `$" ENV_PANE "`).\n"
+      "  own pane (in bash: `$" ENV_PANE "`). `" ENV_HOST "` names the host process.\n"
       "- `berthctl ls` lists the panes of the one running session; with several, add `--session NAME`.\n"
-      "- Pane numbers are never reused within a session, so a number you hold means the same pane or no pane.\n\n"
+      "- Pane numbers are never reused while the host runs, but a new host (after `berth --kill`, signing out or\n"
+      "  a restart) starts again at 1. To remember a pane, keep the pair `$" ENV_HOST "` and `$" ENV_PANE "`; `ls --json`\n"
+      "  has the same `host` (16 hex digits), so you can tell your pane from a new pane with the same number.\n\n"
       "## Commands\n\n");
   for (int i = 0; i < CMD_COUNT; i++) {
     if (i == CMD_HELP) continue;
