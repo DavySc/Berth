@@ -127,15 +127,16 @@ static bool spawn(Pty *p, const wchar_t *cmdline, const wchar_t *folder, int col
   const wchar_t *start = folder ? folder : hn && hn < MAX_PATH ? home : NULL;
 
   /* the host's own environment, and who this pane is */
-  wchar_t pane_var[40], session_var[64];
+  wchar_t pane_var[40], session_var[64], host_var[40];
   _snwprintf_s(pane_var, 40, _TRUNCATE, L"" ENV_PANE "=%d", pane);
   _snwprintf_s(session_var, 64, _TRUNCATE, L"" ENV_SESSION "=%ls", session);
-  const uint16_t *extra[2] = { (const uint16_t *)pane_var, (const uint16_t *)session_var };
+  _snwprintf_s(host_var, 40, _TRUNCATE, L"" ENV_HOST "=%016llx", (unsigned long long)host);
+  const uint16_t *extra[3] = { (const uint16_t *)pane_var, (const uint16_t *)session_var, (const uint16_t *)host_var };
   wchar_t *inherited = GetEnvironmentStringsW();
   if (!inherited) goto cleanup;
   size_t room = env_length((const uint16_t *)inherited) + 128;
   uint16_t *environment = malloc(room * sizeof *environment);
-  size_t made = environment ? env_merge((const uint16_t *)inherited, extra, 2, environment, room) : 0;
+  size_t made = environment ? env_merge((const uint16_t *)inherited, extra, 3, environment, room) : 0;
   FreeEnvironmentStringsW(inherited);
   if (!made) { free(environment); goto cleanup; }
 
@@ -169,7 +170,7 @@ cleanup:
 }
 
 bool pty_start(Pty **out, const wchar_t *cmdline, const wchar_t *folder, int cols, int rows, bool bundled,
-               int pane, const wchar_t *session, PtyEvents events) {
+               int pane, const wchar_t *session, uint64_t host, PtyEvents events) {
   Pty *p = calloc(1, sizeof *p);
   *out = p;
   if (!p) return false;

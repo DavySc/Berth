@@ -14,6 +14,7 @@
  * pane: `berthctl --session %BERTH_SESSION% capture %BERTH_PANE%`. */
 #define ENV_PANE "BERTH_PANE"
 #define ENV_SESSION "BERTH_SESSION"
+#define ENV_HOST "BERTH_HOST" /* 16 hex digits: the host process; with the pane number it names a pane for good */
 
 /* Writes base (NULL for an empty one) with each of set (strings "NAME=value") added, and any
  * entry of base with the same name, compared without regard to case, taken out. A base in order

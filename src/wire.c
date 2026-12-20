@@ -4,7 +4,7 @@
 /* One table drives both directions: the fixed fields each type carries.
  *   i id   p protocol   v value (u32)   b value (u8)   n next id
  *   s cols rows cell_w cell_h           e exited      o folder length
- *   control: t tag (u32)  r revision (u64)  a arg (u32)  k kind (u8)  g flags (u8)
+ *   control: t tag (u32)  r revision (u64)  h host id (u64)  a arg (u32)  k kind (u8)  g flags (u8)
  * and whether free-form data may follow. */
 typedef struct {
   uint8_t type;
@@ -23,7 +23,7 @@ static const Shape shapes[] = {
   { MSG_CTL_LIST, "t", false },       { MSG_CTL_CAPTURE, "tikga", false }, { MSG_CTL_SEND, "ti", true },
   { MSG_CTL_KEY, "tiakg", false },    { MSG_CTL_PASTE, "ti", true },       { MSG_CTL_WAIT, "tia", false },
   { MSG_CTL_KILL, "ti", false },      { MSG_CTL_WATCH, "ta", false },      { MSG_CTL_UNWATCH, "t", false },
-  { MSG_CTL_LISTED, "tr", true },     { MSG_CTL_DATA, "t", true },         { MSG_CTL_DATA_END, "ta", false },
+  { MSG_CTL_LISTED, "trh", true },     { MSG_CTL_DATA, "t", true },         { MSG_CTL_DATA_END, "ta", false },
   { MSG_CTL_WAITED, "tikv", false },  { MSG_CTL_EVENT, "rkiv", false },    { MSG_CTL_RESULT, "tk", false },
 };
 
@@ -74,6 +74,7 @@ size_t wire_fixed(const WireMsg *m, uint8_t out[WIRE_MAX_PAYLOAD_FIXED]) {
       case 'o': p = put16(p, m->folder_len); break;
       case 't': p = put32(p, m->tag); break;
       case 'r': p = put64(p, m->revision); break;
+      case 'h': p = put64(p, m->host); break;
       case 'a': p = put32(p, m->arg); break;
       case 'k': *p++ = m->kind; break;
       case 'g': *p++ = m->flags; break;
@@ -95,6 +96,7 @@ static bool control_ok(const WireMsg *m) {
       return m->kind <= CTLKEY_RELEASE && !(m->flags & ~(CTLMOD_SHIFT | CTLMOD_ALT | CTLMOD_CTRL | CTLMOD_SUPER));
     case MSG_CTL_WATCH: return !(m->arg & ~((1u << CTLEV_COUNT) - 1));
     case MSG_CTL_WAITED: return m->kind <= CTLWAIT_GONE && (m->kind == CTLWAIT_EXITED || !m->value);
+    case MSG_CTL_LISTED: return m->host != 0;
     case MSG_CTL_EVENT: return m->revision >= 1 && m->kind < CTLEV_COUNT;
     case MSG_CTL_RESULT: return m->kind < CTL_STATUS_COUNT;
     default: return true;
@@ -118,7 +120,7 @@ bool wire_parse(uint8_t type, const uint8_t *p, size_t n, WireMsg *m) {
   m->type = type;
   size_t at = 0;
   for (const char *f = s->fields; *f; f++) {
-    size_t need = *f == 'b' || *f == 'e' || *f == 'k' || *f == 'g' ? 1 : *f == 'o' ? 2 : *f == 's' || *f == 'r' ? 8 : 4;
+    size_t need = *f == 'b' || *f == 'e' || *f == 'k' || *f == 'g' ? 1 : *f == 'o' ? 2 : *f == 's' || *f == 'r' || *f == 'h' ? 8 : 4;
     if (n - at < need) return false;
     const uint8_t *q = p + at;
     switch (*f) {
@@ -131,6 +133,7 @@ bool wire_parse(uint8_t type, const uint8_t *p, size_t n, WireMsg *m) {
       case 'o': m->folder_len = get16(q); break;
       case 't': m->tag = get32(q); break;
       case 'r': m->revision = get64(q); break;
+      case 'h': m->host = get64(q); break;
       case 'a': m->arg = get32(q); break;
       case 'k': m->kind = q[0]; break;
       case 'g': m->flags = q[0]; break;

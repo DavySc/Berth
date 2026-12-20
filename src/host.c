@@ -65,6 +65,7 @@ static struct {
 
   const wchar_t *name;    /* the pipe's */
   const wchar_t *session_name; /* the session's, as given: checked by link_session_ok */
+  uint64_t id;                 /* this process, for controls and BERTH_HOST; see new_host_id */
   HANDLE quit;
   volatile LONG quitting, connections;
 } host;
@@ -277,7 +278,7 @@ static bool io_spawn(void *ctx, const SessionSpawn *what) {
   g->room = CreateEventW(NULL, FALSE, FALSE, NULL);
   wchar_t folder[MAX_PATH];
   if (!g->room || !pty_start(&g->pty, what->cmdline, start_folder(what->folder, folder, MAX_PATH), what->cols,
-                             what->rows, what->bundled, what->pane, host.session_name,
+                             what->rows, what->bundled, what->pane, host.session_name, host.id,
                              (PtyEvents){ on_output, on_exited, g })) {
     if (g->room) CloseHandle(g->room);
     free(g);
@@ -378,6 +379,25 @@ static void handle(const Event *e, const uint8_t *data) {
   }
 }
 
+/* A number that differs on every start of a host, never 0: the time to 100 ns, the performance
+ * counter, the process id and the address of a stack variable (which ASLR moves), mixed so that
+ * two starts a second apart share no digits. It names no secret and stops no attacker; it only
+ * tells one host process from the next, so that pane 1 of one is not taken for pane 1 of another. */
+static uint64_t new_host_id(void) {
+  FILETIME ft;
+  LARGE_INTEGER pc;
+  GetSystemTimePreciseAsFileTime(&ft);
+  QueryPerformanceCounter(&pc);
+  int here = 0;
+  uint64_t x = ((uint64_t)ft.dwHighDateTime << 32 | ft.dwLowDateTime) ^ ((uint64_t)pc.QuadPart << 17) ^
+               ((uint64_t)GetCurrentProcessId() << 40) ^ (uint64_t)(uintptr_t)&here;
+  x += 0x9e3779b97f4a7c15ull; /* splitmix64 */
+  x = (x ^ (x >> 30)) * 0xbf58476d1ce4e5b9ull;
+  x = (x ^ (x >> 27)) * 0x94d049bb133111ebull;
+  x ^= x >> 31;
+  return x ? x : 1;
+}
+
 int host_run(const wchar_t *session) {
   wchar_t name[256];
   if (!link_pipe_name(session, name, 256)) return 2;
@@ -390,7 +410,8 @@ int host_run(const wchar_t *session) {
   static const SessionIo io = { NULL, io_send, io_when_sent, io_hangup, io_spawn,
                                 io_input, io_resize, io_end, io_busy, io_alive,
                                 io_terminate, io_pending, io_drop };
-  host.session = session_new(&io);
+  host.id = new_host_id();
+  host.session = session_new(&io, host.id);
   host.quit = CreateEventW(NULL, TRUE, FALSE, NULL);
   HANDLE accept = host.session && host.quit ? CreateThread(NULL, 0, accept_main, pipe, 0, NULL) : NULL;
   if (!accept) return 2;

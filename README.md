@@ -89,6 +89,9 @@ berthctl help                        every command, option and exit code
 
 Every program started in a pane has `BERTH_PANE` (its own pane number) and `BERTH_SESSION` in its
 environment, so it can name itself: `berthctl --session %BERTH_SESSION% capture %BERTH_PANE%`.
+`BERTH_HOST` is the id of the host process (16 hex digits, the same as `host` in `berthctl ls --json`). Pane
+numbers start at 1 again in every new host, so a program that remembers a pane across restarts keeps the pair
+(`BERTH_HOST`, `BERTH_PANE`): the same pane only if both match.
 Without `--session`, `berthctl` looks for the numbered sessions 1 to 8 and uses the one that is running (it says so if there are several). A session started with a name needs `--session NAME`.
 
 Exit codes: 0 done; 1 the host said no (no such pane, busy, too big, limit); 2 usage; 3 no Berth is

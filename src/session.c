@@ -64,6 +64,7 @@ struct Session {
   Ctl ctl[CTL_CONNS];
   bool control_on, freeing;
   uint64_t revision, now;
+  uint64_t host_id;  /* this host process, as every control sees it: pane ids start at 1 in the next one */
 };
 
 /* ------------------------------------------------------------------ to the window */
@@ -488,9 +489,11 @@ void session_exited(Session *s, int pane, uint32_t code) {
 }
 
 /* ------------------------------------------------------------------ lifetime */
-Session *session_new(const SessionIo *io) {
+Session *session_new(const SessionIo *io, uint64_t host_id) {
+  if (!host_id) return NULL;
   Session *s = calloc(1, sizeof *s);
   if (!s) return NULL;
+  s->host_id = host_id;
   s->io = *io;
   s->next_id = 1;
   settings_defaults(&s->set);
@@ -650,7 +653,7 @@ static void list_panes(Session *s, Ctl *c, uint32_t tag) {
   qsort(panes, n, sizeof panes[0], by_id);
   size_t len = wire_ctl_panes_put(panes, n, put);
   ASSERT(len > 0);
-  WireMsg m = { .type = MSG_CTL_LISTED, .tag = tag, .revision = s->revision };
+  WireMsg m = { .type = MSG_CTL_LISTED, .tag = tag, .revision = s->revision, .host = s->host_id };
   ctl_send(s, c, &m, put, len);
 }
 

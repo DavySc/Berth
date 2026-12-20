@@ -22,9 +22,9 @@ typedef struct {
  * bundled: use conpty.dll beside the exe, if it is there. */
 /* folder: where the program starts; NULL for the home folder. */
 /* who: the pane's number and its session's name, which the program finds in BERTH_PANE and
- * BERTH_SESSION (envblock.h). */
+ * BERTH_SESSION, and the host process's id, as BERTH_HOST (envblock.h). */
 bool pty_start(Pty **out, const wchar_t *cmdline, const wchar_t *folder, int cols, int rows, bool bundled,
-               int pane, const wchar_t *session, PtyEvents events);
+               int pane, const wchar_t *session, uint64_t host, PtyEvents events);
 void pty_write(Pty *p, const void *data, size_t len); /* never blocks */
 void pty_resize(Pty *p, int cols, int rows);
 bool pty_busy(Pty *p);  /* the program has children of its own */
