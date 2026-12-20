@@ -192,6 +192,8 @@ static void test_board_and_migration(void) {
   { char d[300];
     CHECK(board_detail(db, 1, d, sizeof d) > 0 && strstr(d, "check build failed (exit 1)") && strstr(d, "x"));
     CHECK(board_detail(db, 2, d, sizeof d) == 0 && !d[0]);
+    PERSON("note 1 check the auth flow with Sam");
+    CHECK(board_detail(db, 1, d, sizeof d) > 0 && strstr(d, "check build failed")); /* a note is not a result */
     CHECK(board_detail(db, 1, d, 12) == 11 && strlen(d) == 11);
     CHECK(board_detail("/nonexistent/none.db", 1, d, sizeof d) == 0); }
   exit_for_build = 0;

@@ -330,6 +330,9 @@ static void test_board(void) {
   v.detail = L"check build failed (exit 3)\nerror C2065: x undeclared\nbuild FAILED";
   draw(&w, &hits);
   CHECK(wrote("check build failed (exit 3)") && wrote("error C2065") && wrote("build FAILED"));
+  v.detail = L"check build failed (exit 3)\nline02\nline03\nline04\nline05\nline06\nline07\nline08\nline09\nline10\nline11\nline12\nline13\nline14\nline15\nline16\nTHE END";
+  draw(&w, &hits);
+  CHECK(wrote("check build failed") && wrote("THE END") && !wrote("line02")); /* the first line and the end */
   v.detail = L"";
   draw(&w, &hits);
   CHECK(!wrote("error C2065"));
