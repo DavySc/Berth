@@ -28,7 +28,7 @@ if not exist %OUT% mkdir %OUT%
 rem A session host or a demo agent may still be running from the last build. A
 rem running exe cannot be overwritten but it can be renamed, so the sessions
 rem survive a rebuild.
-del /q %OUT%\berth-old-*.exe %OUT%\demo-old-*.exe %OUT%\berthctl-old-*.exe >nul 2>nul
+del /q %OUT%\berth-old-*.exe %OUT%\demo-old-*.exe %OUT%\berthctl-old-*.exe %OUT%\lb-old-*.exe >nul 2>nul
 if exist %OUT%\berth.exe ren %OUT%\berth.exe berth-old-%RANDOM%.exe >nul 2>nul
 if exist %OUT%\demo-agent.exe ren %OUT%\demo-agent.exe demo-old-%RANDOM%.exe >nul 2>nul
 
@@ -47,6 +47,10 @@ cl %CFLAGS% src\demo_agent.c /Fe%OUT%\demo-agent.exe /link /INCREMENTAL:NO || ex
 rem berthctl: a console program, so that a shell waits for it and sees its exit code
 if exist %OUT%\berthctl.exe ren %OUT%\berthctl.exe berthctl-old-%RANDOM%.exe >nul 2>nul
 cl %CFLAGS% src\ctl_main.c src\ctl.c src\envblock.c src\link.c src\queue.c src\wire.c src\status.c /Fe%OUT%\berthctl.exe /link /INCREMENTAL:NO /SUBSYSTEM:CONSOLE advapi32.lib || exit /b 1
+rem lb: the task log. SQLite is compiled on its own, once, without /WX (its code is not ours to fix)
+if not exist %OUT%\sqlite3.obj cl /nologo /std:c11 /W3 /O2 /MD /DSQLITE_THREADSAFE=0 /DSQLITE_OMIT_LOAD_EXTENSION /c vendor\sqlite\sqlite3.c /Fo%OUT%\sqlite3.obj /Fd%OUT%\sqlite3.pdb || exit /b 1
+if exist %OUT%\lb.exe ren %OUT%\lb.exe lb-old-%RANDOM%.exe >nul 2>nul
+cl %CFLAGS% src\lb_main.c src\lb.c src\lb_live.c src\envblock.c %OUT%\sqlite3.obj /Fe%OUT%\lb.exe /link /INCREMENTAL:NO /SUBSYSTEM:CONSOLE || exit /b 1
 rem DLLs and the console host are in use while berth runs: copy only what differs
 for %%f in (vendor\ghostty-vt\bin\ghostty-vt.dll vendor\conpty\conpty.dll vendor\conpty\OpenConsole.exe) do (
   fc /b %%f %OUT%\%%~nxf >nul 2>nul || copy /Y %%f %OUT%\ >nul || exit /b 1
@@ -81,6 +85,9 @@ rem What a control connection may ask of the session host, on real terminals wit
 cl %CFLAGS% tests\test_control.c src\session.c src\mirror.c src\term.c src\wire.c src\status.c src\settings.c src\theme.c src\text.c /Fe%OUT%\test_control.exe /link /INCREMENTAL:NO vendor\ghostty-vt\lib\ghostty-vt.lib || exit /b 1
 %OUT%\test_control.exe || exit /b 1
 rem The conformance tables: this build against the portable spec in tests\conformance.
+cl %CFLAGS% tests\test_lb.c src\lb.c src\lb_live.c %OUT%\sqlite3.obj /Fe%OUT%\test_lb.exe /link /INCREMENTAL:NO || exit /b 1
+%OUT%\test_lb.exe || exit /b 1
+
 cl %CFLAGS% tests\test_conformance.c src\conformance.c src\term.c src\text.c src\settings.c src\theme.c src\status.c /Fe%OUT%\test_conformance.exe /link /INCREMENTAL:NO vendor\ghostty-vt\lib\ghostty-vt.lib || exit /b 1
 %OUT%\test_conformance.exe || exit /b 1
 rem The pipe's server end, built with the switch that makes the identity lookup fail.

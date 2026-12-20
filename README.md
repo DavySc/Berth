@@ -106,6 +106,15 @@ hostile program of yours that speaks the window protocol. What it opens, to whom
 [design/control-threat-model.md](design/control-threat-model.md): anything running as you can read and
 type into your panes, as it could before.
 
+## Tasks for agents (`lb`)
+
+`lb.exe` (built beside `berth.exe`) is a task log that people and agents share, made to cost few tokens: an agent
+reads one short answer, not a file. `lb next` shows what may be started, `lb start N` claims it for the pane you
+are in (a claim ends by itself when that pane goes away), `lb show` brings back brief, summary and the last findings,
+`lb note`, `lb checkpoint` and `lb done` write to it. `lb skill` prints the text for an agent's CLAUDE.md, `lb help`
+lists everything. The log is `%LOCALAPPDATA%\Berth\logbook.db`; agents in WSL run `lb.exe` and never open the file.
+How it works, and what was checked: [design/tasks.md](design/tasks.md).
+
 ### Limits
 
 | What | Limit | Past it |
