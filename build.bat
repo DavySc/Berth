@@ -42,7 +42,7 @@ set CFLAGS=/nologo /std:c11 /W4 /WX /sdl /utf-8 /MD %OPT% /D_CRT_SECURE_NO_WARNI
 rem SQLite (the task log and the board) is compiled on its own, once, without /WX (its code is not ours to fix)
 if not exist %OUT%\sqlite3.obj cl /nologo /std:c11 /W3 /O2 /MD /DSQLITE_THREADSAFE=0 /DSQLITE_OMIT_LOAD_EXTENSION /c vendor\sqlite\sqlite3.c /Fo%OUT%\sqlite3.obj /Fd%OUT%\sqlite3.pdb || exit /b 1
 cl %CFLAGS% src\main.c src\pane.c src\client.c src\host.c src\link.c src\pty.c src\queue.c src\session.c src\mirror.c src\term.c src\wire.c src\workspace.c src\text.c src\frame.c src\keymap.c src\search.c src\copymode.c src\pointer.c src\urls.c src\modes.c src\input.c src\mouse.c src\render.c src\glyph.c src\gpu.c src\palette.c src\boardwin.c src\script.c ^
-   src\settings.c src\theme.c src\layout.c src\status.c src\focushist.c src\envblock.c src\undoclose.c src\board.c src\boardcols.c src\agents.c %OUT%\sqlite3.obj %OUT%\berth.res ^
+   src\settings.c src\theme.c src\layout.c src\status.c src\focushist.c src\envblock.c src\undoclose.c src\board.c src\boardcols.c src\agents.c src\importer.c %OUT%\sqlite3.obj %OUT%\berth.res ^
    /Fe%OUT%\berth.exe /link /DEBUG /OPT:REF /OPT:ICF /SUBSYSTEM:WINDOWS user32.lib gdi32.lib usp10.lib dwmapi.lib shell32.lib advapi32.lib d3d11.lib dxguid.lib ^
    vendor\ghostty-vt\lib\ghostty-vt.lib || exit /b 1
 cl %CFLAGS% src\demo_agent.c /Fe%OUT%\demo-agent.exe /link /INCREMENTAL:NO || exit /b 1
