@@ -92,6 +92,20 @@ static void ask_berth(void *ctx, const char *session, LbLive *out) {
    * comes from a window running with another elevation or account, where every pane lives. */
 }
 
+/* Bytes for the pane's terminal: written to the console itself, not to stdout, which an agent captures.
+ * Virtual terminal processing is switched on for the write and put back after. */
+static void emit_to_pane(void *ctx, const char *bytes, size_t n) {
+  (void)ctx;
+  HANDLE h = CreateFileW(L"CONOUT$", GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
+  if (h == INVALID_HANDLE_VALUE) return; /* no console: a hook with no terminal has nobody to tell */
+  DWORD mode = 0, wrote = 0;
+  bool changed = GetConsoleMode(h, &mode) && !(mode & ENABLE_VIRTUAL_TERMINAL_PROCESSING) &&
+                 SetConsoleMode(h, mode | ENABLE_VIRTUAL_TERMINAL_PROCESSING);
+  WriteFile(h, bytes, (DWORD)n, &wrote, NULL);
+  if (changed) SetConsoleMode(h, mode);
+  CloseHandle(h);
+}
+
 static void env_text(const wchar_t *name, char *out, size_t cap) {
   wchar_t w[512];
   DWORD n = GetEnvironmentVariableW(name, w, 512);
@@ -129,7 +143,7 @@ int wmain(int argc, wchar_t **wargv) {
     fprintf(stderr, "lb: no place for the task log: set LB_DB or LOCALAPPDATA\n");
     return LB_FAILED;
   }
-  LbEnv env = { .db = db, .live = ask_berth };
+  LbEnv env = { .db = db, .live = ask_berth, .emit = emit_to_pane };
   env_text(L"" ENV_HOST, env.who_host, sizeof env.who_host);
   env_text(L"" ENV_SESSION, env.who_session, sizeof env.who_session);
   char pane[16];

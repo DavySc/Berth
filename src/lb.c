@@ -46,6 +46,7 @@ typedef struct {
   Buf out;
   FILE *err;
   bool tokens; /* --tokens: say what the answer costs */
+  bool print;  /* status --print: the tab bytes go to stdout, for a hook in WSL to send to its own tty */
 } Run;
 
 static int64_t now_s(const Run *r) { return r->env->now ? r->env->now(r->env->ctx) : (int64_t)time(NULL); }
@@ -140,6 +141,8 @@ static bool open_db(Run *r) {
 static void event(Run *r, int64_t task, const char *kind, const char *detail) {
   exec(r, "INSERT INTO events(at, task, kind, detail) VALUES(?,?,?,?)", "iiss", now_s(r), task, kind, detail ? detail : "");
 }
+
+static void tell_tab(Run *r, const char *state, const char *kind, int64_t task);
 
 static bool begin(Run *r) { return sqlite3_exec(r->db, "BEGIN IMMEDIATE", NULL, NULL, NULL) == SQLITE_OK; }
 static void end_txn(Run *r, bool commit) { sqlite3_exec(r->db, commit ? "COMMIT" : "ROLLBACK", NULL, NULL, NULL); }
@@ -510,6 +513,7 @@ static int cmd_start(Run *r, int argc, const char *const *argv) {
     reconcile(r, &set);
     end_txn(r, true);
   }
+  tell_tab(r, "working", "", id);
   put(&r->out, "#%lld is yours. Brief and findings: lb show\n", (long long)id);
   return LB_OK;
 }
@@ -578,6 +582,8 @@ static int cmd_act(Run *r, Act act, int argc, const char *const *argv) {
   if (ok) event(r, id, names[act], act == ACT_RELEASE ? "" : text);
   end_txn(r, ok);
   if (!ok) return busy(r);
+  if (is_mine && act == ACT_DONE) tell_tab(r, "done", "", id);
+  if (is_mine && act == ACT_RELEASE) tell_tab(r, "idle", "", 0);
   put(&r->out, "#%lld %s\n", (long long)id, line);
   return LB_OK;
 }
@@ -629,12 +635,111 @@ static int cmd_edit(Run *r, int argc, const char *const *argv) {
   return LB_OK;
 }
 
+/* ------------------------------------------------------------------ the tab */
+static void b64(const char *s, size_t n, char *out) {
+  static const char abc[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+  size_t o = 0;
+  for (size_t i = 0; i < n; i += 3) {
+    unsigned v = (unsigned char)s[i] << 16;
+    if (i + 1 < n) v |= (unsigned char)s[i + 1] << 8;
+    if (i + 2 < n) v |= (unsigned char)s[i + 2];
+    out[o++] = abc[v >> 18];
+    out[o++] = abc[(v >> 12) & 63];
+    out[o++] = i + 1 < n ? abc[(v >> 6) & 63] : '=';
+    out[o++] = i + 2 < n ? abc[v & 63] : '=';
+  }
+  out[o] = 0;
+}
+
+/* Says what this pane is doing: state is one of idle working blocked done error; kind may be "". The
+ * message is "#57 Title" of the task the pane holds, or empty. */
+static void tell_tab(Run *r, const char *state, const char *kind, int64_t task) {
+  if ((!r->env->emit && !r->print) || !have_who(r)) return;
+  char msg[160] = "";
+  if (task > 0) {
+    sqlite3_stmt *st = prep(r, "SELECT title FROM tasks WHERE id=?", "i", task);
+    if (st && sqlite3_step(st) == SQLITE_ROW) {
+      const char *t = (const char *)sqlite3_column_text(st, 0);
+      int head = snprintf(msg, sizeof msg, "#%lld ", (long long)task);
+      size_t room = sizeof msg - (size_t)head - 1, n = strlen(t);
+      if (n > room) {
+        n = room;
+        while (n && ((unsigned char)t[n] & 0xC0) == 0x80) n--; /* not in the middle of a character */
+      }
+      memcpy(msg + head, t, n);
+      msg[head + (int)n] = 0;
+    }
+    sqlite3_finalize(st);
+  }
+  char enc[256], osc[400];
+  b64(msg, strlen(msg), enc);
+  int k = snprintf(osc, sizeof osc, "\x1b]7501;state=%s%s%s:app=lb%s%s\x1b\\", state, kind[0] ? ":kind=" : "", kind,
+                   msg[0] ? ":msg=" : "", msg[0] ? enc : "");
+  if (k <= 0 || (size_t)k >= sizeof osc) return;
+  if (r->print) put(&r->out, "%s", osc);
+  else r->env->emit(r->env->ctx, osc, (size_t)k);
+}
+
+/* The hooks' one call: the heartbeat, and what the tab says. */
+static int cmd_status(Run *r, int argc, const char *const *argv) {
+  static const char *const states[] = { "idle", "working", "blocked", "done", "error" };
+  static const char *const kinds[] = { "", "permission", "question", "auth" };
+  const char *state = NULL, *kind = "";
+  for (int i = 0; i < argc; i++) {
+    bool found = false;
+    for (size_t k = 0; k < sizeof states / sizeof states[0] && !state; k++)
+      if (!strcmp(argv[i], states[k])) { state = states[k]; found = true; }
+    if (found) continue;
+    if (!strcmp(argv[i], "--print")) {
+      r->print = true;
+    } else if (!strcmp(argv[i], "--kind") && i + 1 < argc) {
+      kind = NULL;
+      for (size_t k = 1; k < sizeof kinds / sizeof kinds[0]; k++)
+        if (!strcmp(argv[i + 1], kinds[k])) kind = kinds[k];
+      if (!kind) return fail(r, LB_USAGE, "status: --kind is permission, question or auth");
+      i++;
+    } else return fail(r, LB_USAGE, "usage: lb status idle|working|blocked|done|error [--kind permission|question|auth]");
+  }
+  if (!state) return fail(r, LB_USAGE, "usage: lb status idle|working|blocked|done|error [--kind permission|question|auth]");
+  if (!have_who(r)) { r->print = false; return LB_OK; } /* not in a pane: nothing to tell, and a hook must not fail */
+  cmd_touch(r);
+  sqlite3_stmt *st = prep(r, "SELECT id FROM tasks WHERE claim_host=? AND claim_pane=?", "si", r->env->who_host, (int64_t)r->env->who_pane);
+  int64_t task = st && sqlite3_step(st) == SQLITE_ROW ? sqlite3_column_int64(st, 0) : 0;
+  sqlite3_finalize(st);
+  tell_tab(r, state, !strcmp(state, "blocked") ? kind : "", task);
+  return LB_OK;
+}
+
+/* The hooks for Claude Code's settings.json. In WSL the bytes go to the shell's own terminal. */
+static void print_hooks(Run *r, bool wsl) {
+  const char *tail = wsl ? " --print 2>/dev/null > /dev/tty || true" : "";
+  static const struct { const char *event, *matcher, *args; } h[] = {
+    { "UserPromptSubmit", NULL, "working" },
+    { "PreToolUse", NULL, "working" },
+    { "Notification", "permission_prompt", "blocked --kind permission" },
+    { "Notification", "elicitation_dialog", "blocked --kind question" },
+    { "Stop", NULL, "done" },
+    { "SessionEnd", NULL, "idle" },
+  };
+  put(&r->out, "{\n  \"hooks\": {\n");
+  for (size_t i = 0; i < sizeof h / sizeof h[0]; i++) {
+    bool first = i == 0 || strcmp(h[i - 1].event, h[i].event), last = i + 1 == sizeof h / sizeof h[0] || strcmp(h[i + 1].event, h[i].event);
+    if (first) put(&r->out, "    \"%s\": [\n", h[i].event);
+    put(&r->out, "      { %s%s%s\"hooks\": [{ \"type\": \"command\", \"command\": \"lb.exe status %s%s\" }] }%s\n",
+        h[i].matcher ? "\"matcher\": \"" : "", h[i].matcher ? h[i].matcher : "", h[i].matcher ? "\", " : "", h[i].args, tail,
+        last ? "" : ",");
+    if (last) put(&r->out, "    ]%s\n", i + 1 == sizeof h / sizeof h[0] ? "" : ",");
+  }
+  put(&r->out, "  }\n}\n");
+}
+
 static const char help_text[] =
     "lb: the task log shared by people and agents\n"
     "  lb ls [--all]                  open tasks, one line each\n"
     "  lb next                        up to 3 tasks you may start now\n"
     "  lb show [N] [--all]            brief, criteria, summary, last findings, result\n"
     "  lb start N [--takeover]        claim a task for this pane\n"
+    "  lb status STATE [--kind K]     hooks: heartbeat, and the tab says what this pane is on\n"
     "  lb note [N] TEXT               append a finding\n"
     "  lb checkpoint [N] SUMMARY      replace the findings in the short read by a summary\n"
     "  lb done [N] RESULT             finish and release\n"
@@ -643,6 +748,7 @@ static const char help_text[] =
     "  lb ready N | lb propose N      move a task that nobody has claimed\n"
     "  lb edit N --title|--brief|--accept T | --prio N\n"
     "  lb skill                       text for an agent's CLAUDE.md\n"
+    "  lb hooks [--wsl]               the Claude Code hooks that keep the tab and the heartbeat up to date\n"
     "Add --tokens to ls, next or show to see what the answer costs.\n"
     "Exit: 0 done, 1 refused, 2 usage, 3 no such task, 4 the log could not be used.\n";
 
@@ -682,6 +788,10 @@ int lb_run(int argc, const char *const *argv, const LbEnv *env, FILE *out, FILE 
   else if (!strcmp(cmd, "done")) rc = cmd_act(&r, ACT_DONE, ac, av);
   else if (!strcmp(cmd, "release")) rc = cmd_act(&r, ACT_RELEASE, ac, av);
   else if (!strcmp(cmd, "touch")) rc = cmd_touch(&r);
+  else if (!strcmp(cmd, "hooks")) {
+    print_hooks(&r, ac == 1 && !strcmp(av[0], "--wsl"));
+    rc = ac == 0 || (ac == 1 && !strcmp(av[0], "--wsl")) ? LB_OK : fail(&r, LB_USAGE, "usage: lb hooks [--wsl]");
+  } else if (!strcmp(cmd, "status")) rc = cmd_status(&r, ac, av);
   else if (!strcmp(cmd, "ready")) rc = cmd_set(&r, ac, av, "ready");
   else if (!strcmp(cmd, "propose")) rc = cmd_set(&r, ac, av, "proposed");
   else if (!strcmp(cmd, "edit")) rc = cmd_edit(&r, ac, av);

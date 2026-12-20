@@ -12,6 +12,8 @@
  *     releases the claims of the dead ones (and puts their task back to `ready`); a claim is
  *     checked again after it was written, so a pane that died during the claim leaves nothing
  *   - if Berth cannot say (control off, refused), nothing is released: unknown is not dead
+ *   - start, done, release and `status` tell the tab what the pane is on (OSC 7501, task number and title in the
+ *     message), so the tab row shows it with no help from Berth's code; touch/status are the hooks' heartbeat
  *   - findings are appended and never changed; a checkpoint hides the older ones from the
  *     short read, not from `show --all`
  *
@@ -52,6 +54,7 @@ typedef struct {
   int who_pane;                                     /* BERTH_PANE, 0 outside a pane */
   int64_t (*now)(void *ctx);                        /* seconds since 1970; NULL: the system's clock */
   void (*live)(void *ctx, const char *session, LbLive *out); /* the panes of that session; NULL: unknown */
+  void (*emit)(void *ctx, const char *bytes, size_t n); /* terminal bytes for this pane (OSC 7501); NULL: none */
   void *ctx;
 } LbEnv;
 
