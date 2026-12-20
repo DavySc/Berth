@@ -16,6 +16,7 @@
 #include "palette.h"
 #include "pane.h"
 #include "settings.h"
+#include "undoclose.h"
 #include "workspace.h"
 
 typedef struct {

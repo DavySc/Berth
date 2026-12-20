@@ -109,6 +109,7 @@ static void keys(void) {
   CHECK(keymap_route(&up_map, &s, &up_key, one).needs_primary); /* a full-screen program may want it */
   CHECK(action(&s, key(GHOSTTY_KEY_ARROW_UP, CTRL | SHIFT), one) == ACT_PROMPT_PREV);
   CHECK(action(&s, key(GHOSTTY_KEY_ARROW_DOWN, CTRL | SHIFT), one) == ACT_PROMPT_NEXT);
+  CHECK(action(&s, key(GHOSTTY_KEY_U, CTRL | SHIFT), one) == ACT_UNDO_CLOSE);
   CHECK(action(&s, key(GHOSTTY_KEY_ARROW_LEFT, CTRL | ALT), one) == ACT_FOCUS_BACK);
   CHECK(action(&s, key(GHOSTTY_KEY_ARROW_RIGHT, CTRL | ALT), one) == ACT_FOCUS_FORWARD);
   CHECK(goes_to(&s, ch('x'), one) == KEY_PROGRAM);
@@ -154,8 +155,8 @@ static void keys(void) {
   KeyPress dead = key(GHOSTTY_KEY_QUOTE, SHIFT); /* US-International: no text */
   CHECK(keymap_route(&m, &s, &dead, one).action == ACT_SPLIT_DOWN);
   const struct { wchar_t c; Action a; } after_leader[] = {
-    { L'{', ACT_PROMPT_PREV }, { L'}', ACT_PROMPT_NEXT }, { L'<', ACT_FOCUS_BACK }, { L'>', ACT_FOCUS_FORWARD } };
-  for (int i = 0; i < 4; i++) {
+    { L'u', ACT_UNDO_CLOSE }, { L'{', ACT_PROMPT_PREV }, { L'}', ACT_PROMPT_NEXT }, { L'<', ACT_FOCUS_BACK }, { L'>', ACT_FOCUS_FORWARD } };
+  for (int i = 0; i < 5; i++) {
     KeyPress c = ch(after_leader[i].c);
     keymap_route(&m, &s, &leader, one);
     r = keymap_route(&m, &s, &c, one);

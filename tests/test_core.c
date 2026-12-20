@@ -7,6 +7,7 @@
 #include "../src/status.h"
 #include "../src/text.h"
 #include "../src/theme.h"
+#include "../src/undoclose.h"
 #include "../src/wire.h"
 #include "../src/workspace.h"
 #include <stdio.h>
@@ -788,6 +789,63 @@ static void test_utf8(void) {
         text_put_utf8(0x10FFFF, b) == 4 && b[0] == 0xF4 && b[1] == 0x8F && b[2] == 0xBF && b[3] == 0xBF);
 }
 
+static void test_undoclose(void) {
+  Layout l;
+  layout_init(&l, 1);
+  CHECK(layout_split(&l, 1, 2, true));  /* 1 | 2 */
+  CHECK(layout_split(&l, 2, 3, false)); /* 2 over 3 */
+  Box area = { 0, 0, 1000, 600 };
+  layout_arrange(&l, area, 2);
+
+  /* 3 sits below 2: it goes back below 2 */
+  UndoClose it = { .pane = 3, .tab = 0 };
+  undoclose_where(&l, 3, &it);
+  CHECK(it.neighbor == 2 && !it.side_by_side);
+  /* 1 is a whole branch beside 2 over 3: back it goes next to 2 (the first pane of the other branch) */
+  UndoClose one = { .pane = 1 };
+  undoclose_where(&l, 1, &one);
+  CHECK(one.neighbor == 2 && one.side_by_side);
+  layout_remove(&l, 3);
+  layout_arrange(&l, area, 2);
+  CHECK(undoclose_restore(&l, &it) && layout_count(&l) == 3 && layout_check(&l));
+  int ids[LAYOUT_MAX_PANES];
+  CHECK(layout_panes(&l, ids, LAYOUT_MAX_PANES) == 3);
+
+  /* alone in its tab: no neighbor, the caller makes a tab */
+  Layout solo;
+  layout_init(&solo, 9);
+  layout_arrange(&solo, area, 2);
+  UndoClose alone = { .pane = 9 };
+  undoclose_where(&solo, 9, &alone);
+  CHECK(alone.neighbor == 0 && !undoclose_restore(&solo, &alone));
+
+  /* the neighbor is gone, or the tab full */
+  Layout other;
+  layout_init(&other, 5);
+  CHECK(!undoclose_restore(&other, &it));
+  Layout full;
+  layout_init(&full, 1);
+  for (int p = 2; p <= LAYOUT_MAX_PANES; p++) CHECK(layout_split(&full, 1, p, p % 2));
+  UndoClose into_full = { .pane = 99, .neighbor = 1, .side_by_side = true };
+  CHECK(!undoclose_restore(&full, &into_full));
+
+  /* the slot: a pane waits UNDO_CLOSE_MS, one at a time */
+  UndoClose u = { 0 }, got;
+  CHECK(!undoclose_take(&u, 0, &got) && undoclose_expired(&u, 1000000) == 0);
+  CHECK(undoclose_put(&u, &it, 1000) == 0);
+  CHECK(undoclose_expired(&u, 1000 + UNDO_CLOSE_MS - 1) == 0);
+  CHECK(undoclose_take(&u, 1000 + UNDO_CLOSE_MS - 1, &got) && got.pane == 3 && !u.set);
+  CHECK(undoclose_put(&u, &it, 1000) == 0);
+  UndoClose second = { .pane = 7 };
+  CHECK(undoclose_put(&u, &second, 2000) == 3); /* the older one must end now */
+  CHECK(u.pane == 7 && u.expires == 2000 + UNDO_CLOSE_MS);
+  CHECK(!undoclose_take(&u, 2000 + UNDO_CLOSE_MS, &got) && !u.set); /* too late: it is for ending */
+  CHECK(undoclose_put(&u, &second, 0) == 0);
+  CHECK(undoclose_expired(&u, UNDO_CLOSE_MS) == 7 && !u.set);
+  CHECK(undoclose_put(&u, &second, 0) == 0);
+  CHECK(undoclose_flush(&u) == 7 && undoclose_flush(&u) == 0);
+}
+
 int main(void) {
   test_utf8();
   test_utf16();
@@ -796,6 +854,7 @@ int main(void) {
   test_status();
   test_text();
   test_focushist();
+  test_undoclose();
   test_layout();
   test_settings();
   test_wire();
