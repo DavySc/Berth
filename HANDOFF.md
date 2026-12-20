@@ -12,20 +12,20 @@ Berth is a Windows terminal (GPU renderer, session host, control CLI `berthctl`)
 4. `prototypes/taskboard-web/index.html`: one-file web board prototype (touch drag, new idea, bottom sheet); private artifact "Task board prototype".
 
 ## Build order (Berth first), with state
-Done and merged (all with Opus review + mingw/Wine tests; no MSVC or window run):
+Done and merged (Opus review + mingw/Wine tests for each, except small ones noted in the PR; no MSVC or window run):
 1. Token core: `lb changes --since N`, `lb show --new` (PR 25).
 2. PR 24: Berth's folder on every pane's PATH (verified on Windows by the Windows thread), importer.c link fix, analyzer fixes.
 3. `lb move N --before/--after M|--top|--bottom`, `pos` (log version 4), board.c reads it (PR 29).
 4. `lb do TITLE`, `lb done` records git's change count, `hooks.txt` with a quiet runner (PR 30).
 5. HANDOFF.md (PR 28), web prototype on phones (PR 26-27; also a private artifact "Task board prototype").
 
-Remaining, in this order (each is one PR; read design/tasks.md first):
+Steps in order (each is one PR; read design/tasks.md first). Items 6-9 are written blind (no window here): they need the morning visual check. Still to do: the command menu (item 8, palette.c) and the host adapter (item 10).
 6. DONE blind (PR 33): board drag polish: dropping in the same column draws an insertion line and runs `lb move` (logic tested under Wine, drawing not looked at).
 7. DONE blind (PR 34): board watches the log file (size/time of logbook.db and -wal every 100 ms tick, a 5 s fallback) and shows moves at once (`board_apply_op`/`board_apply_reorder`, pure and tested), taking them back on the next read if lb refused.
 8. Triage flag DONE blind (PR 35): `lb triage`, header `N new`, `new` on an unseen idea's second line. The command menu (everything in `palette.c`) is NOT done: next.
 9. DONE: output budgets in test_lb (`test_budgets`: `ls` is capped at 30 rows with "... and N more", `ls --limit 0` lists all; next/changes/status/note/show --new have token limits).
 10. Host adapter: identity, liveness, status behind one interface in `lb.c`/`lb_main.c` (today `berthctl ls --json`, OSC 7501, BERTH_* env). Then standalone (design/standalone-proposal.md sections 11 and 19): web board on `lb`, generic host, packaging, cross-OS CI.
-NEXT STEP: 6 (needs a window); 10 needs none.
+NEXT STEPS: (a) the morning check below, fix what it finds; (b) the command menu: every board/lb action listed and runnable in one searchable list (`palette.c`, `boardwin.c`; reuse `board_op_args`, `run_args`); (c) item 10, the host adapter, which needs no window.
 
 ## Open work
 - No open PRs from this thread. Windows thread: owns real-machine testing (`build.bat check`).
