@@ -174,14 +174,20 @@ void board_apply_op(BoardTask *t, int n, int64_t id, BoardOp op) {
     x->last_seen = 0;
   }
   if (op == OP_REOPEN) x->check = 0;
-  /* the end of its new group: take it out, then let each one sink to its group, keeping the others' order */
-  move_element(t, n, k, n - 1);
-  for (int i = 1; i < n; i++) /* insertion sort by group: stable */
-    for (int j = i; j > 0 && group_of(&t[j - 1]) > group_of(&t[j]); j--) {
-      BoardTask s = t[j];
-      t[j] = t[j - 1];
-      t[j - 1] = s;
-    }
+  /* where lb sorts it: its group, then priority (high first), then pos, then number. A move changes none of those, so the card goes
+   * where it already belongs by them; the others keep their order. */
+  BoardTask moved = *x;
+  for (int i = k; i < n - 1; i++) t[i] = t[i + 1]; /* out */
+  n--;
+  int at = 0;
+  while (at < n) {
+    const BoardTask *o = &t[at];
+    int go = group_of(o), gm = group_of(&moved);
+    if (go > gm || (go == gm && (o->prio < moved.prio || (o->prio == moved.prio && (o->pos > moved.pos || (o->pos == moved.pos && o->id > moved.id)))))) break;
+    at++;
+  }
+  for (int i = n; i > at; i--) t[i] = t[i - 1]; /* in (the array has room for the one taken out) */
+  t[at] = moved;
 }
 
 void board_apply_reorder(BoardTask *t, int n, char args[4][24], int nargs) {

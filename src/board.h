@@ -23,6 +23,8 @@ typedef struct {
   int check;      /* the last run of its checks: 0 none, 1 passed, 2 failed */
   int claim_pane; /* 0: nobody */
   int64_t last_seen;
+  int64_t prio;   /* with pos: where lb sorts it (the window guesses a move with them) */
+  double pos;
 } BoardTask;
 
 /* The open tasks, then the latest finished ones. Doing first, then what can be started, then

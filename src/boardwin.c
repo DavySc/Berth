@@ -172,7 +172,8 @@ static ULONGLONG file_sig(const wchar_t *path) {
   if (h == INVALID_HANDLE_VALUE) return 0;
   BY_HANDLE_FILE_INFORMATION i;
   ULONGLONG sig = 0;
-  if (GetFileInformationByHandle(h, &i))
+  /* an empty file counts as none: a read-only reader makes an empty -wal, and lb deletes it when it closes */
+  if (GetFileInformationByHandle(h, &i) && (i.nFileSizeHigh || i.nFileSizeLow))
     sig = ((ULONGLONG)i.ftLastWriteTime.dwHighDateTime << 32 | i.ftLastWriteTime.dwLowDateTime) * 31 + ((ULONGLONG)i.nFileSizeHigh << 32 | i.nFileSizeLow);
   CloseHandle(h);
   return sig;

@@ -236,13 +236,13 @@ int main(void) {
     BoardTask g[6];
     memset(g, 0, sizeof g);
     const char *st[6] = { "doing", "ready", "ready", "proposed", "proposed", "done" };
-    for (int i = 0; i < 6; i++) { g[i].id = i + 1; snprintf(g[i].status, sizeof g[i].status, "%s", st[i]); }
+    for (int i = 0; i < 6; i++) { g[i].id = i + 1; g[i].pos = (i + 1) * 1024.0; snprintf(g[i].status, sizeof g[i].status, "%s", st[i]); }
     g[2].blockers = 1; /* #3 waits */
     char a[4][24];
-    board_apply_op(g, 6, 4, OP_READY); /* an idea becomes ready: it can start, so it sits in Can start before the waiting #3 */
+    board_apply_op(g, 6, 4, OP_READY); /* an idea becomes ready: by pos it follows #2 (it was made later) */
     CHECK(!strcmp(g[3].status, "ready") && g[1].id == 2 && g[2].id == 4 && g[3].id == 3 && g[4].id == 5 && g[5].id == 6);
     board_apply_op(g, 6, 1, OP_RELEASE); /* the claim goes: it is ready again, and (with nobody on it) can start */
-    CHECK(!strcmp(g[0].status, "ready") && g[0].claim_pane == 0 && g[2].id == 1 && g[0].id == 2 && g[1].id == 4);
+    CHECK(!strcmp(g[0].status, "ready") && g[0].claim_pane == 0 && g[0].id == 1 && g[1].id == 2 && g[2].id == 4 && g[3].id == 3); /* by pos, as lb sorts: #1 was made first */
     board_apply_op(g, 6, 6, OP_REOPEN);
     int found = 0;
     for (int i = 0; i < 6; i++) if (g[i].id == 6) found = !strcmp(g[i].status, "ready") && i < 5;
