@@ -49,6 +49,7 @@ typedef struct {
   FILE *err;
   bool tokens; /* --tokens: say what the answer costs */
   bool force;  /* --force: a person, not a pane, gives a claim back (the board's release) */
+  bool no_check; /* --no-check: a person finishes a task without its checks */
   char launch_store[AGENT_ARGS][AGENT_EXPANDED];
   const char *launch_argv[AGENT_ARGS];
   int launch_n;  /* lb run: the agent to start once the log is closed */
@@ -138,16 +139,28 @@ static const char schema[] =
 
 /* Version 2: where a task came from, so the same issue is one card. The board only reads columns it knows, so an
  * older berth.exe keeps working on a newer log. */
+static bool has_column(Run *r, const char *name) {
+  sqlite3_stmt *st = prep(r, "SELECT COUNT(*) FROM pragma_table_info('tasks') WHERE name=?", "s", name);
+  bool has = st && sqlite3_step(st) == SQLITE_ROW && sqlite3_column_int(st, 0) > 0;
+  sqlite3_finalize(st);
+  return has;
+}
+
 static bool migrate(Run *r) {
-  if (scalar(r, "PRAGMA user_version", "") >= 2) return true;
+  if (scalar(r, "PRAGMA user_version", "") >= 3) return true;
   if (sqlite3_exec(r->db, "BEGIN IMMEDIATE", NULL, NULL, NULL) != SQLITE_OK) return false;
   bool ok = true;
-  if (scalar(r, "PRAGMA user_version", "") < 2) {
-    ok = scalar(r, "SELECT COUNT(*) FROM pragma_table_info('tasks') WHERE name='source'", "") > 0 ||
-         sqlite3_exec(r->db, "ALTER TABLE tasks ADD COLUMN source TEXT", NULL, NULL, NULL) == SQLITE_OK;
-    ok = ok && sqlite3_exec(r->db, "CREATE UNIQUE INDEX IF NOT EXISTS one_task_per_source ON tasks(source) WHERE source IS NOT NULL;"
-                                   "PRAGMA user_version = 2", NULL, NULL, NULL) == SQLITE_OK;
+  int64_t v = scalar(r, "PRAGMA user_version", "");
+  if (ok && v < 2) { /* where a task came from */
+    ok = has_column(r, "source") || sqlite3_exec(r->db, "ALTER TABLE tasks ADD COLUMN source TEXT", NULL, NULL, NULL) == SQLITE_OK;
+    ok = ok && sqlite3_exec(r->db, "CREATE UNIQUE INDEX IF NOT EXISTS one_task_per_source ON tasks(source) WHERE source IS NOT NULL", NULL, NULL, NULL) == SQLITE_OK;
   }
+  if (ok && v < 3) { /* checks, and how the last run went: 0 not run, 1 passed, 2 failed */
+    ok = (has_column(r, "checks") || sqlite3_exec(r->db, "ALTER TABLE tasks ADD COLUMN checks TEXT NOT NULL DEFAULT ''", NULL, NULL, NULL) == SQLITE_OK) &&
+         (has_column(r, "check_state") || sqlite3_exec(r->db, "ALTER TABLE tasks ADD COLUMN check_state INTEGER NOT NULL DEFAULT 0", NULL, NULL, NULL) == SQLITE_OK) &&
+         (has_column(r, "check_at") || sqlite3_exec(r->db, "ALTER TABLE tasks ADD COLUMN check_at INTEGER NOT NULL DEFAULT 0", NULL, NULL, NULL) == SQLITE_OK);
+  }
+  ok = ok && sqlite3_exec(r->db, "PRAGMA user_version = 3", NULL, NULL, NULL) == SQLITE_OK;
   sqlite3_exec(r->db, ok ? "COMMIT" : "ROLLBACK", NULL, NULL, NULL);
   return ok;
 }
@@ -317,8 +330,145 @@ static bool mine(const Run *r, sqlite3_stmt *st, int host_col) {
 }
 
 /* ------------------------------------------------------------------ commands */
+/* ------------------------------------------------------------------ checks */
+/* A check is a command from checks.txt, a file only a person writes: `name = program arguments`, and
+ * `default = name name` for what every task without checks of its own must pass. A task names checks, never
+ * commands, so nothing from an issue, or an agent, can make lb run something. `lb done` runs them first. */
+#define CHECK_TAIL 700
+#define CHECK_TIMEOUT_S (30 * 60)
+
+static bool person_here(const Run *r) { return !r->env->who_pane && !r->env->who_host[0] && !r->env->who_session[0]; }
+
+static int load_checks(Run *r, Agents *out) {
+  memset(out, 0, sizeof *out);
+  if (!r->env->checks) return LB_OK;
+  FILE *f = fopen(r->env->checks, "rb");
+  if (!f) return LB_OK;
+  static char text[AGENTS_FILE_MAX + 1];
+  size_t n = fread(text, 1, sizeof text - 1, f);
+  fclose(f);
+  text[n] = 0;
+  char why[160];
+  int line = n > AGENTS_FILE_MAX ? 1 : agents_parse_set(text, out, why, sizeof why);
+  if (n > AGENTS_FILE_MAX) snprintf(why, sizeof why, "the file is too big");
+  if (line) return fail(r, LB_FAILED, "%s, line %d: %s", r->env->checks, line, why);
+  return LB_OK;
+}
+
+/* "build,tests": every name must be in checks.txt. Only a person sets them. */
+static bool valid_checks(Run *r, const char *list, int *rc) {
+  if (!person_here(r)) { *rc = fail(r, LB_REFUSED, "only a person sets a task's checks: run it outside a Berth pane, or edit checks.txt"); return false; }
+  Agents set;
+  if ((*rc = load_checks(r, &set)) != LB_OK) return false;
+  char buf[TEXT_MAX + 1];
+  snprintf(buf, sizeof buf, "%s", list);
+  for (char *p = buf; *list; ) {
+    char *comma = strchr(p, ',');
+    if (comma) *comma = 0;
+    if (!*p || !strcmp(p, "default") || !agents_find(&set, p)) {
+      *rc = fail(r, LB_USAGE, "check \"%s\" is not in checks.txt%s", p, r->env->checks ? "" : " (there is none)");
+      return false;
+    }
+    if (!comma) break;
+    p = comma + 1;
+  }
+  *rc = LB_OK;
+  return true;
+}
+
+/* The tail of what a check printed, whole lines where it can. */
+static const char *tail_of(const char *s, char *tmp, size_t cap) {
+  size_t n = strlen(s);
+  while (n && (s[n - 1] == '\n' || s[n - 1] == '\r' || s[n - 1] == ' ')) n--;
+  size_t from = n > CHECK_TAIL ? n - CHECK_TAIL : 0;
+  while (from < n && ((unsigned char)s[from] & 0xC0) == 0x80) from++;
+  if (from) {
+    const char *nl = memchr(s + from, '\n', n - from);
+    if (nl && (size_t)(nl - s) + 1 < n) from = (size_t)(nl - s) + 1;
+  }
+  snprintf(tmp, cap, "%s%.*s", from ? "..." : "", (int)(n - from), s + from);
+  return tmp;
+}
+
+/* Runs the checks of task id. *ran false: there are none. LB_REFUSED: one failed, and what it said is in err and in the findings. */
+static int run_checks(Run *r, int64_t id, bool *ran) {
+  *ran = false;
+  sqlite3_stmt *st = prep(r, "SELECT checks, status FROM tasks WHERE id=?", "i", id);
+  char own[TEXT_MAX + 1] = "";
+  bool done = false, exists = false;
+  if (st && sqlite3_step(st) == SQLITE_ROW) {
+    exists = true;
+    snprintf(own, sizeof own, "%s", (const char *)sqlite3_column_text(st, 0));
+    done = !strcmp((const char *)sqlite3_column_text(st, 1), "done");
+  }
+  sqlite3_finalize(st);
+  if (!exists || done) return LB_OK; /* the command that follows says so */
+  Agents set;
+  int rc = load_checks(r, &set);
+  if (rc) return rc;
+  const char *names[AGENT_ARGS];
+  char list[TEXT_MAX + 1];
+  int n = 0;
+  if (own[0]) {
+    snprintf(list, sizeof list, "%s", own);
+    for (char *p = list; p && n < AGENT_ARGS; ) {
+      names[n++] = p;
+      p = strchr(p, ',');
+      if (p) *p++ = 0;
+    }
+  } else {
+    const Agent *def = agents_find(&set, "default");
+    for (int i = 0; def && i < def->n; i++) names[n++] = def->arg[i];
+  }
+  if (!n) return LB_OK;
+  if (!r->env->run_check) return fail(r, LB_FAILED, "this lb cannot run checks");
+  *ran = true;
+  static char output[100000];
+  char passed[256] = "";
+  for (int i = 0; i < n; i++) {
+    const Agent *c = strcmp(names[i], "default") ? agents_find(&set, names[i]) : NULL;
+    if (!c) return fail(r, LB_FAILED, "check \"%s\" is not in checks.txt", names[i]);
+    char store[AGENT_ARGS][AGENT_EXPANDED];
+    const char *argv[AGENT_ARGS];
+    int argc = agents_expand(c, id, store, argv);
+    if (argc < 0) return fail(r, LB_FAILED, "check %s: a word is too long", names[i]);
+    output[0] = 0;
+    int code = r->env->run_check(r->env->ctx, argv, argc, output, sizeof output, CHECK_TIMEOUT_S);
+    char tmp[CHECK_TAIL + 8];
+    const char *tail = tail_of(output, tmp, sizeof tmp);
+    if (code != 0) {
+      char text[CHECK_TAIL + 120];
+      if (code < 0) snprintf(text, sizeof text, "check %s could not run: %s", names[i], tail);
+      else snprintf(text, sizeof text, "check %s failed (exit %d): %s", names[i], code, tail);
+      exec(r, "INSERT INTO findings(task, at, text) VALUES(?,?,?)", "iis", id, now_s(r), text);
+      exec(r, "UPDATE tasks SET check_state=2, check_at=? WHERE id=?", "ii", now_s(r), id);
+      return fail(r, LB_REFUSED, "%s\nIt is not done: fix it and run again. The same text is in the findings.", text);
+    }
+    size_t used = strlen(passed);
+    snprintf(passed + used, sizeof passed - used, "%s%s", used ? ", " : "", names[i]);
+  }
+  char text[300];
+  snprintf(text, sizeof text, "checks passed: %s", passed);
+  exec(r, "INSERT INTO findings(task, at, text) VALUES(?,?,?)", "iis", id, now_s(r), text);
+  exec(r, "UPDATE tasks SET check_state=1, check_at=? WHERE id=?", "ii", now_s(r), id);
+  put(&r->out, "%s\n", text);
+  return LB_OK;
+}
+
+static int cmd_check(Run *r, int argc, const char *const *argv) {
+  int i = 0;
+  sweep(r);
+  int64_t id = task_arg(r, &i, argc, argv);
+  if (!id) return LB_USAGE;
+  if (i < argc) return fail(r, LB_USAGE, "usage: lb check [N]");
+  bool ran;
+  int rc = run_checks(r, id, &ran);
+  if (rc == LB_OK && !ran) put(&r->out, "#%lld has no checks: name some with lb edit N --check build,tests, or put `default = build` in checks.txt\n", (long long)id);
+  return rc;
+}
+
 static int cmd_add(Run *r, int argc, const char *const *argv) {
-  const char *title = NULL, *brief = "", *accept = "";
+  const char *title = NULL, *brief = "", *accept = "", *checks = "";
   bool ready = false;
   int64_t prio = 0, after[16];
   int nafter = 0;
@@ -327,6 +477,7 @@ static int cmd_add(Run *r, int argc, const char *const *argv) {
     bool more = i + 1 < argc;
     if (!strcmp(a, "--brief") && more) brief = argv[++i];
     else if (!strcmp(a, "--accept") && more) accept = argv[++i];
+    else if (!strcmp(a, "--check") && more) checks = argv[++i];
     else if (!strcmp(a, "--ready")) ready = true;
     else if (!strcmp(a, "--prio") && more) prio = atoi(argv[++i]);
     else if (!strcmp(a, "--after") && more) {
@@ -340,12 +491,16 @@ static int cmd_add(Run *r, int argc, const char *const *argv) {
   if (!title || !*title) return fail(r, LB_USAGE, "add: a title is needed");
   if (!fits(r, "the title", title, TITLE_MAX) || !fits(r, "the brief", brief, TEXT_MAX) || !fits(r, "the acceptance criteria", accept, TEXT_MAX))
     return LB_USAGE;
+  if (*checks) {
+    int crc;
+    if (!fits(r, "the checks", checks, 200) || !valid_checks(r, checks, &crc)) return crc ? crc : LB_USAGE;
+  }
   for (int k = 0; k < nafter; k++)
     if (scalar(r, "SELECT id FROM tasks WHERE id=?", "i", after[k]) != after[k]) return fail(r, LB_NO_TASK, "--after: no task #%lld", (long long)after[k]);
   if (!begin(r)) return busy(r);
   int64_t t = now_s(r);
-  bool ok = exec(r, "INSERT INTO tasks(title, brief, accept, status, prio, created, updated) VALUES(?,?,?,?,?,?,?)", "ssssiii", title, brief,
-                 accept, ready ? "ready" : "proposed", prio, t, t);
+  bool ok = exec(r, "INSERT INTO tasks(title, brief, accept, status, prio, created, updated, checks) VALUES(?,?,?,?,?,?,?,?)", "ssssiiis", title, brief,
+                 accept, ready ? "ready" : "proposed", prio, t, t, checks);
   int64_t id = (int64_t)sqlite3_last_insert_rowid(r->db);
   for (int k = 0; ok && k < nafter; k++) ok = exec(r, "INSERT OR IGNORE INTO deps(task, blocker) VALUES(?,?)", "ii", id, after[k]);
   if (ok) event(r, id, "added", title);
@@ -554,6 +709,11 @@ static int cmd_act(Run *r, Act act, int argc, const char *const *argv) {
   if (i < argc) return fail(r, LB_USAGE, "%s: one text, in quotes. usage: lb %s [N] %s", names[act], names[act], needs[act]);
   if (act != ACT_RELEASE && !*text) return fail(r, LB_USAGE, "%s: say what: lb %s [N] %s", names[act], names[act], needs[act]);
   if (!fits(r, "the text", text, TEXT_MAX)) return LB_USAGE;
+  if (act == ACT_DONE && !r->no_check) { /* the checks first: a task is not done because somebody says so */
+    bool ran;
+    int crc = run_checks(r, id, &ran);
+    if (crc) return crc;
+  }
 
   if (!begin(r)) return busy(r);
   /* the checks and the write are one transaction: a claim made a moment ago is seen */
@@ -657,10 +817,17 @@ static int cmd_reopen(Run *r, int argc, const char *const *argv) {
 
 static int cmd_edit(Run *r, int argc, const char *const *argv) {
   int64_t id;
-  if (argc < 3 || !parse_id(argv[0], &id)) return fail(r, LB_USAGE, "usage: lb edit N [--title T] [--brief T] [--accept T] [--prio N]");
+  if (argc < 3 || !parse_id(argv[0], &id)) return fail(r, LB_USAGE, "usage: lb edit N [--title T] [--brief T] [--accept T] [--prio N] [--check A,B]");
   if (scalar(r, "SELECT id FROM tasks WHERE id=?", "i", id) != id) return fail(r, LB_NO_TASK, "no task #%lld", (long long)id);
   for (int i = 1; i + 1 < argc; i += 2) {
     const char *col = !strcmp(argv[i], "--title") ? "title" : !strcmp(argv[i], "--brief") ? "brief" : !strcmp(argv[i], "--accept") ? "accept" : NULL;
+    if (!strcmp(argv[i], "--check")) {
+      int crc = LB_OK;
+      if (argv[i + 1][0] && (!fits(r, "the checks", argv[i + 1], 200) || !valid_checks(r, argv[i + 1], &crc))) return crc ? crc : LB_USAGE;
+      if (!argv[i + 1][0] && !person_here(r)) return fail(r, LB_REFUSED, "only a person changes a task's checks");
+      exec(r, "UPDATE tasks SET checks=?, check_state=0, updated=? WHERE id=?", "sii", argv[i + 1], now_s(r), id);
+      continue;
+    }
     if (!strcmp(argv[i], "--prio")) {
       exec(r, "UPDATE tasks SET prio=?, updated=? WHERE id=?", "iii", (int64_t)atoi(argv[i + 1]), now_s(r), id);
       continue;
@@ -916,6 +1083,7 @@ static const char help_text[] =
     "  lb done [N] RESULT             finish and release\n"
     "  lb release [N]                 give it back without finishing (a person adds --force for another pane's)\n"
     "  lb add TITLE [--brief T] [--accept T] [--after N] [--prio N] [--ready]\n"
+    "  lb check [N]                   run the task's checks (checks.txt); lb done runs them too, and refuses if one fails\n"
     "  lb import URL [--ready]        a GitHub issue or pull request, or an Azure DevOps work item, as a card (uses gh / az)\n"
     "  lb run N [--agent NAME]        claim it and start the agent here (lb agents lists them)\n"
     "  lb ready N | lb propose N      move a task that nobody has claimed\n"
@@ -933,6 +1101,7 @@ int lb_run(int argc, const char *const *argv, const LbEnv *env, FILE *out, FILE 
   int n = 0;
   for (int i = 0; i < argc && n < 64; i++) {
     if (!strcmp(argv[i], "--tokens")) r.tokens = true;
+    else if (!strcmp(argv[i], "--no-check") && !env->who_pane && !env->who_host[0] && !env->who_session[0]) r.no_check = true;
     else if (!strcmp(argv[i], "--force") && !env->who_pane && !env->who_host[0] && !env->who_session[0]) r.force = true; /* a person has no BERTH_* variables. An agent that clears them can still do it: this is a guard against mistakes, not a lock */
     else args[n++] = argv[i];
   }
@@ -958,6 +1127,7 @@ int lb_run(int argc, const char *const *argv, const LbEnv *env, FILE *out, FILE 
   else if (!strcmp(cmd, "next")) rc = cmd_ls(&r, ac, av, true);
   else if (!strcmp(cmd, "show")) rc = cmd_show(&r, ac, av);
   else if (!strcmp(cmd, "start")) rc = cmd_start(&r, ac, av);
+  else if (!strcmp(cmd, "check")) rc = cmd_check(&r, ac, av);
   else if (!strcmp(cmd, "import")) rc = cmd_import(&r, ac, av);
   else if (!strcmp(cmd, "run")) rc = cmd_run(&r, ac, av);
   else if (!strcmp(cmd, "agents")) rc = cmd_agents(&r);

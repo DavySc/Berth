@@ -55,6 +55,8 @@ typedef struct {
   int64_t (*now)(void *ctx);                        /* seconds since 1970; NULL: the system's clock */
   void (*live)(void *ctx, const char *session, LbLive *out); /* the panes of that session; NULL: unknown */
   void (*emit)(void *ctx, const char *bytes, size_t n); /* terminal bytes for this pane (OSC 7501); NULL: none */
+  const char *checks;                               /* checks.txt: name = command; NULL or missing: none */
+  int (*run_check)(void *ctx, const char *const *argv, int argc, char *out, size_t cap, unsigned timeout_s); /* runs one check here, output (both streams, cut to cap) in out, its exit code; <0: could not run */
   const char *agents;                               /* the agents file; NULL or missing: claude only */
   int (*fetch)(void *ctx, const char *const *argv, int argc, char *out, size_t cap); /* runs gh or az, gives what it printed (cut to cap); its exit code, <0 if it could not start; NULL: `lb import` cannot */
   int (*prepare)(void *ctx, const char *const *argv, int argc); /* before the claim: can this be started? <0: no, and it said why; NULL: skip */

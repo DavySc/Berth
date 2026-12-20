@@ -128,7 +128,16 @@ zcode = "C:\Program Files\Z\zcode.exe" {prompt}
 wsl-claude = wsl.exe -e claude {prompt}
 default = claude
 ```
-`{prompt}` and `{task}` are replaced; `lb agents` shows what is known. How it works, and what was checked: [design/tasks.md](design/tasks.md).
+`{prompt}` and `{task}` are replaced; `lb agents` shows what is known.
+
+**Checks.** `%LOCALAPPDATA%\Berth\checks.txt` (`LB_CHECKS` overrides) names the deterministic checks of your builder and test suites, in the same format:
+
+```
+build = build.bat check
+sqldiff = dotnet test SQLDiff.sln -c Release
+default = build
+```
+`lb done` runs the task's checks first (a task names them with `lb edit N --check build,sqldiff`, or `lb add ... --check`; a task with none runs the `default` ones) and refuses to finish unless every one exits 0. What a failing check printed (the end of it) goes to the agent and into the findings, so it can fix it and run `lb done` again; `lb check [N]` runs them without finishing. A check runs in the folder `lb` was run from, with no window, at most 30 minutes. Only a person sets a task's checks or finishes it with `--no-check`: a task names checks, never commands, so an agent or an imported issue cannot make `lb` run anything. The board shows "check failed" or "checks passed" on a card. How it works, and what was checked: [design/tasks.md](design/tasks.md).
 
 ### Limits
 

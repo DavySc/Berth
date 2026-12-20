@@ -106,7 +106,7 @@ The agent is started from `lb.exe` (after the log is closed), in the pane's own 
 line comes from `agents.txt`; the only task-derived word is the number, and the prompt is a fixed sentence that tells the agent to
 run `lb show`. That is also the token saving: the agent pulls the brief, criteria, summary and last findings itself, once. A
 .cmd or .bat (npm installs agents that way) is run through `cmd.exe /d /s /c`, which is safe for the same reason.
-The board's N box runs `lb add TITLE` (as an idea); R then makes it ready. Import is below; planned next: checks that `lb done` runs before it finishes a task.
+The board's N box runs `lb add TITLE` (as an idea); R then makes it ready. Import and checks are below.
 
 ## Import
 
@@ -119,6 +119,20 @@ The card is keyed by the link (`source` column, log version 2), so importing aga
 working on it). The issue's text is stored in the brief behind a line saying it was written in the issue and is not an instruction:
 an issue is outside text, and an agent reads it through `lb show`. Azure DevOps HTML is turned into text, acceptance criteria into
 the card's criteria. Not done: comments, labels, assignee, writing back (closing the issue when the task is done).
+
+## Checks
+
+A check is a command from `checks.txt` (same file format and parser as `agents.txt`, `agents_parse_set`): the part of a task's definition of done
+that a machine can decide. A task names checks (`checks` column, log version 3), never commands, and only a person sets them
+(`lb edit N --check`, `lb add --check`) or skips them (`--no-check`; "a person" = no `BERTH_*` variable, which an agent could
+clear, so this is a guard against mistakes like `--force`, not a lock). A task with none runs the file's `default` list.
+`lb done` runs them in order in the folder `lb` was run from (a WSL pane gets its folder through wsl.exe; a check there is
+`wsl.exe -e make test`), stopping at the first failure: that is exit `LB_REFUSED`, the end of its output (700 bytes, whole lines) is
+printed and kept as a finding, and the task stays claimed. A check that cannot start is a failure, not a pass. The run is outside the log's
+transaction (it can take minutes); `done` then re-checks the claim as before. Each run sets `check_state` (1 passed, 2 failed) which the board shows on the card.
+The runner (`lb_main.c`) gives a check no window and no input, merges stderr into stdout, kills the whole process tree (job object)
+after 30 minutes, and passes `{task}` for a check that wants it.
+Not done: checks that run in a clean worktree; per-check timeouts; running a check from the board.
 
 ## Not done yet
 

@@ -49,7 +49,7 @@ static int words(const char *p, Agent *a, char *err, size_t cap) {
   }
 }
 
-int agents_parse(const char *text, Agents *out, char *err, size_t cap) {
+static int parse_lines(const char *text, Agents *out, char *err, size_t cap, bool set) {
   int line = 0;
   err[0] = 0;
   if (!strncmp(text, "\xEF\xBB\xBF", 3)) text += 3; /* Notepad's mark */
@@ -77,7 +77,7 @@ int agents_parse(const char *text, Agents *out, char *err, size_t cap) {
     Agent a = { 0 };
     int n = words(eq + 1, &a, err, cap);
     if (n < 0) return line;
-    if (!strcmp(name, "default")) {
+    if (!set && !strcmp(name, "default")) {
       if (n != 1 || !name_ok(a.arg[0], strlen(a.arg[0]))) { fail_at(err, cap, "default = the name of an agent"); return line; }
       snprintf(out->def, AGENT_NAME, "%s", a.arg[0]);
       continue;
@@ -93,8 +93,15 @@ int agents_parse(const char *text, Agents *out, char *err, size_t cap) {
     }
     out->a[at] = a;
   }
-  if (!agents_find(out, "")) { snprintf(err, cap, "default = %s, which is not defined", out->def); return line ? line : 1; }
+  if (!set && !agents_find(out, "")) { snprintf(err, cap, "default = %s, which is not defined", out->def); return line ? line : 1; }
   return 0;
+}
+
+int agents_parse(const char *text, Agents *out, char *err, size_t cap) { return parse_lines(text, out, err, cap, false); }
+
+int agents_parse_set(const char *text, Agents *out, char *err, size_t cap) {
+  memset(out, 0, sizeof *out);
+  return parse_lines(text, out, err, cap, true);
 }
 
 const Agent *agents_find(const Agents *a, const char *name) {

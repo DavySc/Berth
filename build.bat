@@ -94,6 +94,8 @@ cl %CFLAGS% tests\test_agents.c src\agents.c src\importer.c src\lb.c src\lb_live
 %OUT%\test_agents.exe || exit /b 1
 cl %CFLAGS% tests\test_importer.c src\importer.c src\agents.c src\lb.c src\lb_live.c %OUT%\sqlite3.obj /Fe%OUT%\test_importer.exe /link /INCREMENTAL:NO || exit /b 1
 %OUT%\test_importer.exe || exit /b 1
+cl %CFLAGS% tests\test_checks.c src\board.c src\boardcols.c src\importer.c src\agents.c src\lb.c src\lb_live.c %OUT%\sqlite3.obj /Fe%OUT%\test_checks.exe /link /INCREMENTAL:NO || exit /b 1
+%OUT%\test_checks.exe || exit /b 1
 
 cl %CFLAGS% tests\test_conformance.c src\conformance.c src\term.c src\text.c src\settings.c src\theme.c src\status.c /Fe%OUT%\test_conformance.exe /link /INCREMENTAL:NO vendor\ghostty-vt\lib\ghostty-vt.lib || exit /b 1
 %OUT%\test_conformance.exe || exit /b 1
