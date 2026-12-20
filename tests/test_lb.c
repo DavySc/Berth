@@ -324,12 +324,43 @@ static void test_new_and_changes(void) {
     snprintf(line, sizeof line, "note 'later %d'", i);
     PANE("1", HOST_A, 1, line);
   }
-  CHECK(PANE("1", HOST_A, 1, "show --new") == LB_OK && has("last 20 of 30") && strlen(out) / 4 < 400);
+  CHECK(PANE("1", HOST_A, 1, "show --new") == LB_OK && has("last 5 of 30") && strlen(out) / 4 < 150);
   PANE("1", HOST_A, 1, "release");
   PANE("1", HOST_A, 1, "start 1");
   CHECK(PANE("1", HOST_A, 1, "show --new") == LB_OK && has("Brief: Do it"));
   PANE("1", HOST_A, 1, "done 'all fine'");
   CHECK(PANE("1", HOST_A, 2, "show 1 --new") == LB_OK && has("Result: all fine"));
+
+  /* what the review found: edits, takeovers and reopened results are never "nothing new" */
+  wipe();
+  berth(0, "1", HOST_A, 2);
+  PERSON("add One --ready --brief 'Do it' --accept 'It works'");
+  PANE("1", HOST_A, 1, "start 1");
+  PANE("1", HOST_A, 1, "show --new");
+  PERSON("edit 1 --brief 'Do it DIFFERENTLY'");
+  CHECK(PANE("1", HOST_A, 1, "show --new") == LB_OK && has("Do it DIFFERENTLY") && !has("Nothing new"));
+  CHECK(PANE("1", HOST_A, 1, "show --new") == LB_OK && has("Nothing new"));
+  PANE("1", HOST_A, 2, "start 1 --takeover");
+  CHECK(PANE("1", HOST_A, 1, "show 1 --new") == LB_OK && has("pane 2") && !has("Nothing new"));
+  PANE("1", HOST_A, 2, "done 'r1'");
+  PANE("1", HOST_A, 1, "show 1 --new");
+  PERSON("reopen 1");
+  PANE("1", HOST_A, 2, "start 1");
+  PANE("1", HOST_A, 2, "done 'r2 DIFFERENT'");
+  CHECK(PANE("1", HOST_A, 1, "show 1 --new") == LB_OK && has("r2 DIFFERENT") && !has("Nothing new"));
+  /* --new never costs more than the plain read, even with long findings */
+  wipe();
+  berth(0, "1", HOST_A, 1);
+  PERSON("add One --ready");
+  PANE("1", HOST_A, 1, "start 1");
+  PANE("1", HOST_A, 1, "show --new");
+  static char longf[4000], cmdl[4100];
+  memset(longf, 'y', sizeof longf - 1);
+  for (int i = 0; i < 12; i++) { snprintf(cmdl, sizeof cmdl, "note %s", longf); PANE("1", HOST_A, 1, cmdl); }
+  PANE("1", HOST_A, 1, "show");
+  size_t plain = strlen(out);
+  PANE("1", HOST_A, 1, "show --new");
+  CHECK(strlen(out) <= plain + 8); /* the heading says "New findings" */
 
   /* changes: a number, then what happened after it */
   wipe();
@@ -343,6 +374,7 @@ static void test_new_and_changes(void) {
   CHECK(PERSON("changes --since 2") == LB_OK && !has("added") && has("3 #1 note") && strlen(out) / 4 < 40);
   CHECK(PERSON("changes --since 3") == LB_OK && !strcmp(out, "change 3\n"));
   CHECK(PERSON("changes --since x") == LB_USAGE);
+  CHECK(PERSON("changes --since 99") == LB_OK && has("reset:"));
   for (int i = 0; i < 40; i++) PANE("1", HOST_A, 1, "note 'n'");
   CHECK(PERSON("changes --since 0") == LB_OK && has("more: lb changes --since 30") && strlen(out) / 4 < 450);
 }
