@@ -5,6 +5,7 @@
 #include "boardwin.h"
 #include "client.h"
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 typedef struct { Action act; const wchar_t *name, *direct, *leader; } Command;

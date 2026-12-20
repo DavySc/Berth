@@ -135,8 +135,8 @@ int wmain(int argc, wchar_t **wargv) {
     argv[i - 1] = store[i];
   }
   SetConsoleOutputCP(CP_UTF8);
-  _setmode(_fileno(stdout), _O_BINARY); /* a line ends in \n, not \r\n: agents in WSL read it */
-  _setmode(_fileno(stderr), _O_BINARY);
+  (void)_setmode(_fileno(stdout), _O_BINARY); /* a line ends in \n, not \r\n: agents in WSL read it */
+  (void)_setmode(_fileno(stderr), _O_BINARY);
   char db[1024];
   env_text(L"LB_DB", db, sizeof db);
   if (!db[0] && !default_db(db, sizeof db)) {

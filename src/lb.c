@@ -680,14 +680,15 @@ static void tell_tab(Run *r, const char *state, const char *kind, int64_t task) 
     sqlite3_stmt *st = prep(r, "SELECT title FROM tasks WHERE id=?", "i", task);
     if (st && sqlite3_step(st) == SQLITE_ROW) {
       const char *t = (const char *)sqlite3_column_text(st, 0);
-      int head = snprintf(msg, sizeof msg, "#%lld ", (long long)task);
-      size_t room = sizeof msg - (size_t)head - 1, n = strlen(t);
+      int hn = snprintf(msg, sizeof msg, "#%lld ", (long long)task);
+      size_t head = hn > 0 && hn < (int)sizeof msg - 1 ? (size_t)hn : 0;
+      size_t room = sizeof msg - head - 1, n = strlen(t);
       if (n > room) {
         n = room;
         while (n && ((unsigned char)t[n] & 0xC0) == 0x80) n--; /* not in the middle of a character */
       }
       memcpy(msg + head, t, n);
-      msg[head + (int)n] = 0;
+      msg[head + n] = 0;
     }
     sqlite3_finalize(st);
   }
