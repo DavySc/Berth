@@ -22,7 +22,7 @@ Done and merged (all with Opus review + mingw/Wine tests; no MSVC or window run)
 Remaining, in this order (each is one PR; read design/tasks.md first):
 6. DONE blind (PR 33): board drag polish: dropping in the same column draws an insertion line and runs `lb move` (logic tested under Wine, drawing not looked at).
 7. DONE blind (PR 34): board watches the log file (size/time of logbook.db and -wal every 100 ms tick, a 5 s fallback) and shows moves at once (`board_apply_op`/`board_apply_reorder`, pure and tested), taking them back on the next read if lb refused.
-8. Triage flag for imports (a flag on Ideas, count in the header; promoting clears it) and everything in the command menu (`palette.c`).
+8. Triage flag DONE blind (PR 35): `lb triage`, header `N new`, `new` on an unseen idea's second line. The command menu (everything in `palette.c`) is NOT done: next.
 9. DONE: output budgets in test_lb (`test_budgets`: `ls` is capped at 30 rows with "... and N more", `ls --limit 0` lists all; next/changes/status/note/show --new have token limits).
 10. Host adapter: identity, liveness, status behind one interface in `lb.c`/`lb_main.c` (today `berthctl ls --json`, OSC 7501, BERTH_* env). Then standalone (design/standalone-proposal.md sections 11 and 19): web board on `lb`, generic host, packaging, cross-OS CI.
 NEXT STEP: 6 (needs a window); 10 needs none.
@@ -53,7 +53,8 @@ Run `build.bat check` first (MSVC `/W4 /WX`, links, all tests). Then by hand:
 7. `lb move 3 --top` then open the board: the card order matches `lb ls`.
 8. Board (Ctrl+Shift+K): drag a card within Ideas / Can start / Doing: an accent line shows the gap, the footer says "Drop to put it here", on release the card lands there and `lb ls` agrees. Dragging a waiting (dimmed) card among the others should toast a refusal. Done column cards do not reorder.
 9. Instant feel: with the board open, run `lb note` or `lb start` from another pane: the card/count changes within a fraction of a second (no 1.5 s wait). Press R on an idea: it jumps to Can start at once; do a move lb refuses (a waiting card among others): it snaps back with the toast. Check the board does not flicker or reload in a loop while idle.
-10. (Add here for each new step: what to click, what to expect.)
+10. `lb import <issue link>` in a pane, open the board: header says `1 new`, the idea's second line starts `new`; press R on it: the mark goes. Import from a link pasted into the board's N box too.
+11. (Add here for each new step: what to click, what to expect.)
 
 ## Not verified anywhere yet
 Board look and drag on screen; MSVC strict build of lb files and the board; `build.bat` link of board.c + sqlite3.obj; CONOUT$/WSL tty bytes reaching Berth; real Android keyboard on the web prototype.

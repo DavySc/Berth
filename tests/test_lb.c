@@ -1,6 +1,7 @@
 /* test_lb.c - the task log: its claims against a made-up Berth, its reads against a budget.
  * What each group is named for is in src/lb.h. */
 #include "../src/lb.h"
+#include "../vendor/sqlite/sqlite3.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -385,6 +386,26 @@ static void test_budgets(void) {
   CHECK(PANE("1", HOST_A, 1, "show --new") == LB_OK && strlen(out) / 4 < 150);
 }
 
+/* Triage: imports are new until somebody looks. */
+static void test_triage(void) {
+  wipe();
+  berth(0, "1", HOST_A, 1);
+  PERSON("add Mine");
+  CHECK(PERSON("triage") == LB_OK && has("nothing new"));
+  /* an import needs gh; put the row in as lb import would */
+  {
+    sqlite3 *h = NULL;
+    sqlite3_open(db, &h);
+    sqlite3_exec(h, "INSERT INTO tasks(title, brief, accept, status, source, created, updated, seen) VALUES('From GitHub','','','proposed','github:a/b#1',1,1,0);"
+                    "INSERT INTO tasks(title, brief, accept, status, source, created, updated, seen) VALUES('Other','','','proposed','github:a/b#2',1,1,0)", NULL, NULL, NULL);
+    sqlite3_close(h);
+  }
+  CHECK(PERSON("triage") == LB_OK && has("#2 From GitHub") && has("#3 Other") && !has("Mine"));
+  CHECK(PERSON("ready 2") == LB_OK && PERSON("triage") == LB_OK && !has("From GitHub") && has("#3")); /* a decision clears it */
+  CHECK(PERSON("triage 3") == LB_OK && PERSON("triage") == LB_OK && has("nothing new"));
+  CHECK(PERSON("triage 99") == LB_NO_TASK && PERSON("triage x") == LB_USAGE);
+}
+
 /* `lb do`: a short task in one command. */
 static void test_do(void) {
   wipe();
@@ -679,6 +700,7 @@ int main(void) {
   test_new_and_changes();
   test_move();
   test_do();
+  test_triage();
   test_budgets();
   test_facts();
   test_hooks();

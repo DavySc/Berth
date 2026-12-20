@@ -156,7 +156,7 @@ static bool has_column(Run *r, const char *name) {
 }
 
 static bool migrate(Run *r) {
-  if (scalar(r, "PRAGMA user_version", "") >= 4) return true;
+  if (scalar(r, "PRAGMA user_version", "") >= 5) return true;
   if (sqlite3_exec(r->db, "BEGIN IMMEDIATE", NULL, NULL, NULL) != SQLITE_OK) return false;
   bool ok = true;
   int64_t v = scalar(r, "PRAGMA user_version", "");
@@ -175,7 +175,9 @@ static bool migrate(Run *r) {
     ok = ok && sqlite3_exec(r->db, "CREATE TRIGGER IF NOT EXISTS pos_on_insert AFTER INSERT ON tasks BEGIN"
                             " UPDATE tasks SET pos = (SELECT COALESCE(MAX(pos), 0) + 1024 FROM tasks WHERE id <> NEW.id) WHERE id = NEW.id; END", NULL, NULL, NULL) == SQLITE_OK;
   }
-  ok = ok && sqlite3_exec(r->db, "PRAGMA user_version = 4", NULL, NULL, NULL) == SQLITE_OK;
+  if (ok && v < 5) /* triage: an imported task nobody has looked at yet is unseen (0); every older task counts as seen */
+    ok = has_column(r, "seen") || sqlite3_exec(r->db, "ALTER TABLE tasks ADD COLUMN seen INTEGER NOT NULL DEFAULT 1", NULL, NULL, NULL) == SQLITE_OK;
+  ok = ok && sqlite3_exec(r->db, "PRAGMA user_version = 5", NULL, NULL, NULL) == SQLITE_OK;
   sqlite3_exec(r->db, ok ? "COMMIT" : "ROLLBACK", NULL, NULL, NULL);
   return ok;
 }
@@ -843,6 +845,30 @@ static int cmd_move(Run *r, int argc, const char *const *argv) {
   return rc;
 }
 
+/* Triage: what was imported and nobody has looked at. `lb triage` lists, `lb triage N` or `--all` says it was looked at (making it
+ * ready, proposing it or editing it does too). Nothing here changes a task's place. */
+static int cmd_triage(Run *r, int argc, const char *const *argv) {
+  if (argc == 0) {
+    sqlite3_stmt *st = prep(r, "SELECT id, title, COALESCE(source, '') FROM tasks WHERE seen=0 AND status<>'done' ORDER BY id LIMIT 30", "");
+    int n = 0;
+    while (st && sqlite3_step(st) == SQLITE_ROW) {
+      char tmp[TITLE_MAX + 8];
+      n++;
+      put(&r->out, "#%lld %s\n", (long long)sqlite3_column_int64(st, 0), clip((const char *)sqlite3_column_text(st, 1), TITLE_MAX, tmp, sizeof tmp));
+    }
+    sqlite3_finalize(st);
+    if (!n) put(&r->out, "nothing new to look at\n");
+    return LB_OK;
+  }
+  int64_t id = 0;
+  if (argc != 1 || (strcmp(argv[0], "--all") && !parse_id(argv[0], &id))) return fail(r, LB_USAGE, "usage: lb triage [N | --all]");
+  if (id && scalar(r, "SELECT id FROM tasks WHERE id=?", "i", id) != id) return fail(r, LB_NO_TASK, "no task #%lld", (long long)id);
+  bool ok = id ? exec(r, "UPDATE tasks SET seen=1 WHERE id=?", "i", id) : exec(r, "UPDATE tasks SET seen=1 WHERE seen=0", "");
+  if (!ok) return busy(r);
+  put(&r->out, "%s looked at\n", id ? "task" : "all");
+  return LB_OK;
+}
+
 /* A short task in one command: make it, take it, and get on with it. The pane is the one that runs it, so there is no brief to write
  * and read back: the title is the task. The usual `lb done RESULT` ends it. */
 static int cmd_start(Run *r, int argc, const char *const *argv);
@@ -956,7 +982,7 @@ static int cmd_start(Run *r, int argc, const char *const *argv) {
     } else {
       int64_t t = now_s(r);
       bool ok = exec(r, "UPDATE tasks SET claim_host=?, claim_pane=?, claim_session=?, claim_ev=(SELECT COALESCE(MAX(id), 0) + 1 FROM events), claimed_at=?, last_seen=?, status='doing',"
-                     " updated=? WHERE id=?",
+                     " seen=1, updated=? WHERE id=?",
                      "sisiiii", r->env->who_host, (int64_t)r->env->who_pane, r->env->who_session, t, t, t, id);
       if (ok) exec(r, "DELETE FROM reads WHERE host=? AND pane=?", "si", r->env->who_host, (int64_t)r->env->who_pane); /* a new claim reads everything */
       if (ok) event(r, id, "started", takeover ? "taken over" : "");
@@ -1097,7 +1123,7 @@ static int cmd_set(Run *r, int argc, const char *const *argv, const char *status
   else if (!strcmp((const char *)sqlite3_column_text(st, 0), "done")) rc = fail(r, LB_REFUSED, "#%lld is done", (long long)id);
   sqlite3_finalize(st);
   if (rc == LB_OK) {
-    exec(r, "UPDATE tasks SET status=?, updated=? WHERE id=?", "sii", status, now_s(r), id);
+    exec(r, "UPDATE tasks SET status=?, updated=?, seen=1 WHERE id=?", "sii", status, now_s(r), id); /* a person decided: no longer new */
     event(r, id, status, "");
     put(&r->out, "#%lld %s\n", (long long)id, status);
   }
@@ -1147,6 +1173,7 @@ static int cmd_edit(Run *r, int argc, const char *const *argv) {
     snprintf(sql, sizeof sql, "UPDATE tasks SET %s=?, updated=? WHERE id=?", col); /* col is one of three literals */
     exec(r, sql, "sii", argv[i + 1], now_s(r), id);
   }
+  exec(r, "UPDATE tasks SET seen=1 WHERE id=?", "i", id);
   event(r, id, "edited", "");
   put(&r->out, "#%lld edited\n", (long long)id);
   return LB_OK;
@@ -1205,7 +1232,7 @@ static int cmd_import(Run *r, int argc, const char *const *argv) {
       if (ok) event(r, id, "imported", src.url);
       if (ok) put(&r->out, "#%lld updated from %s\n", (long long)id, src.url);
     } else {
-      ok = exec(r, "INSERT INTO tasks(title, brief, accept, status, source, created, updated) VALUES(?,?,?,?,?,?,?)", "sssssii", im.title, im.brief, im.accept,
+      ok = exec(r, "INSERT INTO tasks(title, brief, accept, status, source, created, updated, seen) VALUES(?,?,?,?,?,?,?,0)", "sssssii", im.title, im.brief, im.accept,
                 ready ? "ready" : "proposed", src.key, t, t);
       id = (int64_t)sqlite3_last_insert_rowid(r->db);
       if (ok) event(r, id, "imported", src.url);
@@ -1400,6 +1427,7 @@ static const char help_text[] =
     "  lb run N [--agent NAME]        claim it and start the agent here (lb agents lists them)\n"
     "  lb ready N | lb propose N      move a task that nobody has claimed\n"
     "  lb reopen N                    a finished task comes back as ready\n"
+    "  lb triage [N | --all]          imported tasks nobody has looked at; N or --all marks them looked at\n"
     "  lb do TITLE                    a short task in one go: make it ready, claim it, start; end it with lb done\n"
     "  (hooks.txt beside the log runs your command at start, done and release: `done = notify.cmd {task}`)\n"
     "  lb move N --before M | --after M | --top | --bottom   put a task where you want it inside its column\n"
@@ -1444,6 +1472,7 @@ int lb_run(int argc, const char *const *argv, const LbEnv *env, FILE *out, FILE 
   else if (!strcmp(cmd, "changes")) rc = cmd_changes(&r, ac, av);
   else if (!strcmp(cmd, "move")) rc = cmd_move(&r, ac, av);
   else if (!strcmp(cmd, "do")) rc = cmd_do(&r, ac, av);
+  else if (!strcmp(cmd, "triage")) rc = cmd_triage(&r, ac, av);
   else if (!strcmp(cmd, "start")) rc = cmd_start(&r, ac, av);
   else if (!strcmp(cmd, "check")) rc = cmd_check(&r, ac, av);
   else if (!strcmp(cmd, "import")) rc = cmd_import(&r, ac, av);
