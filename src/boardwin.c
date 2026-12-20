@@ -10,6 +10,7 @@
 #include "board.h"
 #include "boardcols.h"
 #include "client.h"
+#include "importer.h"
 #include "mouse.h"
 #include "render.h"
 
@@ -57,7 +58,7 @@ static int pending_pane; /* the claim the question was about */
 static wchar_t note[160];
 
 static HANDLE lb_proc, lb_out;
-static ULONGLONG lb_started;
+static ULONGLONG lb_started, lb_limit = 10000; /* ms: a move is quick, an import waits for gh or az */
 static char lb_text[256]; /* what it has said so far */
 static DWORD lb_len;
 
@@ -104,7 +105,7 @@ static wchar_t *person_env(void) {
 
 /* Runs lb.exe with the arguments, alone: the window never waits for it. Its first line comes back through
  * tasks_tick. wait: false for the sweep, which says nothing. */
-static bool run_lb(const wchar_t *args, bool wait) {
+static bool run_lb(const wchar_t *args, bool wait, ULONGLONG limit_ms) {
   if (lb_proc) return false;
   wchar_t exe[MAX_PATH + 16], cmd[MAX_PATH + 800];
   if (!lb_path(exe, MAX_PATH + 16) || _snwprintf_s(cmd, _countof(cmd), _TRUNCATE, L"\"%ls\" %ls", exe, args) < 0) return false;
@@ -132,6 +133,7 @@ static bool run_lb(const wchar_t *args, bool wait) {
     lb_proc = pi.hProcess;
     lb_out = rd;
     lb_started = GetTickCount64();
+    lb_limit = limit_ms;
     lb_len = 0;
   } else {
     CloseHandle(pi.hProcess);
@@ -170,7 +172,7 @@ static bool reload(void) {
    * board is open lb ls runs now and then. */
   if (!sweep_at || read_at - sweep_at >= 5000) {
     sweep_at = read_at;
-    run_lb(L"ls", false);
+    run_lb(L"ls", false, 0);
   }
   rebuild(); /* also moves time on: quiet claims turn idle, panes that closed stop being "here" */
   (void)same;
@@ -284,7 +286,7 @@ static void do_move(BoardOp op, int64_t id) {
     wcscat_s(args, 96, w);
   }
   if (lb_proc) { app_toast(L"Still busy with the last move"); return; }
-  if (!run_lb(args, true)) app_toast(L"Could not start lb.exe. Is it next to berth.exe?");
+  if (!run_lb(args, true, 10000)) app_toast(L"Could not start lb.exe. Is it next to berth.exe?");
 }
 
 static void ask_release(const BoardTask *t) {
@@ -346,6 +348,7 @@ static void paste_into_title(void) {
   if (w) {
     while (*w == L' ' || *w == L'\t' || *w == L'\r' || *w == L'\n') w++;
     for (; *w && *w != L'\r' && *w != L'\n' && ntitle < 160; w++) {
+      if (*w < 0x20 || *w == 0x7F || (IS_LOW_SURROGATE(*w) && !(ntitle && IS_HIGH_SURROGATE(title[ntitle - 1])))) continue;
       title[ntitle++] = *w;
       title[ntitle] = 0;
       if (WideCharToMultiByte(CP_UTF8, 0, title, -1, NULL, 0, NULL, NULL) > 201) { title[--ntitle] = 0; break; }
@@ -362,10 +365,18 @@ static void add_idea(void) {
   if (a == ntitle) { adding = false; return; } /* nothing typed */
   if (lb_proc) { app_toast(L"Still busy with the last move"); return; }
   wchar_t q[400], args[480];
+  while (ntitle > a && title[ntitle - 1] == L' ') title[--ntitle] = 0;
+  bool link = false; /* only what parses as an issue or work item is imported: any other text is a title */
+  char utf8[300];
+  if (!wcsncmp(title + a, L"https://", 8) && !wcschr(title + a, L' ') &&
+      WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, title + a, -1, utf8, sizeof utf8, NULL, NULL) > 0) {
+    Source src;
+    const char *why;
+    link = import_parse_url(utf8, &src, &why);
+  }
   quote_arg(q, 400, title + a);
-  bool link = !wcsncmp(title + a, L"https://", 8); /* an issue or work item: lb import checks it letter by letter */
   _snwprintf_s(args, 480, _TRUNCATE, link ? L"import %ls" : L"add --title %ls", q);
-  if (!run_lb(args, true)) app_toast(L"Could not start lb.exe. Is it next to berth.exe?");
+  if (!run_lb(args, true, link ? 45000 : 10000)) app_toast(L"Could not start lb.exe. Is it next to berth.exe?");
   adding = false;
 }
 
@@ -584,7 +595,7 @@ bool tasks_tick(void) {
       lb_out = NULL;
     }
   }
-  if (lb_proc && GetTickCount64() - lb_started > 10000) TerminateProcess(lb_proc, 1); /* hung: the next tick reaps it */
+  if (lb_proc && GetTickCount64() - lb_started > lb_limit) TerminateProcess(lb_proc, 1); /* hung: the next tick reaps it */
   if (lb_proc && WaitForSingleObject(lb_proc, 0) == WAIT_OBJECT_0) {
     DWORD code = 0;
     GetExitCodeProcess(lb_proc, &code);

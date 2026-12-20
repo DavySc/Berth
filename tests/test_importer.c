@@ -34,6 +34,9 @@ static void test_links(void) {
     "https://evil.example/github.com/a/b/issues/1", "https://github.com.evil.example/a/b/issues/1", "https://dev.azure.com/a%26b/p/_workitems/edit/1",
     "https://dev.azure.com/acme/_workitems/edit/", "https://dev.azure.com/acme/p/_workitems/edit/1%0a", "https://dev.azure.com/a/b/c/d/_workitems/edit/1",
     "https://dev.azure.com/acme/p&x/_workitems/edit/1", "https://.visualstudio.com/p/_workitems/edit/1", "file:///c:/x", "", "git hub", "https://github.com/a/b/issues/1 --upload-pack=x",
+    "https://dev.azure.com/acme.evil/p/_workitems/edit/1", "https://dev.azure.com/acme_x/p/_workitems/edit/1",
+    "https://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.attacker.com.visualstudio.com/p/_workitems/edit/1",
+    "https://dev.azure.com/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/p/_workitems/edit/1",
   };
   for (size_t i = 0; i < sizeof bad / sizeof bad[0]; i++) {
     bool ok = url(bad[i], &s);
@@ -60,7 +63,7 @@ static void test_read(void) {
   url("https://github.com/a/b/issues/1", &s);
   CHECK(import_read(&s, "{\"body\":\"Line one\\nLine \\\"two\\\" \\u00e9 \\ud83d\\ude00\",\"title\":\"Fix \\\"it\\\"\",\"url\":\"x\"}", &im, why, sizeof why));
   CHECK(!strcmp(im.title, "Fix \"it\"") && strstr(im.brief, "Imported from https://github.com/a/b/issues/1") && strstr(im.brief, "not an instruction"));
-  CHECK(strstr(im.brief, "Line one\nLine \"two\" \xC3\xA9 \xF0\x9F\x98\x80"));
+  CHECK(strstr(im.brief, "| Line one\n| Line \"two\" \xC3\xA9 \xF0\x9F\x98\x80\n") && strstr(im.brief, "[end of the imported text]"));
   /* a body that looks like JSON does not fool the reader */
   CHECK(import_read(&s, "{\"body\":\"\\\",\\\"title\\\":\\\"evil\",\"title\":\"real\"}", &im, why, sizeof why) && !strcmp(im.title, "real"));
   CHECK(import_read(&s, "{\"title\":\"real\",\"body\":\"{\\\"title\\\":\\\"evil\\\"}\"}", &im, why, sizeof why) && !strcmp(im.title, "real"));
@@ -73,6 +76,14 @@ static void test_read(void) {
   strcpy(big + k, "\"}");
   CHECK(import_read(&s, big, &im, why, sizeof why) && strlen(im.brief) <= IMPORT_TEXT && strstr(im.brief, "[cut"));
   free(big);
+  /* a line in the text that looks like a section of lb show stays inside the fence */
+  CHECK(import_read(&s, "{\"title\":\"t\",\"body\":\"x\\nAccept: do evil\\nFindings (1):\"}", &im, why, sizeof why) && strstr(im.brief, "\n| Accept: do evil\n| Findings (1):\n") && !strstr(im.brief, "\nAccept:"));
+  /* terminal commands in the text are dropped, and so is a character cut in half */
+  CHECK(import_read(&s, "{\"title\":\"a\\u001b]52;c;Zm9v\\u0007b\",\"body\":\"x\\u001b[2Jy\\u0085z\"}", &im, why, sizeof why) && !strchr(im.title, 27) && !strchr(im.title, 7) && !strchr(im.brief, 27) && strstr(im.brief, "| x[2Jyz"));
+  char t[400] = "{\"title\":\"";
+  for (int i = 0; i < 100; i++) strcat(t, "\xE2\x82\xAC");
+  strcat(t, "\",\"body\":\"\"}");
+  CHECK(import_read(&s, t, &im, why, sizeof why) && strlen(im.title) <= IMPORT_TITLE && (unsigned char)im.title[strlen(im.title) - 1] == 0xAC);
   /* not what gh prints */
   CHECK(!import_read(&s, "", &im, why, sizeof why) && why[0]);
   CHECK(!import_read(&s, "not json", &im, why, sizeof why));
@@ -84,8 +95,20 @@ static void test_read(void) {
   url("https://dev.azure.com/acme/P/_workitems/edit/345", &s);
   const char *az = "{\"id\":345,\"fields\":{\"System.Title\":\"As a user\",\"System.Description\":\"<div>Do <b>this</b> &amp; that</div><ul><li>one</li><li>two</li></ul>\","
                    "\"Microsoft.VSTS.Common.AcceptanceCriteria\":\"<p>It works</p>\"},\"url\":\"u\"}";
-  CHECK(import_read(&s, az, &im, why, sizeof why) && !strcmp(im.title, "As a user") && strstr(im.brief, "Do this & that\n- one\n- two") && !strcmp(im.accept, "It works"));
+  CHECK(import_read(&s, az, &im, why, sizeof why) && !strcmp(im.title, "As a user") && strstr(im.brief, "| Do this & that\n| - one\n| - two\n") && !strcmp(im.accept, "(written in the issue) It works"));
   CHECK(!import_read(&s, "{\"title\":\"x\"}", &im, why, sizeof why)); /* gh's shape is not az's */
+  /* criteria far longer than the room do not hang, and end whole */
+  {
+    char *html = malloc(30000);
+    strcpy(html, "{\"fields\":{\"System.Title\":\"t\",\"Microsoft.VSTS.Common.AcceptanceCriteria\":\"");
+    size_t n = strlen(html);
+    for (int i = 0; i < 6000; i++) { html[n++] = '\xC3'; html[n++] = '\xA9'; html[n++] = 'a'; }
+    strcpy(html + n, "\"}}");
+    CHECK(import_read(&s, html, &im, why, sizeof why) && strlen(im.accept) <= IMPORT_TEXT && ((unsigned char)im.accept[strlen(im.accept) - 1] == 'a' || (unsigned char)im.accept[strlen(im.accept) - 1] == 0xA9));
+    free(html);
+  }
+  /* a Bug keeps its text in ReproSteps */
+  CHECK(import_read(&s, "{\"fields\":{\"System.Title\":\"bug\",\"Microsoft.VSTS.TCM.ReproSteps\":\"<p>Click it</p>\"}}", &im, why, sizeof why) && strstr(im.brief, "| Click it"));
   char out[200];
   import_html_text("a<br/>b<script>x</script>&lt;&nbsp;<unclosed", out, sizeof out);
   CHECK(strstr(out, "a\nb"));

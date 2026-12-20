@@ -187,7 +187,7 @@ static bool build_command(const char *const *argv, int argc, Command *c) {
     }
   }
   if (!ok) {
-    fprintf(stderr, "lb: %s is not on the PATH. `lb agents` shows the command; edit agents.txt\n", argv[0]);
+    fprintf(stderr, "lb: %s is not on the PATH (for an agent, `lb agents` shows its command and agents.txt holds it)\n", argv[0]);
     return false;
   }
   size_t len = wcslen(found);
@@ -266,7 +266,18 @@ static int fetch_remote(void *ctx, const char *const *argv, int argc, char *out,
   HANDLE nul = CreateFileW(L"NUL", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, &sa, OPEN_EXISTING, 0, NULL);
   STARTUPINFOW si = { .cb = sizeof si, .dwFlags = STARTF_USESTDHANDLES, .hStdInput = nul, .hStdOutput = out_w, .hStdError = err_w };
   PROCESS_INFORMATION pi;
-  BOOL ok = CreateProcessW(c.app, c.line, NULL, NULL, TRUE, CREATE_NO_WINDOW, NULL, NULL, &si, &pi);
+  /* a job, so that what az.cmd starts (python) goes with it when the time is up */
+  HANDLE job = CreateJobObjectW(NULL, NULL);
+  if (job) {
+    JOBOBJECT_EXTENDED_LIMIT_INFORMATION lim = { 0 };
+    lim.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+    SetInformationJobObject(job, JobObjectExtendedLimitInformation, &lim, sizeof lim);
+  }
+  BOOL ok = CreateProcessW(c.app, c.line, NULL, NULL, TRUE, CREATE_NO_WINDOW | CREATE_SUSPENDED, NULL, NULL, &si, &pi);
+  if (ok) {
+    if (job) AssignProcessToJobObject(job, pi.hProcess);
+    ResumeThread(pi.hThread);
+  }
   CloseHandle(out_w);
   CloseHandle(err_w);
   if (nul != INVALID_HANDLE_VALUE) CloseHandle(nul);
@@ -280,7 +291,8 @@ static int fetch_remote(void *ctx, const char *const *argv, int argc, char *out,
       drain(err_r, errtext, sizeof errtext, &nerr);
       if (WaitForSingleObject(pi.hProcess, 20) == WAIT_OBJECT_0) break;
       if (GetTickCount64() - start > 30000) {
-        TerminateProcess(pi.hProcess, 1);
+        if (job) TerminateJobObject(job, 1);
+        else TerminateProcess(pi.hProcess, 1);
         snprintf(errtext, sizeof errtext, "no answer in 30 seconds");
         nerr = strlen(errtext);
         WaitForSingleObject(pi.hProcess, 2000);
@@ -294,13 +306,14 @@ static int fetch_remote(void *ctx, const char *const *argv, int argc, char *out,
     code = (int)exit_code;
     out[nout] = 0;
     errtext[nerr] = 0;
+    if (!code && nerr && !nout) code = 1; /* it said something and gave no answer */
     if (code && nerr) snprintf(out, cap, "%s", errtext); /* what it complained about */
-    if (!code && nerr && !nout) code = 1;
     CloseHandle(pi.hThread);
     CloseHandle(pi.hProcess);
   } else {
     fprintf(stderr, "lb: could not start %s (error %lu)\n", argv[0], (unsigned long)GetLastError());
   }
+  if (job) CloseHandle(job); /* anything of it still running ends here */
   CloseHandle(out_r);
   CloseHandle(err_r);
   return code;
