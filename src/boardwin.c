@@ -27,7 +27,7 @@ static int64_t now_s;
 static int first[COL_N];
 static int sel_col = COL_CAN, sel_k;
 static int64_t sel_id;
-static wchar_t detail[600]; /* what the selected card's last checks said, shown in the drawer */
+static wchar_t detail[1100]; /* what the selected card's last checks said, shown in the drawer */
 static int64_t detail_id;
 static ULONGLONG detail_at = (ULONGLONG)-1;
 static bool drawer_open, filtering;
@@ -635,9 +635,9 @@ void tasks_view(BoardView *v, int width, int height) {
     int most = cols.col[c].n - geom.visible;
     if (first[c] > most) first[c] = most > 0 ? most : 0;
   }
-  if (!drawer_open || sel_col < 0 || sel_k >= cols.col[sel_col].n) detail[0] = 0, detail_at = (ULONGLONG)-1;
+  if (!drawer_open || sel_col < 0 || sel_k >= cols.col[sel_col].n || !tasks[cols.col[sel_col].idx[sel_k]].check) detail[0] = 0, detail_at = (ULONGLONG)-1;
   else if (detail_id != sel_id || detail_at != read_at) { /* read again only for another card or a new reload */
-    char db[1024], text[560];
+    char db[1024], text[1024];
     detail_id = sel_id;
     detail_at = read_at;
     detail[0] = 0;

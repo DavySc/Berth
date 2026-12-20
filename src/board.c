@@ -74,12 +74,13 @@ int board_detail(const char *db, int64_t id, char *out, int cap) {
   sqlite3_busy_timeout(h, BOARD_WAIT_MS);
   sqlite3_stmt *st = NULL;
   int n = 0;
-  if (sqlite3_prepare_v2(h, "SELECT text FROM findings WHERE task=? AND (text LIKE 'check %' OR text LIKE 'checks passed%') "
+  if (sqlite3_prepare_v2(h, "SELECT text FROM findings WHERE task=? AND (text GLOB 'check * failed (exit *): *' OR text GLOB 'check * could not run: *' OR text GLOB 'checks passed: *') "
                             "ORDER BY id DESC LIMIT 1", -1, &st, NULL) == SQLITE_OK) {
     sqlite3_bind_int64(st, 1, id);
     if (sqlite3_step(st) == SQLITE_ROW) {
       const unsigned char *s = sqlite3_column_text(st, 0);
       for (; s && *s && n < cap - 1; s++) {
+        if (*s == '\t') { out[n++] = ' '; continue; }
         if (*s == '\r') continue;
         if (*s < 32 && *s != '\n') continue;
         out[n++] = (char)*s;

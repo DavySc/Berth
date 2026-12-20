@@ -918,28 +918,39 @@ static void drawer(Canvas *c, const BoardView *v, uint32_t surface) {
   label(c, (Box){ g->drawer.x + pad, y, w, row }, L"An agent reads about 380 tokens, not the history", false, muted, ALIGN_LEFT);
   /* the last checks: the first line says passed or failed, the rest is what the program printed (the end of it) */
   if (v->detail && v->detail[0]) {
+    int bottom = g->drawer.y + g->drawer.h;
     y += row + scale(c, 4);
+    if (y + scale(c, 8) + row > bottom) return;
     fill(c, g->drawer.x + pad, y, w, 1, mix(bg, fg, 14));
     y += scale(c, 8);
-    const wchar_t *p = v->detail;
-    bool first = true;
-    while (*p && y + row <= g->drawer.y + g->drawer.h) {
+    /* the first line, then the last lines that fit: the error is at the end of what the program printed */
+    int total = 0;
+    for (const wchar_t *p = v->detail; *p; ) {
+      const wchar_t *e = wcschr(p, L'\n');
+      if ((e ? e - p : (ptrdiff_t)wcslen(p)) > 0) total++;
+      if (!e) break;
+      p = e + 1;
+    }
+    int room = (bottom - y) / row, skip = total > room ? total - room + 1 : 0, at = 0;
+    for (const wchar_t *p = v->detail; *p && y + row <= bottom; ) {
       const wchar_t *e = wcschr(p, L'\n');
       size_t n = e ? (size_t)(e - p) : wcslen(p);
       if (n) {
-        wchar_t one[160];
-        size_t m = n < 159 ? n : 159;
-        wmemcpy(one, p, m);
-        one[m] = 0;
-        label(c, (Box){ g->drawer.x + pad, y, w, row }, one, first, first ? fg : muted, ALIGN_LEFT);
-        y += row;
-        first = false;
+        if (at == 0 || at > skip) {
+          wchar_t one[160];
+          size_t m = n < 159 ? n : 159;
+          if (m == 159 && p[158] >= 0xD800 && p[158] < 0xDC00) m--; /* not half a surrogate pair */
+          wmemcpy(one, p, m);
+          one[m] = 0;
+          label(c, (Box){ g->drawer.x + pad, y, w, row }, one, at == 0, at == 0 ? fg : muted, ALIGN_LEFT);
+          y += row;
+        }
+        at++;
       }
       if (!e) break;
       p = e + 1;
     }
-  }
-}
+  }}
 
 static void board(Canvas *c, const BoardView *v) {
   const BoardGeom *g = &v->g;
