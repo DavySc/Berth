@@ -93,6 +93,7 @@ static bool matches(const Item *it) {
 static void add(int setting, Action act, const wchar_t *group, const wchar_t *name) {
   if (nitems >= MAX_ITEMS) return;
   Item *it = &items[nitems];
+  memset(it, 0, sizeof *it); /* the board leaves its marks in a row it used */
   it->setting = setting;
   it->act = act;
   wcsncpy_s(it->group, 16, group, _TRUNCATE);
@@ -116,10 +117,33 @@ static bool board_path(char *out, size_t cap) {
   return WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, w, -1, out, (int)cap, NULL, NULL) > 0;
 }
 
+/* A claim whose pane is gone is only released when lb runs (the board writes nothing), so while the board is
+ * open lb is started now and then to sweep. It runs on its own: the window never waits for it. */
+static void board_sweep(void) {
+  static ULONGLONG last;
+  ULONGLONG now = GetTickCount64();
+  if (last && now - last < 5000) return;
+  last = now;
+  wchar_t exe[MAX_PATH + 16];
+  DWORD n = GetModuleFileNameW(NULL, exe, MAX_PATH);
+  wchar_t *slash = n && n < MAX_PATH ? wcsrchr(exe, L'\\') : NULL;
+  if (!slash) return;
+  wcscpy_s(slash + 1, 8, L"lb.exe");
+  wchar_t cmd[MAX_PATH + 24];
+  if (_snwprintf_s(cmd, _countof(cmd), _TRUNCATE, L"\"%ls\" ls", exe) < 0) return;
+  STARTUPINFOW si = { .cb = sizeof si };
+  PROCESS_INFORMATION pi;
+  if (CreateProcessW(NULL, cmd, NULL, NULL, FALSE, CREATE_NO_WINDOW, NULL, NULL, &si, &pi)) {
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+  }
+}
+
 static void board_reload(void) {
   char db[1024];
   board_n = board_path(db, sizeof db) ? board_load(db, board_tasks, BOARD_MAX) : -1;
   board_at = GetTickCount64();
+  board_sweep();
 }
 
 static void add_task_rows(void) {
@@ -136,6 +160,7 @@ static void add_task_rows(void) {
     bool here = t->claim_pane && !strcmp(t->session, session) && app_has_pane(t->claim_pane);
     board_line(t, session, here, now, &line);
     Item *it = &items[nitems];
+    memset(it, 0, sizeof *it);
     it->setting = -1;
     it->act = ACT_NONE;
     wcscpy_s(it->group, 16, line.group);
@@ -166,6 +191,7 @@ static void build(void) {
   }
   if (app.palette.renaming) { /* one row that says what Enter will do */
     Item *it = &items[nitems++];
+    memset(it, 0, sizeof *it);
     it->setting = -1;
     it->act = ACT_NONE;
     wcscpy_s(it->group, 16, L"Tab");
@@ -229,6 +255,7 @@ static void activate(int dir) {
   if (app.palette.sel < 0 || app.palette.sel >= nitems) return;
   Item it = items[app.palette.sel];
   if (app.palette.tasks) {
+    if (dir < 0) return; /* a right click is not a request to start or jump */
     if (it.todo == BOARD_JUMP) {
       palette_close();
       app_focus_pane(it.pane);
@@ -258,7 +285,8 @@ bool palette_key(const KeyPress *k) {
   bool alt = (k->mods & GHOSTTY_MODS_ALT) != 0; /* AltGr arrives as Ctrl+Alt */
   if (ctrl && shift && k->vk == 'B') action_run(ACT_FLIP_LAST);
   else if (ctrl && shift && k->vk == 'S') action_run(ACT_SAVE);
-  else if (k->vk == VK_ESCAPE || (ctrl && shift && (k->vk == 'P' || (app.palette.tasks && k->vk == 'K')))) palette_close();
+  else if (ctrl && shift && k->vk == 'K' && !app.palette.tasks) palette_open_tasks();
+  else if (k->vk == VK_ESCAPE || (ctrl && shift && (k->vk == 'P' || k->vk == 'K'))) palette_close();
   else if (k->vk == VK_UP) move(-1);
   else if (k->vk == VK_DOWN) move(1);
   else if (k->vk == VK_PRIOR) move(-at.visible < -app.palette.sel ? -at.visible : -app.palette.sel);
