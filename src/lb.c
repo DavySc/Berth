@@ -71,7 +71,7 @@ static int fail(Run *r, int code, const char *fmt, ...) {
 static bool have_who(const Run *r) { return r->env->who_host[0] && r->env->who_pane > 0; }
 
 /* ------------------------------------------------------------------ SQL helpers */
-/* fmt: s text, i integer, n null (takes no argument). Returns the statement, bound, or NULL. */
+/* fmt: s text, i integer, d real, n null (takes no argument). Returns the statement, bound, or NULL. */
 static sqlite3_stmt *prep(Run *r, const char *sql, const char *fmt, ...) {
   sqlite3_stmt *st = NULL;
   if (sqlite3_prepare_v2(r->db, sql, -1, &st, NULL) != SQLITE_OK) return NULL;
@@ -84,6 +84,8 @@ static sqlite3_stmt *prep(Run *r, const char *sql, const char *fmt, ...) {
       sqlite3_bind_text(st, at, s, -1, SQLITE_TRANSIENT);
     } else if (*fmt == 'i') {
       sqlite3_bind_int64(st, at, va_arg(ap, int64_t));
+    } else if (*fmt == 'd') {
+      sqlite3_bind_double(st, at, va_arg(ap, double));
     } else {
       sqlite3_bind_null(st, at);
     }
@@ -102,6 +104,7 @@ static bool exec(Run *r, const char *sql, const char *fmt, ...) {
   for (; *fmt; fmt++, at++) {
     if (*fmt == 's') sqlite3_bind_text(st, at, va_arg(ap, const char *), -1, SQLITE_TRANSIENT);
     else if (*fmt == 'i') sqlite3_bind_int64(st, at, va_arg(ap, int64_t));
+    else if (*fmt == 'd') sqlite3_bind_double(st, at, va_arg(ap, double));
     else sqlite3_bind_null(st, at);
   }
   va_end(ap);
@@ -151,7 +154,7 @@ static bool has_column(Run *r, const char *name) {
 }
 
 static bool migrate(Run *r) {
-  if (scalar(r, "PRAGMA user_version", "") >= 3) return true;
+  if (scalar(r, "PRAGMA user_version", "") >= 4) return true;
   if (sqlite3_exec(r->db, "BEGIN IMMEDIATE", NULL, NULL, NULL) != SQLITE_OK) return false;
   bool ok = true;
   int64_t v = scalar(r, "PRAGMA user_version", "");
@@ -164,7 +167,13 @@ static bool migrate(Run *r) {
          (has_column(r, "check_state") || sqlite3_exec(r->db, "ALTER TABLE tasks ADD COLUMN check_state INTEGER NOT NULL DEFAULT 0", NULL, NULL, NULL) == SQLITE_OK) &&
          (has_column(r, "check_at") || sqlite3_exec(r->db, "ALTER TABLE tasks ADD COLUMN check_at INTEGER NOT NULL DEFAULT 0", NULL, NULL, NULL) == SQLITE_OK);
   }
-  ok = ok && sqlite3_exec(r->db, "PRAGMA user_version = 3", NULL, NULL, NULL) == SQLITE_OK;
+  if (ok && v < 4) { /* a manual order inside a column: pos, a real number so that a card can go between two others. New tasks go last. */
+    ok = has_column(r, "pos") || sqlite3_exec(r->db, "ALTER TABLE tasks ADD COLUMN pos REAL NOT NULL DEFAULT 0", NULL, NULL, NULL) == SQLITE_OK;
+    ok = ok && sqlite3_exec(r->db, "UPDATE tasks SET pos = id * 1024.0 WHERE pos = 0", NULL, NULL, NULL) == SQLITE_OK;
+    ok = ok && sqlite3_exec(r->db, "CREATE TRIGGER IF NOT EXISTS pos_on_insert AFTER INSERT ON tasks BEGIN"
+                            " UPDATE tasks SET pos = (SELECT COALESCE(MAX(pos), 0) + 1024 FROM tasks WHERE id <> NEW.id) WHERE id = NEW.id; END", NULL, NULL, NULL) == SQLITE_OK;
+  }
+  ok = ok && sqlite3_exec(r->db, "PRAGMA user_version = 4", NULL, NULL, NULL) == SQLITE_OK;
   sqlite3_exec(r->db, ok ? "COMMIT" : "ROLLBACK", NULL, NULL, NULL);
   return ok;
 }
@@ -549,11 +558,11 @@ static int cmd_ls(Run *r, int argc, const char *const *argv, bool only_next) {
   sweep(r);
   const char *sql = only_next
     ? "SELECT t.id, t.title, t.status, t.claim_host, t.claim_pane, t.last_seen, t.claimed_at, " OPEN_BLOCKERS " FROM tasks t"
-      " WHERE t.status='ready' AND t.claim_host IS NULL AND " OPEN_BLOCKERS "=0 ORDER BY t.prio DESC, t.id LIMIT 3"
+      " WHERE t.status='ready' AND t.claim_host IS NULL AND " OPEN_BLOCKERS "=0 ORDER BY t.prio DESC, t.pos, t.id LIMIT 3"
     : all
     ? "SELECT t.id, t.title, t.status, t.claim_host, t.claim_pane, t.last_seen, t.claimed_at, " OPEN_BLOCKERS " FROM tasks t ORDER BY t.id"
     : "SELECT t.id, t.title, t.status, t.claim_host, t.claim_pane, t.last_seen, t.claimed_at, " OPEN_BLOCKERS " FROM tasks t"
-      " WHERE t.status<>'done' ORDER BY CASE t.status WHEN 'doing' THEN 0 WHEN 'ready' THEN 1 ELSE 2 END, t.prio DESC, t.id";
+      " WHERE t.status<>'done' ORDER BY CASE t.status WHEN 'doing' THEN 0 WHEN 'ready' THEN 1 ELSE 2 END, (t.status='ready' AND " OPEN_BLOCKERS " > 0), t.prio DESC, t.pos, t.id";
   sqlite3_stmt *st = prep(r, sql, "");
   if (!st) return fail(r, LB_FAILED, "the task log could not be read: %s", sqlite3_errmsg(r->db));
   int n = 0;
@@ -619,7 +628,7 @@ static int cmd_show(Run *r, int argc, const char *const *argv) {
       cur_sumfid = sqlite3_column_int64(cs, 1);
       /* Only findings and checkpoints are "just news". Anything else done to the task since (edited, taken over, finished,
        * reopened, released, ...) could change what the agent must do, so it gets the short read again. */
-      if (scalar(r, "SELECT COUNT(*) FROM events WHERE task=? AND id>? AND kind NOT IN('note','checkpoint')", "ii", id, sqlite3_column_int64(cs, 2)) != 0) delta = false;
+      if (scalar(r, "SELECT COUNT(*) FROM events WHERE task=? AND id>? AND kind NOT IN('note','checkpoint','moved')", "ii", id, sqlite3_column_int64(cs, 2)) != 0) delta = false;
     }
     sqlite3_finalize(cs);
   }
@@ -686,6 +695,104 @@ static int cmd_show(Run *r, int argc, const char *const *argv) {
     exec(r, "INSERT OR REPLACE INTO reads(host, pane, task, fid, sumfid, status, ev) VALUES(?,?,?,?,?,?,?)", "siiiisi",
          r->env->who_host, (int64_t)r->env->who_pane, id, mark_fid, summary_fid, status_now, mark_ev);
   return LB_OK;
+}
+
+/* Reordering. A column is the tasks with one status. Their order is priority, then `pos`, then number; a card dropped between two
+ * others gets a pos between theirs (and their priority, so that the drop is not undone by a higher one). Positions are reals:
+ * when two neighbours get too close the whole column is numbered again, which keeps the order. */
+#define MOVE_MAX 4096
+typedef struct { int64_t id; int64_t prio; double pos; } Slot;
+
+static int cmd_move(Run *r, int argc, const char *const *argv) {
+  const char *usage = "usage: lb move N --before M | --after M | --top | --bottom";
+  int64_t id = 0, anchor = 0;
+  int mode = 0; /* 1 before, 2 after, 3 top, 4 bottom */
+  for (int i = 0; i < argc; i++) {
+    if (!strcmp(argv[i], "--top") && !mode) mode = 3;
+    else if (!strcmp(argv[i], "--bottom") && !mode) mode = 4;
+    else if ((!strcmp(argv[i], "--before") || !strcmp(argv[i], "--after")) && !mode && i + 1 < argc && parse_id(argv[i + 1], &anchor)) {
+      mode = !strcmp(argv[i], "--before") ? 1 : 2;
+      i++;
+    } else if (!id && parse_id(argv[i], &id)) continue;
+    else return fail(r, LB_USAGE, "%s", usage);
+  }
+  if (!id || !mode) return fail(r, LB_USAGE, "%s", usage);
+  if (id == anchor) return fail(r, LB_USAGE, "#%lld cannot go before or after itself", (long long)id);
+  if (!begin(r)) return busy(r);
+  static Slot col[MOVE_MAX];
+  int n = 0, rc = LB_OK;
+  char status[16] = "";
+  int64_t own_prio = 0;
+  sqlite3_stmt *st = prep(r, "SELECT status, prio FROM tasks WHERE id=?", "i", id);
+  if (!st || sqlite3_step(st) != SQLITE_ROW) rc = fail(r, LB_NO_TASK, "no task #%lld", (long long)id);
+  else {
+    snprintf(status, sizeof status, "%s", (const char *)sqlite3_column_text(st, 0));
+    own_prio = sqlite3_column_int64(st, 1);
+  }
+  sqlite3_finalize(st);
+  if (rc == LB_OK && !strcmp(status, "done")) rc = fail(r, LB_REFUSED, "#%lld is done: finished tasks are ordered by when they finished", (long long)id);
+  if (rc == LB_OK) { /* the column without the task itself */
+    if (scalar(r, "SELECT COUNT(*) FROM tasks WHERE status=?", "s", status) > MOVE_MAX)
+      rc = fail(r, LB_REFUSED, "more than %d tasks are %s: too many to order by hand", MOVE_MAX, status);
+  }
+  if (rc == LB_OK) {
+    /* tasks that wait for others are a group of their own, as on the board: only the same group is the neighbourhood */
+    st = prep(r, "SELECT t.id, t.prio, t.pos FROM tasks t WHERE t.status=? AND t.id<>? AND (" OPEN_BLOCKERS " > 0) = (SELECT COUNT(*) FROM deps d JOIN tasks b ON b.id=d.blocker WHERE d.task=? AND b.status<>'done') > 0"
+                   " ORDER BY t.prio DESC, t.pos, t.id", "sii", status, id, id);
+    while (st && sqlite3_step(st) == SQLITE_ROW && n < MOVE_MAX) {
+      col[n].id = sqlite3_column_int64(st, 0);
+      col[n].prio = sqlite3_column_int64(st, 1);
+      col[n].pos = sqlite3_column_double(st, 2);
+      n++;
+    }
+    sqlite3_finalize(st);
+  }
+  int at = 0; /* the task goes in front of col[at] */
+  if (rc == LB_OK) {
+    if (mode == 3) at = 0;
+    else if (mode == 4) at = n;
+    else {
+      int a = -1;
+      for (int i = 0; i < n; i++) if (col[i].id == anchor) a = i;
+      if (a < 0) rc = fail(r, LB_REFUSED, "#%lld is not in the same column as #%lld (%s)", (long long)anchor, (long long)id, status);
+      else at = mode == 1 ? a : a + 1;
+    }
+  }
+  if (rc == LB_OK) {
+    for (int attempt = 0; attempt < 2; attempt++) {
+      const Slot *p = at > 0 ? &col[at - 1] : NULL, *q = at < n ? &col[at] : NULL;
+      /* the priority of the side the card was dropped on: before M, M's; after M, M's; the top and the bottom, the end's */
+      int64_t prio = (mode == 1 || mode == 3) ? (q ? q->prio : p ? p->prio : own_prio) : (p ? p->prio : q ? q->prio : own_prio);
+      bool lo = p && p->prio == prio, hi = q && q->prio == prio;
+      double pos = lo && hi ? (p->pos + q->pos) / 2 : lo ? p->pos + 1024 : hi ? q->pos - 1024 : 1024;
+      if (lo && hi && !(q->pos - p->pos > 1e-6)) { /* too close to split again: number the column afresh, then look again */
+        for (int i = 0; i < n; i++) {
+          col[i].pos = (i + 1) * 1024.0;
+          if (!exec(r, "UPDATE tasks SET pos=? WHERE id=?", "di", col[i].pos, col[i].id)) rc = fail(r, LB_FAILED, "could not move: %s", sqlite3_errmsg(r->db));
+        }
+        if (rc != LB_OK) break;
+        continue;
+      }
+      if (exec(r, "UPDATE tasks SET prio=?, pos=?, updated=? WHERE id=?", "idii", prio, pos, now_s(r), id)) {
+        char what[40];
+        snprintf(what, sizeof what, "%s", mode == 3 ? "to the top" : mode == 4 ? "to the bottom" : mode == 1 ? "before" : "after");
+        if (anchor) {
+          char ev[64];
+          snprintf(ev, sizeof ev, "%s #%lld", what, (long long)anchor);
+          event(r, id, "moved", ev);
+          put(&r->out, "#%lld moved %s #%lld\n", (long long)id, what, (long long)anchor);
+        } else {
+          event(r, id, "moved", what);
+          put(&r->out, "#%lld moved %s\n", (long long)id, what);
+        }
+      } else {
+        rc = fail(r, LB_FAILED, "could not move: %s", sqlite3_errmsg(r->db));
+      }
+      break;
+    }
+  }
+  end_txn(r, rc == LB_OK);
+  return rc;
 }
 
 /* What happened since a change number. Cheap on purpose: no liveness check, nothing written. A surface keeps the number it was
@@ -1189,6 +1296,7 @@ static const char help_text[] =
     "  lb run N [--agent NAME]        claim it and start the agent here (lb agents lists them)\n"
     "  lb ready N | lb propose N      move a task that nobody has claimed\n"
     "  lb reopen N                    a finished task comes back as ready\n"
+    "  lb move N --before M | --after M | --top | --bottom   put a task where you want it inside its column\n"
     "  lb edit N --title|--brief|--accept T | --prio N\n"
     "  lb skill                       text for an agent's CLAUDE.md\n"
     "  lb hooks [--wsl]               the Claude Code hooks that keep the tab and the heartbeat up to date\n"
@@ -1228,6 +1336,7 @@ int lb_run(int argc, const char *const *argv, const LbEnv *env, FILE *out, FILE 
   else if (!strcmp(cmd, "next")) rc = cmd_ls(&r, ac, av, true);
   else if (!strcmp(cmd, "show")) rc = cmd_show(&r, ac, av);
   else if (!strcmp(cmd, "changes")) rc = cmd_changes(&r, ac, av);
+  else if (!strcmp(cmd, "move")) rc = cmd_move(&r, ac, av);
   else if (!strcmp(cmd, "start")) rc = cmd_start(&r, ac, av);
   else if (!strcmp(cmd, "check")) rc = cmd_check(&r, ac, av);
   else if (!strcmp(cmd, "import")) rc = cmd_import(&r, ac, av);

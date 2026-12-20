@@ -296,6 +296,77 @@ static void test_findings(void) {
   CHECK(PANE("1", HOST_A, 1, line) == LB_USAGE && said("most is 4000"));
 }
 
+/* Where a task stands inside its column: priority, then the manual order, then the number. */
+static int order_of(const char *status, int64_t *ids, int cap) {
+  /* ids in the order `ls --all` prints them for one status */
+  int n = 0;
+  PERSON("ls");
+  for (char *p = out; *p && n < cap; ) {
+    char *eol = strchr(p, '\n');
+    if (!eol) break;
+    if (*p == '#') {
+      char *sp = strchr(p, ' ');
+      if (sp && !strncmp(sp + 1, status, strlen(status))) ids[n++] = atoll(p + 1);
+    }
+    p = eol + 1;
+  }
+  return n;
+}
+
+static void test_move(void) {
+  wipe();
+  berth(0, "1", HOST_A, 2);
+  for (int i = 1; i <= 5; i++) {
+    char line[64];
+    snprintf(line, sizeof line, "add T%d --ready", i);
+    PERSON(line);
+  }
+  int64_t o[8];
+  CHECK(order_of("ready", o, 8) == 5 && o[0] == 1 && o[4] == 5); /* new tasks go last: the order is the numbers */
+  CHECK(PERSON("move 5 --top") == LB_OK && has("#5 moved to the top"));
+  CHECK(order_of("ready", o, 8) == 5 && o[0] == 5 && o[1] == 1 && o[4] == 4);
+  CHECK(PERSON("move 5 --bottom") == LB_OK && order_of("ready", o, 8) == 5 && o[4] == 5 && o[0] == 1);
+  CHECK(PERSON("move 4 --before 2") == LB_OK && has("#4 moved before #2"));
+  CHECK(order_of("ready", o, 8) == 5 && o[0] == 1 && o[1] == 4 && o[2] == 2 && o[3] == 3 && o[4] == 5);
+  CHECK(PERSON("move 1 --after 3") == LB_OK && order_of("ready", o, 8) == 5 && o[0] == 4 && o[1] == 2 && o[2] == 3 && o[3] == 1 && o[4] == 5);
+  CHECK(PERSON("next") == LB_OK && strstr(out, "#4") == out); /* `next` follows the order too */
+  /* a card dropped among tasks of another priority takes theirs, so the drop stays where it was put */
+  PERSON("edit 2 --prio 9");
+  CHECK(order_of("ready", o, 8) == 5 && o[0] == 2);
+  CHECK(PERSON("move 5 --top") == LB_OK && order_of("ready", o, 8) == 5 && o[0] == 5 && o[1] == 2);
+  /* refusals */
+  CHECK(PERSON("move 1 --before 1") == LB_USAGE);
+  CHECK(PERSON("move 1") == LB_USAGE && PERSON("move 1 --before") == LB_USAGE && PERSON("move 1 --top --bottom") == LB_USAGE);
+  CHECK(PERSON("move 99 --top") == LB_NO_TASK);
+  PERSON("add Idea");
+  CHECK(PERSON("move 6 --before 1") == LB_REFUSED && said("not in the same column")); /* an idea is not among the ready */
+  PANE("1", HOST_A, 1, "start 3");
+  PANE("1", HOST_A, 1, "done fine");
+  CHECK(PERSON("move 3 --top") == LB_REFUSED && said("is done"));
+  /* tasks that wait for others are their own group, like on the board: they sort after the ones that can start, and a drop does not cross over */
+  wipe();
+  berth(0, "1", HOST_A, 1);
+  PERSON("add A --ready"); PERSON("add B --ready"); PERSON("add W1 --ready --after 1"); PERSON("add W2 --ready --after 1");
+  CHECK(PERSON("move 1 --after 3") == LB_REFUSED && said("not in the same column"));
+  CHECK(PERSON("move 4 --top") == LB_OK && order_of("ready", o, 8) == 4 && o[0] == 1 && o[1] == 2 && o[2] == 4 && o[3] == 3);
+  CHECK(PERSON("move 2 --top") == LB_OK && order_of("ready", o, 8) == 4 && o[0] == 2 && o[1] == 1 && o[2] == 4);
+  /* many drops in one spot: the positions run out of room and the column is numbered afresh, the order stays */
+  wipe();
+  berth(0, "1", HOST_A, 1);
+  PERSON("add A --ready"); PERSON("add B --ready"); PERSON("add C --ready");
+  for (int i = 0; i < 80; i++) {
+    char line[64];
+    snprintf(line, sizeof line, "add N%d --ready", i);
+    PERSON(line);
+    snprintf(line, sizeof line, "move %d --before 2", 4 + i); /* each new one goes between #1 and #2, closer every time */
+    CHECK(PERSON(line) == LB_OK);
+  }
+  PERSON("ls");
+  /* every drop went right before #2, so the later it was dropped the closer to #2: #1, then #4 (first), ..., #83 (last), #2, #3 */
+  const char *a1 = strstr(out, "#1 "), *a4 = strstr(out, "#4 "), *a82 = strstr(out, "#82 "), *a83 = strstr(out, "#83 "), *a2 = strstr(out, "#2 "), *a3 = strstr(out, "#3 ");
+  CHECK(a1 && a4 && a82 && a83 && a2 && a3 && a1 < a4 && a4 < a82 && a82 < a83 && a83 < a2 && a2 < a3);
+}
+
 /* Coming back to a task: only what is new, and a feed of changes by number. Both have token budgets. */
 static void test_new_and_changes(void) {
   wipe();
@@ -495,6 +566,7 @@ int main(void) {
   test_sessions();
   test_findings();
   test_new_and_changes();
+  test_move();
   test_races_and_edges();
   test_tab();
   test_hooks();

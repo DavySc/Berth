@@ -36,16 +36,16 @@ int board_load(const char *db, BoardTask *out, int cap) {
   int n = 0;
   sqlite3_stmt *st = NULL;
   const char *check = "COALESCE(t.check_state,0)";
-  const char *open_sql =
-        " FROM tasks t WHERE t.status<>'done' ORDER BY CASE"
-        " WHEN t.status='doing' THEN 0 WHEN t.status='ready' AND " BLOCKERS "=0 THEN 1 WHEN t.status='ready' THEN 2 ELSE 3 END,"
-        " t.prio DESC, t.id";
-  char sql[1200];
-  snprintf(sql, sizeof sql, "SELECT " COLUMNS_WITH("%s") "%s", check, open_sql);
-  if (sqlite3_prepare_v2(h, sql, -1, &st, NULL) != SQLITE_OK) {
-    check = "0";
-    snprintf(sql, sizeof sql, "SELECT " COLUMNS_WITH("%s") "%s", check, open_sql);
-    if (sqlite3_prepare_v2(h, sql, -1, &st, NULL) != SQLITE_OK) {
+  char sql[1300];
+  const char *pos = "t.pos,";
+  for (int attempt = 0;; attempt++) { /* newest log first; a log lb has not opened since is older */
+    snprintf(sql, sizeof sql, "SELECT " COLUMNS_WITH("%s") " FROM tasks t WHERE t.status<>'done' ORDER BY CASE"
+             " WHEN t.status='doing' THEN 0 WHEN t.status='ready' AND " BLOCKERS "=0 THEN 1 WHEN t.status='ready' THEN 2 ELSE 3 END,"
+             " t.prio DESC, %s t.id", check, pos);
+    if (sqlite3_prepare_v2(h, sql, -1, &st, NULL) == SQLITE_OK) break;
+    if (attempt == 0) pos = "";
+    else if (attempt == 1) check = "0";
+    else {
       sqlite3_close(h);
       return -1;
     }
