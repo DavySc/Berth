@@ -18,7 +18,7 @@ main{flex:1;display:grid;grid-template-columns:repeat(4,1fr);gap:12px;padding:12
 .cards{padding:0 8px 8px;overflow:auto;display:flex;flex-direction:column;gap:6px;flex:1}
 .card{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:8px 10px;cursor:grab;transition:transform .12s,opacity .12s,border-color .12s}
 .card:hover{border-color:var(--dim)}.card.sel{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent)}
-.card.pending{opacity:.6}.card.drag{opacity:.35}.card.waiting{opacity:.55}
+.card{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}.ghost{position:fixed;z-index:50;pointer-events:none;width:78vw;max-width:320px;opacity:.95;transform:rotate(2deg) scale(1.03);box-shadow:0 12px 30px #0007;margin:0}.card.pending{opacity:.6}.card.drag{opacity:.35}.card.waiting{opacity:.55}
 .card .t{display:flex;gap:8px;align-items:baseline}.card .id{color:var(--dim);font:12px ui-monospace,monospace}
 .card .m{display:flex;gap:8px;margin-top:4px;color:var(--dim);font-size:12px;align-items:center}
 .dot{width:8px;height:8px;border-radius:50%;background:var(--dim);display:inline-block}
@@ -43,6 +43,7 @@ footer .msg{flex:1}footer .err{color:var(--bad)}
  button.k{min-height:40px;padding:6px 12px}
  main{display:flex;overflow-x:auto;scroll-snap-type:x mandatory;gap:10px;padding:10px 12px;-webkit-overflow-scrolling:touch}
  .col{flex:0 0 84vw;scroll-snap-align:center}
+ main.dragging{scroll-snap-type:none}
  .card{padding:12px;cursor:pointer;touch-action:manipulation}.card .m{font-size:13px}
  footer{padding:8px 12px calc(8px + env(safe-area-inset-bottom));flex-wrap:wrap;gap:4px 12px}
  #drawer{left:0;right:0;top:auto;width:auto;max-height:75dvh;border-left:0;border-top:1px solid var(--line);border-radius:14px 14px 0 0;transform:translateY(105%);padding-bottom:calc(16px + env(safe-area-inset-bottom))}
@@ -98,12 +99,31 @@ function render(){const b=document.getElementById("board");b.innerHTML="";
    c.className="card"+(t.id===sel?" sel":"")+(pending.has(t.id)?" pending":"")+(t.waiting?" waiting":"");c.draggable=true;c.dataset.id=t.id;
    const dot=t.state==="done"?"done":quiet(t)?"quiet":t.state==="doing"?"working":"";
    c.innerHTML=`<div class="t"><span class="id">#${t.id}</span><span>${t.title}</span></div><div class="m">${dot?`<span class="dot ${dot}"></span>`:""}${t.agent?`<span class="tag">${t.agent}</span>`:""}${t.waiting?`<span>waits for #${t.waiting}</span>`:""}${quiet(t)?"<span>quiet 30m+</span>":""}</div>`;
-   const touch=matchMedia("(pointer:coarse)");c.onclick=()=>{sel=t.id;if(touch.matches)openDrawer(t.id);else render()};c.ondblclick=()=>openDrawer(t.id);
-   c.ondragstart=e=>{e.dataTransfer.setData("t",t.id);c.classList.add("drag")};c.ondragend=()=>c.classList.remove("drag");box.appendChild(c)}
+   const touch=matchMedia("(pointer:coarse)");c.onclick=()=>{if(Date.now()-noClick<400)return;sel=t.id;if(touch.matches)openDrawer(t.id);else render()};c.ondblclick=()=>openDrawer(t.id);
+   c.onpointerdown=e=>{if(e.pointerType!=="mouse"){c.draggable=false;press(e,t,c)}};c.oncontextmenu=e=>{if(touch.matches)e.preventDefault()};c.ondragstart=e=>{e.dataTransfer.setData("t",t.id);c.classList.add("drag")};c.ondragend=()=>c.classList.remove("drag");box.appendChild(c)}
   col.ondragover=e=>{e.preventDefault();col.classList.add("over")};col.ondragleave=()=>col.classList.remove("over");
   col.ondrop=e=>{e.preventDefault();col.classList.remove("over");move(+e.dataTransfer.getData("t"),k)};b.appendChild(col)}
  document.getElementById("count").textContent=tasks.filter(t=>t.state==="ready"&&!t.waiting).length+" can start";
  document.getElementById("chg").textContent="change #"+change;}
+// ---- touch drag: long-press picks a card up, drag across columns (the strip scrolls at the edges), release to drop ----
+let pr=null,dr=null,lastX=0,lastY=0,noClick=0;
+function press(e,t,c){if(pr||dr)return;pr={id:t.id,x:e.clientX,y:e.clientY,el:c,timer:setTimeout(()=>pickUp(),350)}}
+function pickUp(){if(!pr)return;const c=pr.el,r=c.getBoundingClientRect(),g=c.cloneNode(true);g.classList.add("ghost");g.classList.remove("sel");
+ dr={id:pr.id,g,dx:pr.x-r.left,dy:pr.y-r.top};lastX=pr.x;lastY=pr.y;pr=null;c.classList.add("drag");document.getElementById("board").classList.add("dragging");document.body.appendChild(g);place();try{navigator.vibrate&&navigator.vibrate(15)}catch(_){}
+ requestAnimationFrame(auto)}
+function place(){dr.g.style.left=(lastX-dr.dx)+"px";dr.g.style.top=(lastY-dr.dy)+"px";
+ const el=document.elementFromPoint(lastX,lastY),col=el&&el.closest(".col");document.querySelectorAll(".col.over").forEach(x=>x.classList.remove("over"));if(col)col.classList.add("over")}
+function auto(){if(!dr)return;const m=document.getElementById("board"),w=innerWidth;
+ if(lastX<56)m.scrollLeft-=10;else if(lastX>w-56)m.scrollLeft+=10;
+ const box=document.elementFromPoint(lastX,lastY),cards=box&&box.closest(".cards");if(cards){const r=cards.getBoundingClientRect();if(lastY<r.top+40)cards.scrollTop-=10;else if(lastY>r.bottom-40)cards.scrollTop+=10}
+ place();requestAnimationFrame(auto)}
+function endPress(drop){if(pr){clearTimeout(pr.timer);pr=null}
+ if(dr){const d=dr;dr=null;d.g.remove();document.getElementById("board").classList.remove("dragging");const el=document.elementFromPoint(lastX,lastY),col=el&&el.closest(".col");
+  document.querySelectorAll(".col.over").forEach(x=>x.classList.remove("over"));noClick=Date.now();
+  if(drop&&col)move(d.id,col.dataset.k);else render()}}
+addEventListener("pointermove",e=>{lastX=e.clientX;lastY=e.clientY;if(pr&&Math.hypot(e.clientX-pr.x,e.clientY-pr.y)>8){clearTimeout(pr.timer);pr=null}});
+addEventListener("pointerup",()=>endPress(true));addEventListener("pointercancel",()=>endPress(false));
+addEventListener("touchmove",e=>{if(dr)e.preventDefault()},{passive:false});
 // ---- details drawer; shows what each read tier would cost an agent ----
 let tier="brief";
 const tok=s=>Math.ceil(s.length/4);
@@ -145,6 +165,6 @@ addEventListener("keydown",e=>{
  render()});
 // ---- simulated agents + the change feed: surfaces ask "changes since N", not "everything" ----
 let seen=0;setInterval(()=>{const t=tasks.find(x=>x.id===57);if(t&&t.state==="doing"){commit(()=>{t.last=Date.now();t.findings.push("step "+(t.findings.length+1)+" done")},57)}
- const d=log.filter(c=>c.n>seen);if(d.length){seen=change;render()}},2500);
+ const d=log.filter(c=>c.n>seen);if(d.length&&!dr){seen=change;render()}},2500);
 render();
 </script></body></html>
