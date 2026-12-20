@@ -183,7 +183,7 @@ static void test_board_and_migration(void) {
   PANE("start 1");
   exit_for_build = 1; said = "x";
   PANE("done y");
-  BoardTask t[BOARD_MAX];
+  static BoardTask t[BOARD_MAX]; /* static: the frame would pass 27 KB (analyzer C6262) */
   int n = board_load(db, t, BOARD_MAX);
   CHECK(n == 2 && t[0].check == 2 && t[0].id == 1);
   wchar_t sub[96];

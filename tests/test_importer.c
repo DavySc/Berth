@@ -70,6 +70,7 @@ static void test_read(void) {
   /* empty body, long body */
   CHECK(import_read(&s, "{\"title\":\"t\",\"body\":\"\"}", &im, why, sizeof why) && strstr(im.brief, "Imported from"));
   char *big = malloc(30000);
+  if (!big) { failures++; return; }
   strcpy(big, "{\"title\":\"t\",\"body\":\"");
   size_t k = strlen(big);
   for (int i = 0; i < 10000; i++) big[k++] = i % 7 == 0 ? '\xC3' : 'a', big[k++] = i % 7 == 0 ? '\xA9' : 'b';

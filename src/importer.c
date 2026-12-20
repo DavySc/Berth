@@ -320,7 +320,8 @@ bool import_read(const Source *s, const char *json, Imported *out, char *why, si
     ok = f && string_value(member(f, "System.Title"), out->title, sizeof out->title);
     if (ok && member(f, "System.Description")) string_value(member(f, "System.Description"), body, sizeof body);
     if (ok && !body[0] && member(f, "Microsoft.VSTS.TCM.ReproSteps")) string_value(member(f, "Microsoft.VSTS.TCM.ReproSteps"), body, sizeof body); /* a Bug keeps its text there */
-    char ac[IMPORT_TEXT * 4] = "";
+    static char ac[IMPORT_TEXT * 4]; /* static: the frame would pass 20 KB (analyzer C6262) */
+    ac[0] = 0;
     if (ok && member(f, "Microsoft.VSTS.Common.AcceptanceCriteria") &&
         string_value(member(f, "Microsoft.VSTS.Common.AcceptanceCriteria"), ac, sizeof ac)) {
       import_html_text(ac, out->accept, sizeof out->accept);
@@ -364,7 +365,7 @@ bool import_read(const Source *s, const char *json, Imported *out, char *why, si
   memcpy(out->brief + k, tail, sizeof tail);
   /* the criteria are the issue's too */
   if (out->accept[0]) {
-    char marked[IMPORT_TEXT + 1];
+    static char marked[IMPORT_TEXT + 1];
     snprintf(marked, sizeof marked, "(written in the issue) %s", out->accept);
     cut_utf8(marked, IMPORT_TEXT);
     trim_partial(marked);
