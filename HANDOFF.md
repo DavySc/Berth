@@ -24,7 +24,7 @@ NEXT STEP: see "Open work" below; then item 3.
 
 ## Open work (update this list)
 - PR 24 (`fix/panes-path`) merged: Berth's folder first on panes' PATH, importer.c linked into berth.exe, analyzer fixes. Tested with mingw+Wine (test_lb, importer, checks, board pass; PATH logic run in a harness). The MSVC `/W4 /WX` build and a real pane have NOT run.
-- Reordering in `lb`: `lb move N --before/--after M|--top|--bottom`, `pos` (log version 4), board.c reads it. Landed with this update. NEXT: the board's drag polish (insertion line, lift, call `lb move` on drop) in `boardwin.c`/`frame.c`, which needs a real window to look at.
+- Reordering in `lb`: `lb move N --before/--after M|--top|--bottom`, `pos` (log version 4), board.c reads it. Landed with this update. Also landed: `lb do`, `done` records git's change count, `hooks.txt` (see design/tasks.md). NEXT: the board's drag polish (insertion line, lift, call `lb move` on drop) in `boardwin.c`/`frame.c`, which needs a real window to look at.
 
 ## Rules (Davy's)
 - One PR per step. Merge yourself after an Opus review (Agent with model opus, give it the diff and ask for real bugs only) plus tests. Davy accepts Wine/mingw testing instead of his Windows machine ("alien"); the alien is only for critical paths and for what cannot run elsewhere (MSVC `/W4 /WX`, `build.bat` links, real window/GPU/ConPTY).
@@ -44,7 +44,10 @@ Run `build.bat check` first (MSVC `/W4 /WX`, links, all tests). Then by hand:
 2. `lb add "x" --ready`, `lb start 1` in a pane: the tab shows `#1 x` (OSC 7501); `lb hooks` output works with Claude Code.
 3. Ctrl+Shift+K: the board looks right; drag a card between columns and onto a tab; Enter starts an agent in a new tab; N adds an idea; paste an issue link imports it.
 4. `lb done` runs `checks.txt` checks and refuses on failure.
-5. (Add here for each new step: what to click, what to expect.)
+5. In a pane inside a git repo: `lb do "try it"`, edit a file, `lb done ok`, then `lb show --all`: a `changes: N files changed...` finding is there. In a WSL folder too (untested).
+6. Put `done = cmd /c echo {task} >> %TEMP%\hook.txt` in `%LOCALAPPDATA%\Berth\hooks.txt`, finish a task: the file gets a line. (Check the quoting of `>>`; if it fails, use a .cmd file.)
+7. `lb move 3 --top` then open the board: the card order matches `lb ls`.
+8. (Add here for each new step: what to click, what to expect.)
 
 ## Not verified anywhere yet
 Board look and drag on screen; MSVC strict build of lb files and the board; `build.bat` link of board.c + sqlite3.obj; CONOUT$/WSL tty bytes reaching Berth; real Android keyboard on the web prototype.

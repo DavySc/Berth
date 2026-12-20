@@ -156,6 +156,17 @@ is numbered afresh (spacing 1024), which keeps the order, so only one row change
 `board.c` reads `pos` when the log has it and falls back for older logs. The window does not use it yet: the drag polish (insertion line,
 lift, `lb move` on drop) is the next step in `boardwin.c`/`frame.c`.
 
+## Short tasks, facts and hooks
+
+- `lb do TITLE [--brief T] [--accept T] [--check NAMES] [--prio N]`: makes the task ready and starts it in this pane in one command (no brief to write and
+  read back). It refuses before making anything if the pane is already on a task. End it with `lb done RESULT` as usual.
+- `lb done` (by the pane that holds the task) runs `git diff --shortstat HEAD` in the pane's folder, through the same runner as checks, and
+  records `changes: 3 files changed, 40 insertions(+), 2 deletions(-)` as a finding. Git's count line only, never a file name; nothing if
+  git or a repository is missing; plain ASCII only. No model writes it. In a WSL folder this runs Windows git on a UNC path: untested.
+- `hooks.txt` (beside the log, `LB_HOOKS` outside panes only, same format and parser as `checks.txt`): `start = program args {task}`, `done = ...`,
+  `release = ...`. Run after the change is in the log, 15 s at most, output dropped; a failing hook prints one line (`hook done failed`) and changes
+  nothing. Person-owned file: agents cannot point `lb` at another one (the file is in the user's profile, like agents.txt and checks.txt).
+
 ## Not done yet
 
 - A "can start" count in the status bar; starting an agent (not just a shell) from the board.

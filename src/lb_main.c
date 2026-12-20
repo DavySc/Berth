@@ -153,6 +153,7 @@ typedef struct { wchar_t app[MAX_PATH], line[8192]; } Command;
 
 static bool has_sep(const wchar_t *s) { return wcspbrk(s, L"\\/:") != NULL; }
 
+static bool g_quiet; /* set while lb runs git or a hook for itself */
 static bool build_command(const char *const *argv, int argc, Command *c) {
   static wchar_t rest[8192]; /* static: the stack frame would pass 16 KB (analyzer C6262); lb is one thread */
   wchar_t prog[1024], found[MAX_PATH];
@@ -188,6 +189,7 @@ static bool build_command(const char *const *argv, int argc, Command *c) {
       ok = got && got < MAX_PATH;
     }
   }
+  if (!ok && g_quiet) return false; /* git or a hook that is not there: the caller says what that means */
   if (!ok) {
     fprintf(stderr, "lb: %s is not on the PATH (for an agent, `lb agents` shows its command and agents.txt holds it)\n", argv[0]);
     return false;
@@ -360,6 +362,15 @@ static int fetch_remote(void *ctx, const char *const *argv, int argc, char *out,
   return run_captured(argv, argc, out, cap, 30000, false);
 }
 
+/* What lb runs for itself (git for the facts, the person's hooks): nothing it says on stderr is kept, and a missing program is no message. */
+static int run_quiet_here(void *ctx, const char *const *argv, int argc, char *out, size_t cap, unsigned timeout_s) {
+  (void)ctx;
+  g_quiet = true;
+  int code = run_captured(argv, argc, out, cap, (ULONGLONG)timeout_s * 1000, false);
+  g_quiet = false;
+  return code;
+}
+
 /* A check runs where lb was run, in the pane's folder, with the pane's environment. */
 static int run_check_here(void *ctx, const char *const *argv, int argc, char *out, size_t cap, unsigned timeout_s) {
   (void)ctx;
@@ -406,7 +417,16 @@ int wmain(int argc, wchar_t **wargv) {
     if (cut && (size_t)(cut - checks) + 12 < sizeof checks) strcpy(cut + 1, "checks.txt");
     else checks[0] = 0;
   }
-  LbEnv env = { .db = db, .live = ask_berth, .emit = emit_to_pane, .agents = agents[0] ? agents : NULL, .launch = launch_agent, .prepare = prepare_agent, .fetch = fetch_remote, .run_check = run_check_here, .checks = checks[0] ? checks : NULL };
+  char hooks[1100];
+  if (!in_pane) env_text(L"LB_HOOKS", hooks, sizeof hooks);
+  else hooks[0] = 0;
+  if (!hooks[0]) { /* hooks.txt beside the log */
+    snprintf(hooks, sizeof hooks, "%s", db);
+    char *cut = strrchr(hooks, '\\');
+    if (cut && (size_t)(cut - hooks) + 12 < sizeof hooks) strcpy(cut + 1, "hooks.txt");
+    else hooks[0] = 0;
+  }
+  LbEnv env = { .db = db, .live = ask_berth, .emit = emit_to_pane, .agents = agents[0] ? agents : NULL, .launch = launch_agent, .prepare = prepare_agent, .fetch = fetch_remote, .run_check = run_check_here, .run_quiet = run_quiet_here, .checks = checks[0] ? checks : NULL, .hooks = hooks[0] ? hooks : NULL };
   env_text(L"" ENV_HOST, env.who_host, sizeof env.who_host);
   env_text(L"" ENV_SESSION, env.who_session, sizeof env.who_session);
   char pane[16];

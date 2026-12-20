@@ -49,6 +49,7 @@ typedef struct {
   Buf out;
   FILE *err;
   bool tokens; /* --tokens: say what the answer costs */
+  int64_t added; /* the task cmd_add made last */
   bool force;  /* --force: a person, not a pane, gives a claim back (the board's release) */
   bool no_check; /* --no-check: a person finishes a task without its checks */
   char launch_store[AGENT_ARGS][AGENT_EXPANDED];
@@ -295,6 +296,14 @@ static bool parse_id0(const char *s, int64_t *v) { /* like parse_id, but 0 is al
   return parse_id(s, v);
 }
 
+/* One integer from a query that takes a text and, if `fmt` says so, an integer after it (scalar() binds only integers). */
+static int64_t scalar_text(Run *r, const char *sql, const char *fmt, const char *text, int64_t n) {
+  sqlite3_stmt *st = prep(r, sql, fmt, text, n);
+  int64_t v = st && sqlite3_step(st) == SQLITE_ROW ? sqlite3_column_int64(st, 0) : -1;
+  sqlite3_finalize(st);
+  return v;
+}
+
 static const char *clip(const char *s, size_t max, char *tmp, size_t cap) {
   if (strlen(s) <= max) return s;
   snprintf(tmp, cap, "%.*s...", (int)max, s);
@@ -357,10 +366,10 @@ static bool mine(const Run *r, sqlite3_stmt *st, int host_col) {
 
 static bool person_here(const Run *r) { return !r->env->who_pane && !r->env->who_host[0] && !r->env->who_session[0]; }
 
-static int load_checks(Run *r, Agents *out) {
+static int load_set(Run *r, const char *path, Agents *out) {
   memset(out, 0, sizeof *out);
-  if (!r->env->checks) return LB_OK;
-  FILE *f = fopen(r->env->checks, "rb");
+  if (!path) return LB_OK;
+  FILE *f = fopen(path, "rb");
   if (!f) return LB_OK;
   static char text[AGENTS_FILE_MAX + 2]; /* one more than the most, to see that there is more */
   size_t n = fread(text, 1, sizeof text - 1, f);
@@ -369,8 +378,38 @@ static int load_checks(Run *r, Agents *out) {
   char why[160];
   int line = n > AGENTS_FILE_MAX ? 1 : agents_parse_set(text, out, why, sizeof why);
   if (n > AGENTS_FILE_MAX) snprintf(why, sizeof why, "the file is too big");
-  if (line) return fail(r, LB_FAILED, "%s, line %d: %s", r->env->checks, line, why);
+  if (line) return fail(r, LB_FAILED, "%s, line %d: %s", path, line, why);
   return LB_OK;
+}
+
+/* What lb runs for itself (git, hooks): the quiet runner if there is one. */
+static int run_internal(Run *r, const char *const *argv, int argc, char *out, size_t cap, unsigned timeout_s) {
+  if (r->env->run_quiet) return r->env->run_quiet(r->env->ctx, argv, argc, out, cap, timeout_s);
+  return r->env->run_check ? r->env->run_check(r->env->ctx, argv, argc, out, cap, timeout_s) : -1;
+}
+
+static int load_checks(Run *r, Agents *out) { return load_set(r, r->env->checks, out); }
+
+/* hooks.txt, the person's own file like checks.txt: `done = notify.cmd {task}`. The names are the moments (start, done, release);
+ * the command is run once the change is in the log, and what it does or says cannot change what happened. A hook that fails is
+ * reported in a line, nothing more. */
+static void fire_hook(Run *r, const char *moment, int64_t id) {
+  if (!r->env->hooks || (!r->env->run_quiet && !r->env->run_check)) return;
+  static Agents set;
+  if (load_set(r, r->env->hooks, &set) != LB_OK) return; /* the error line is already in r->err */
+  const Agent *h = agents_find(&set, moment);
+  if (!h) return;
+  static char store[AGENT_ARGS][AGENT_EXPANDED];
+  const char *argv[AGENT_ARGS];
+  int argc = agents_expand(h, id, store, argv);
+  if (argc < 0) {
+    put(&r->out, "hook %s: a word is too long\n", moment);
+    return;
+  }
+  char said[200];
+  said[0] = 0;
+  int code = run_internal(r, argv, argc, said, sizeof said - 1, 15);
+  if (code != 0) put(&r->out, "hook %s failed (%s)\n", moment, code < 0 ? "could not start" : "exit code not 0");
 }
 
 /* "build,tests": every name must be in checks.txt. Only a person sets them. */
@@ -539,6 +578,7 @@ static int cmd_add(Run *r, int argc, const char *const *argv) {
   bool ok = exec(r, "INSERT INTO tasks(title, brief, accept, status, prio, created, updated, checks) VALUES(?,?,?,?,?,?,?,?)", "ssssiiis", title, brief,
                  accept, ready ? "ready" : "proposed", prio, t, t, checks);
   int64_t id = (int64_t)sqlite3_last_insert_rowid(r->db);
+  r->added = id;
   for (int k = 0; ok && k < nafter; k++) ok = exec(r, "INSERT OR IGNORE INTO deps(task, blocker) VALUES(?,?)", "ii", id, after[k]);
   if (ok) event(r, id, "added", title);
   end_txn(r, ok);
@@ -732,7 +772,7 @@ static int cmd_move(Run *r, int argc, const char *const *argv) {
   sqlite3_finalize(st);
   if (rc == LB_OK && !strcmp(status, "done")) rc = fail(r, LB_REFUSED, "#%lld is done: finished tasks are ordered by when they finished", (long long)id);
   if (rc == LB_OK) { /* the column without the task itself */
-    if (scalar(r, "SELECT COUNT(*) FROM tasks WHERE status=?", "s", status) > MOVE_MAX)
+    if (scalar_text(r, "SELECT COUNT(*) FROM tasks WHERE status=?", "s", status, 0) > MOVE_MAX)
       rc = fail(r, LB_REFUSED, "more than %d tasks are %s: too many to order by hand", MOVE_MAX, status);
   }
   if (rc == LB_OK) {
@@ -792,6 +832,34 @@ static int cmd_move(Run *r, int argc, const char *const *argv) {
     }
   }
   end_txn(r, rc == LB_OK);
+  return rc;
+}
+
+/* A short task in one command: make it, take it, and get on with it. The pane is the one that runs it, so there is no brief to write
+ * and read back: the title is the task. The usual `lb done RESULT` ends it. */
+static int cmd_start(Run *r, int argc, const char *const *argv);
+static int cmd_do(Run *r, int argc, const char *const *argv) {
+  if (argc < 1) return fail(r, LB_USAGE, "usage: lb do TITLE [--brief T] [--accept T] [--prio N]");
+  if (!have_who(r)) return fail(r, LB_FAILED, "do claims the task for the pane you are in, and BERTH_HOST / BERTH_PANE are not set: run it inside a Berth pane, or use lb add");
+  const char *args[40];
+  int n = 0;
+  for (int i = 0; i < argc && n < 38; i++) {
+    if (!strcmp(argv[i], "--ready") || !strcmp(argv[i], "--after")) return fail(r, LB_USAGE, "do: %s makes no sense here (the task starts now)", argv[i]);
+    args[n++] = argv[i];
+  }
+  args[n++] = "--ready";
+  int64_t busy_on = scalar_text(r, "SELECT id FROM tasks WHERE claim_host=? AND claim_pane=?", "si", r->env->who_host, (int64_t)r->env->who_pane);
+  if (busy_on > 0) /* before anything is made, or a refused start would leave a task nobody asked for */
+    return fail(r, LB_REFUSED, "this pane is still on #%lld: `lb done` or `lb release` it first", (long long)busy_on);
+  r->added = 0;
+  int rc = cmd_add(r, n, args);
+  if (rc != LB_OK || !r->added) return rc ? rc : LB_FAILED;
+  r->out.n = 0; /* the line of `add` says nothing `start` will not */
+  char num[24];
+  snprintf(num, sizeof num, "%lld", (long long)r->added);
+  const char *sargs[1] = { num };
+  rc = cmd_start(r, 1, sargs);
+  if (rc != LB_OK) put(&r->out, "#%lld was made (ready) but not started: lb start %lld\n", (long long)r->added, (long long)r->added);
   return rc;
 }
 
@@ -897,11 +965,33 @@ static int cmd_start(Run *r, int argc, const char *const *argv) {
   }
   tell_tab(r, "working", "", id);
   put(&r->out, "#%lld is yours. Brief and findings: lb show\n", (long long)id);
+  fire_hook(r, "start", id);
   return LB_OK;
 }
 
 /* note, checkpoint, done, release: they all act on one task and may need its claim to be ours. */
 typedef enum { ACT_NOTE, ACT_CHECKPOINT, ACT_DONE, ACT_RELEASE } Act;
+
+/* What changed in the folder, from git itself: nothing a model has to write, and nothing it can get wrong. Quietly nothing if git or a
+ * repository is not there. The text is git's own count line, never a file name. */
+static void capture_facts(Run *r, char *out, size_t cap) {
+  out[0] = 0;
+  if ((!r->env->run_quiet && !r->env->run_check) || cap < 40) return;
+  const char *const argv[4] = { "git", "diff", "--shortstat", "HEAD" };
+  char got[256];
+  got[0] = 0;
+  if (run_internal(r, argv, 4, got, sizeof got - 1, 10) != 0) return;
+  got[sizeof got - 1] = 0;
+  size_t a = 0, b = strlen(got);
+  while (a < b && isspace((unsigned char)got[a])) a++;
+  while (b > a && isspace((unsigned char)got[b - 1])) b--;
+  if (b == a) return;
+  for (size_t i = a; i < b; i++) /* one line of plain text... */
+    if ((unsigned char)got[i] < 0x20 || (unsigned char)got[i] > 0x7e) return;
+  got[b] = 0;
+  if (!isdigit((unsigned char)got[a]) || !strstr(got + a, " changed")) return; /* ...that is git's count ("3 files changed, ..."), not a warning */
+  snprintf(out, cap, "changes: %.*s", (int)(b - a), got + a);
+}
 
 static int cmd_act(Run *r, Act act, int argc, const char *const *argv) {
   static const char *const names[] = { "note", "checkpoint", "done", "release" };
@@ -920,6 +1010,9 @@ static int cmd_act(Run *r, Act act, int argc, const char *const *argv) {
     if (crc) return crc;
   }
 
+  char facts[300];
+  facts[0] = 0;
+  if (act == ACT_DONE && have_who(r)) capture_facts(r, facts, sizeof facts); /* outside the transaction: git may take a moment */
   if (!begin(r)) return busy(r);
   /* the checks and the write are one transaction: a claim made a moment ago is seen */
   sqlite3_stmt *st = prep(r, "SELECT status, claim_host, claim_pane FROM tasks WHERE id=?", "i", id);
@@ -956,6 +1049,7 @@ static int cmd_act(Run *r, Act act, int argc, const char *const *argv) {
       break;
     case ACT_DONE:
       ok = exec(r, "UPDATE tasks SET status='done', result=?, claim_host=NULL, claim_pane=NULL, claim_session=NULL, claimed_at=NULL, last_seen=NULL WHERE id=?", "si", text, id);
+      if (ok && facts[0] && is_mine) ok = exec(r, "INSERT INTO findings(task, at, text) VALUES(?,?,?)", "iis", id, t, facts);
       line = "done";
       break;
     case ACT_RELEASE:
@@ -972,6 +1066,8 @@ static int cmd_act(Run *r, Act act, int argc, const char *const *argv) {
   if (is_mine && act == ACT_DONE) tell_tab(r, "done", "", id);
   if (is_mine && act == ACT_RELEASE) tell_tab(r, "idle", "", 0);
   put(&r->out, "#%lld %s\n", (long long)id, line);
+  if (act == ACT_DONE) fire_hook(r, "done", id);
+  if (act == ACT_RELEASE) fire_hook(r, "release", id);
   return LB_OK;
 }
 
@@ -1296,6 +1392,8 @@ static const char help_text[] =
     "  lb run N [--agent NAME]        claim it and start the agent here (lb agents lists them)\n"
     "  lb ready N | lb propose N      move a task that nobody has claimed\n"
     "  lb reopen N                    a finished task comes back as ready\n"
+    "  lb do TITLE                    a short task in one go: make it ready, claim it, start; end it with lb done\n"
+    "  (hooks.txt beside the log runs your command at start, done and release: `done = notify.cmd {task}`)\n"
     "  lb move N --before M | --after M | --top | --bottom   put a task where you want it inside its column\n"
     "  lb edit N --title|--brief|--accept T | --prio N\n"
     "  lb skill                       text for an agent's CLAUDE.md\n"
@@ -1337,6 +1435,7 @@ int lb_run(int argc, const char *const *argv, const LbEnv *env, FILE *out, FILE 
   else if (!strcmp(cmd, "show")) rc = cmd_show(&r, ac, av);
   else if (!strcmp(cmd, "changes")) rc = cmd_changes(&r, ac, av);
   else if (!strcmp(cmd, "move")) rc = cmd_move(&r, ac, av);
+  else if (!strcmp(cmd, "do")) rc = cmd_do(&r, ac, av);
   else if (!strcmp(cmd, "start")) rc = cmd_start(&r, ac, av);
   else if (!strcmp(cmd, "check")) rc = cmd_check(&r, ac, av);
   else if (!strcmp(cmd, "import")) rc = cmd_import(&r, ac, av);
