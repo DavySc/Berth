@@ -660,8 +660,8 @@ static int cmd_show(Run *r, int argc, const char *const *argv) {
   }
   free(summary);
 
-  int64_t total = scalar(r, "SELECT COUNT(*) FROM findings WHERE task=?", "i", id);
-  int64_t fresh = all ? total : scalar(r, "SELECT COUNT(*) FROM findings WHERE task=? AND id>?", "ii", id, delta ? cur_fid : summary_fid);
+  int64_t total = scalar(r, "SELECT COUNT(*) FROM findings WHERE task=? AND id<=?", "ii", id, mark_fid);
+  int64_t fresh = all ? total : scalar(r, "SELECT COUNT(*) FROM findings WHERE task=? AND id>? AND id<=?", "iii", id, delta ? cur_fid : summary_fid, mark_fid);
   int64_t shown = all || fresh <= SHOWN_FINDINGS ? fresh : SHOWN_FINDINGS; /* never more than the plain read */
   if (delta && fresh) {
     quiet_read = false;
@@ -672,7 +672,7 @@ static int cmd_show(Run *r, int argc, const char *const *argv) {
     else put(&r->out, "Findings (last %lld of %lld; `lb show %lld --all` for the rest):\n", (long long)shown, (long long)total, (long long)id);
   }
   if (shown) {
-    st = prep(r, "SELECT at, text FROM (SELECT id, at, text FROM findings WHERE task=? ORDER BY id DESC LIMIT ?) ORDER BY id", "ii", id, shown);
+    st = prep(r, "SELECT at, text FROM (SELECT id, at, text FROM findings WHERE task=? AND id<=? ORDER BY id DESC LIMIT ?) ORDER BY id", "iii", id, mark_fid, shown);
     while (st && sqlite3_step(st) == SQLITE_ROW) {
       stamp(sqlite3_column_int64(st, 0), when, sizeof when);
       put(&r->out, " %s %s\n", when, (const char *)sqlite3_column_text(st, 1));
