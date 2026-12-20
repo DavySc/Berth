@@ -965,7 +965,11 @@ static void board(Canvas *c, const BoardView *v) {
   label(c, g->header, head, true, fg, ALIGN_LEFT);
   if (v->ntasks >= 0 && !v->adding) {
     wchar_t n[96];
-    _snwprintf_s(n, 96, _TRUNCATE, L"starts with %ls   \x00B7   %d can start   \x00B7   %d in the log", v->agent,
+    int fresh = 0; /* imported and not looked at yet */
+    for (int i = 0; i < v->ntasks; i++) fresh += v->tasks[i].unseen && strcmp(v->tasks[i].status, "done");
+    if (fresh) _snwprintf_s(n, 96, _TRUNCATE, L"starts with %ls   \x00B7   %d new   \x00B7   %d can start   \x00B7   %d in the log", v->agent, fresh,
+                            v->cols->col[COL_CAN].n, v->ntasks);
+    else _snwprintf_s(n, 96, _TRUNCATE, L"starts with %ls   \x00B7   %d can start   \x00B7   %d in the log", v->agent,
                     v->cols->col[COL_CAN].n, v->ntasks);
     label(c, g->header, n, false, muted, ALIGN_RIGHT);
   }

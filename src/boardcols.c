@@ -82,7 +82,7 @@ void board_sub(const BoardTask *t, CardState s, int64_t now, wchar_t *out, int c
   wchar_t a[12] = L"";
   if (t->last_seen) ago(now - t->last_seen, a, 12);
   switch (s) {
-    case CS_IDEA: wcsncpy(out, L"an idea", (size_t)cap); break;
+    case CS_IDEA: wcsncpy(out, t->unseen ? L"new \x00B7 an idea from an import" : L"an idea", (size_t)cap); break;
     case CS_CAN: wcsncpy(out, L"ready to start", (size_t)cap); break;
     case CS_WAITING: _snwprintf(out, (size_t)cap, L"waits for %d other task%ls", t->blockers, t->blockers == 1 ? L"" : L"s"); break;
     case CS_HERE: _snwprintf(out, (size_t)cap, L"pane %d", t->claim_pane); break;

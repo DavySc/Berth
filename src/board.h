@@ -25,6 +25,7 @@ typedef struct {
   int64_t last_seen;
   int64_t prio;   /* with pos: where lb sorts it (the window guesses a move with them) */
   double pos;
+  int unseen;     /* imported, and nobody has looked at it yet (lb triage) */
 } BoardTask;
 
 /* The open tasks, then the latest finished ones. Doing first, then what can be started, then

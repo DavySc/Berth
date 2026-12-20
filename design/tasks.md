@@ -145,6 +145,10 @@ a new checkpoint, or the result when the task finished, else "Nothing new since 
 pane's marks, a person outside a pane always gets the whole read, and plain `lb show` is unchanged, so an agent that lost its context
 (/clear) still gets everything. Budgets are tests in `tests/test_lb.c` (`test_new_and_changes`, `test_findings`).
 
+## Triage
+
+Log version 5 adds `seen` (old tasks count as seen). `lb import` makes tasks unseen; `lb ready`, `propose`, `edit` and `start` mark them seen, so does `lb triage N` / `--all`; `lb triage` lists the unseen. The board's header says `N new` and an unseen idea's second line begins `new`. Nothing changes a task's place: it is a mark, not a column.
+
 ## Instant feel in the window
 
 The board notices a change of the log within a tick: every 100 ms it compares the size and write time of `logbook.db` and `logbook.db-wal`, taken from the file handle (a directory entry can lag on NTFS), and reads when they moved; a read every 5 s remains so that the clock moves cards on. A move is shown first: `board_apply_op` and `board_apply_reorder` (pure, tested) rearrange the cards as lb will most likely leave them, no read replaces that while lb runs, and when lb has answered the log is read again, which keeps the guess or takes it back if lb refused (with lb's first line as a toast).
