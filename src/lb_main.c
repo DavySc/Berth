@@ -123,6 +123,65 @@ static bool default_db(char *out, size_t cap) {
   return utf8(file, out, cap);
 }
 
+/* One argument as CreateProcess wants it: quoted when it has a space or a quote, backslashes doubled before a quote. */
+static void quote(wchar_t *out, size_t cap, const wchar_t *s) {
+  size_t k = 0;
+  bool plain = *s && !wcspbrk(s, L" \t\"");
+  if (plain) { wcsncpy_s(out, cap, s, _TRUNCATE); return; }
+  if (k + 1 < cap) out[k++] = L'"';
+  for (size_t i = 0;; i++) {
+    size_t slashes = 0;
+    while (s[i] == L'\\') { slashes++; i++; }
+    if (!s[i]) {
+      for (size_t j = 0; j < slashes * 2 && k + 1 < cap; j++) out[k++] = L'\\';
+      break;
+    }
+    size_t n = s[i] == L'"' ? slashes * 2 + 1 : slashes;
+    for (size_t j = 0; j < n && k + 1 < cap; j++) out[k++] = L'\\';
+    if (k + 1 < cap) out[k++] = s[i];
+  }
+  if (k + 1 < cap) out[k++] = L'"';
+  out[k] = 0;
+}
+
+/* Runs the agent in this pane's console, and waits: the pane is where its work is watched. A .cmd or .bat (npm
+ * installs agents that way) goes through cmd.exe; nothing of a task is in the words, so there is nothing to inject. */
+static int launch_agent(void *ctx, const char *const *argv, int argc) {
+  (void)ctx;
+  static wchar_t line[8192];
+  line[0] = 0;
+  for (int i = 0; i < argc; i++) {
+    wchar_t w[1024], q[2200];
+    if (!MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, argv[i], -1, w, 1024)) return -1;
+    quote(q, 2200, w);
+    if (i && wcscat_s(line, 8192, L" ")) return -1;
+    if (wcscat_s(line, 8192, q)) return -1;
+  }
+  wchar_t prog[1024], found[MAX_PATH];
+  MultiByteToWideChar(CP_UTF8, 0, argv[0], -1, prog, 1024);
+  /* the program as it stands (an .exe), or a .cmd / .bat of that name on the PATH */
+  static wchar_t full[8300];
+  wchar_t *cmdline = line;
+  if (!SearchPathW(NULL, prog, L".exe", MAX_PATH, found, NULL) &&
+      (SearchPathW(NULL, prog, L".cmd", MAX_PATH, found, NULL) || SearchPathW(NULL, prog, L".bat", MAX_PATH, found, NULL))) {
+    const wchar_t *args = line + (line[0] == L'"' ? (size_t)(wcschr(line + 1, L'"') - line) + 1 : wcscspn(line, L" "));
+    if (_snwprintf_s(full, _countof(full), _TRUNCATE, L"cmd.exe /d /s /c \"\"%ls\"%ls\"", found, args) < 0) return -1;
+    cmdline = full;
+  }
+  STARTUPINFOW si = { .cb = sizeof si };
+  PROCESS_INFORMATION pi;
+  if (!CreateProcessW(NULL, cmdline, NULL, NULL, TRUE, 0, NULL, NULL, &si, &pi)) {
+    fprintf(stderr, "lb: could not start %s (error %lu). Is it on the PATH? `lb agents` shows the command\n", argv[0], (unsigned long)GetLastError());
+    return -1;
+  }
+  CloseHandle(pi.hThread);
+  WaitForSingleObject(pi.hProcess, INFINITE);
+  DWORD code = 1;
+  GetExitCodeProcess(pi.hProcess, &code);
+  CloseHandle(pi.hProcess);
+  return code > 255 ? 255 : (int)code;
+}
+
 int wmain(int argc, wchar_t **wargv) {
   static char store[64][8192];
   const char *argv[64];
@@ -143,7 +202,15 @@ int wmain(int argc, wchar_t **wargv) {
     fprintf(stderr, "lb: no place for the task log: set LB_DB or LOCALAPPDATA\n");
     return LB_FAILED;
   }
-  LbEnv env = { .db = db, .live = ask_berth, .emit = emit_to_pane };
+  char agents[1100];
+  env_text(L"LB_AGENTS", agents, sizeof agents);
+  if (!agents[0]) { /* agents.txt beside the log */
+    snprintf(agents, sizeof agents, "%s", db);
+    char *cut = strrchr(agents, '\\');
+    if (cut && (size_t)(cut - agents) + 12 < sizeof agents) strcpy(cut + 1, "agents.txt");
+    else agents[0] = 0;
+  }
+  LbEnv env = { .db = db, .live = ask_berth, .emit = emit_to_pane, .agents = agents[0] ? agents : NULL, .launch = launch_agent };
   env_text(L"" ENV_HOST, env.who_host, sizeof env.who_host);
   env_text(L"" ENV_SESSION, env.who_session, sizeof env.who_session);
   char pane[16];

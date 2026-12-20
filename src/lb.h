@@ -55,6 +55,8 @@ typedef struct {
   int64_t (*now)(void *ctx);                        /* seconds since 1970; NULL: the system's clock */
   void (*live)(void *ctx, const char *session, LbLive *out); /* the panes of that session; NULL: unknown */
   void (*emit)(void *ctx, const char *bytes, size_t n); /* terminal bytes for this pane (OSC 7501); NULL: none */
+  const char *agents;                               /* the agents file; NULL or missing: claude only */
+  int (*launch)(void *ctx, const char *const *argv, int argc); /* runs the agent here, waits, gives its exit code; NULL: `lb run` cannot */
   void *ctx;
 } LbEnv;
 

@@ -1,5 +1,6 @@
 /* lb.c - the task log: see lb.h. One file: the schema, the claim rules, the reads. */
 #include "lb.h"
+#include "agents.h"
 
 #include <ctype.h>
 #include <stdarg.h>
@@ -47,6 +48,9 @@ typedef struct {
   FILE *err;
   bool tokens; /* --tokens: say what the answer costs */
   bool force;  /* --force: a person, not a pane, gives a claim back (the board's release) */
+  char launch_store[AGENT_ARGS][AGENT_EXPANDED];
+  const char *launch_argv[AGENT_ARGS];
+  int launch_n;  /* lb run: the agent to start once the log is closed */
   bool print;  /* status --print: the tab bytes go to stdout, for a hook in WSL to send to its own tty */
 } Run;
 
@@ -655,6 +659,65 @@ static int cmd_edit(Run *r, int argc, const char *const *argv) {
   return LB_OK;
 }
 
+/* ------------------------------------------------------------------ agents */
+static int load_agents(Run *r, Agents *out) {
+  agents_defaults(out);
+  if (!r->env->agents) return LB_OK;
+  FILE *f = fopen(r->env->agents, "rb");
+  if (!f) return LB_OK; /* no file: claude */
+  static char text[16384];
+  size_t n = fread(text, 1, sizeof text - 1, f);
+  bool big = !feof(f) && n == sizeof text - 1;
+  fclose(f);
+  text[n] = 0;
+  char why[160];
+  int line = big ? 1 : agents_parse(text, out, why, sizeof why);
+  if (big) snprintf(why, sizeof why, "the file is too big");
+  if (line) return fail(r, LB_FAILED, "%s, line %d: %s", r->env->agents, line, why);
+  return LB_OK;
+}
+
+/* lb run N [--agent NAME]: claims the task like start, then starts the agent in this pane, which is where the
+ * work and its output stay in view. The agent is told only to run `lb show`: what it reads is the brief and the
+ * findings, never the task text on a command line. */
+static int cmd_run(Run *r, int argc, const char *const *argv) {
+  const char *name = NULL, *idarg = NULL;
+  bool takeover = false;
+  const char *usage = "usage: lb run N [--agent NAME] [--takeover]";
+  for (int i = 0; i < argc; i++) {
+    if (!strcmp(argv[i], "--agent") && i + 1 < argc) name = argv[++i];
+    else if (!strcmp(argv[i], "--takeover")) takeover = true;
+    else if (!idarg) idarg = argv[i];
+    else return fail(r, LB_USAGE, "%s", usage);
+  }
+  int64_t id = 0;
+  if (!idarg || !parse_id(idarg, &id)) return fail(r, LB_USAGE, "%s", usage);
+  Agents ag;
+  int rc = load_agents(r, &ag);
+  if (rc) return rc;
+  const Agent *a = agents_find(&ag, name);
+  if (!a) return fail(r, LB_USAGE, "no agent \"%s\". `lb agents` lists them", name);
+  if (!r->env->launch) return fail(r, LB_FAILED, "this lb cannot start programs");
+  const char *sv[2] = { idarg, "--takeover" };
+  rc = cmd_start(r, takeover ? 2 : 1, sv);
+  if (rc) return rc;
+  put(&r->out, "starting %s on #%lld\n", a->name, (long long)id);
+  r->launch_n = agents_expand(a, id, r->launch_store, r->launch_argv);
+  return LB_OK;
+}
+
+static int cmd_agents(Run *r) {
+  Agents ag;
+  int rc = load_agents(r, &ag);
+  if (rc) return rc;
+  for (int i = 0; i < ag.n; i++) {
+    put(&r->out, "%s%s =", ag.a[i].name, !strcmp(ag.a[i].name, ag.def) ? " (default)" : "");
+    for (int k = 0; k < ag.a[i].n; k++) put(&r->out, strchr(ag.a[i].arg[k], ' ') ? " \"%s\"" : " %s", ag.a[i].arg[k]);
+    put(&r->out, "\n");
+  }
+  return LB_OK;
+}
+
 /* ------------------------------------------------------------------ the tab */
 static void b64(const char *s, size_t n, char *out) {
   static const char abc[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
@@ -766,6 +829,7 @@ static const char help_text[] =
     "  lb done [N] RESULT             finish and release\n"
     "  lb release [N]                 give it back without finishing (a person adds --force for another pane's)\n"
     "  lb add TITLE [--brief T] [--accept T] [--after N] [--prio N] [--ready]\n"
+    "  lb run N [--agent NAME]        claim it and start the agent here (lb agents lists them)\n"
     "  lb ready N | lb propose N      move a task that nobody has claimed\n"
     "  lb reopen N                    a finished task comes back as ready\n"
     "  lb edit N --title|--brief|--accept T | --prio N\n"
@@ -806,6 +870,8 @@ int lb_run(int argc, const char *const *argv, const LbEnv *env, FILE *out, FILE 
   else if (!strcmp(cmd, "next")) rc = cmd_ls(&r, ac, av, true);
   else if (!strcmp(cmd, "show")) rc = cmd_show(&r, ac, av);
   else if (!strcmp(cmd, "start")) rc = cmd_start(&r, ac, av);
+  else if (!strcmp(cmd, "run")) rc = cmd_run(&r, ac, av);
+  else if (!strcmp(cmd, "agents")) rc = cmd_agents(&r);
   else if (!strcmp(cmd, "note")) rc = cmd_act(&r, ACT_NOTE, ac, av);
   else if (!strcmp(cmd, "checkpoint")) rc = cmd_act(&r, ACT_CHECKPOINT, ac, av);
   else if (!strcmp(cmd, "done")) rc = cmd_act(&r, ACT_DONE, ac, av);
@@ -831,6 +897,11 @@ int lb_run(int argc, const char *const *argv, const LbEnv *env, FILE *out, FILE 
   }
   free(r.out.p);
   sqlite3_close(r.db);
+  if (rc == LB_OK && r.launch_n) { /* the log is closed: the agent may be hours */
+    fflush(out);
+    int code = env->launch(env->ctx, r.launch_argv, r.launch_n);
+    return code < 0 ? LB_FAILED : code;
+  }
   return rc;
 }
 

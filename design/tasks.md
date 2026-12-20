@@ -99,6 +99,16 @@ No insertion line while dragging: the order inside a column is `lb`'s (priority,
 The details drawer shows the card and the command that picks the task up again; it does not show the findings (`lb show N`).
 Not verified here: how it looks and drags (no Windows), the build.bat link lines, and that `lb` is on the shell's PATH in a new pane.
 
+## Agents and new cards
+
+`lb run N [--agent X]` is `lb start` plus launching the agent in the same pane, waiting for it, and returning its exit code.
+The agent is started from `lb.exe` (after the log is closed), in the pane's own console, so its work stays in view. The command
+line comes from `agents.txt`; the only task-derived word is the number, and the prompt is a fixed sentence that tells the agent to
+run `lb show`. That is also the token saving: the agent pulls the brief, criteria, summary and last findings itself, once. A
+.cmd or .bat (npm installs agents that way) is run through `cmd.exe /d /s /c`, which is safe for the same reason.
+The board's N box runs `lb add TITLE` (as an idea); R then makes it ready. Planned next: import from GitHub and Azure DevOps
+(through the `gh` and `az` CLIs, so Berth holds no token), and checks that `lb done` runs before it finishes a task.
+
 ## Not done yet
 
 - A "can start" count in the status bar; starting an agent (not just a shell) from the board.

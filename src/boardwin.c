@@ -5,6 +5,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "agents.h"
 #include "app.h"
 #include "board.h"
 #include "boardcols.h"
@@ -29,6 +30,13 @@ static bool drawer_open, filtering;
 static wchar_t filter[64];
 static int nfilter;
 static BoardGeom geom;
+
+/* which agent a start uses (A cycles), and the box for a new idea (N) */
+static Agents agents;
+static int agent_i;
+static bool adding;
+static wchar_t title[161];
+static int ntitle;
 
 /* a press that may become a drag */
 static bool pressed;
@@ -175,6 +183,44 @@ static int index_of(int64_t id) {
   return -1;
 }
 
+/* ------------------------------------------------------------------ agents */
+static bool agents_path(wchar_t *out, size_t cap) {
+  DWORD n = GetEnvironmentVariableW(L"LB_AGENTS", out, (DWORD)cap);
+  if (n && n < cap) return true;
+  n = GetEnvironmentVariableW(L"LB_DB", out, (DWORD)cap);
+  if (!n || n >= cap) {
+    wchar_t dir[MAX_PATH];
+    n = GetEnvironmentVariableW(L"LOCALAPPDATA", dir, MAX_PATH);
+    if (!n || n >= MAX_PATH) return false;
+    return _snwprintf_s(out, cap, _TRUNCATE, L"%ls\\Berth\\agents.txt", dir) >= 0;
+  }
+  wchar_t *cut = wcsrchr(out, L'\\');
+  if (!cut || (size_t)(cut - out) + 12 >= cap) return false;
+  wcscpy_s(cut + 1, 11, L"agents.txt");
+  return true;
+}
+
+static void load_agents(void) {
+  static char text[16384];
+  agents_defaults(&agents);
+  wchar_t path[MAX_PATH];
+  FILE *f = agents_path(path, MAX_PATH) ? _wfopen(path, L"rb") : NULL;
+  if (f) {
+    size_t n = fread(text, 1, sizeof text - 1, f);
+    fclose(f);
+    text[n] = 0;
+    char why[160];
+    int line = agents_parse(text, &agents, why, sizeof why);
+    if (line) {
+      agents_defaults(&agents);
+      app_toast(L"agents.txt, line %d: %hs", line, why);
+    }
+  }
+  agent_i = 0;
+  for (int i = 0; i < agents.n; i++)
+    if (!strcmp(agents.a[i].name, agents.def)) agent_i = i;
+}
+
 /* ------------------------------------------------------------------ open and close */
 void tasks_open(void) {
   mouse_end_drag();
@@ -186,6 +232,8 @@ void tasks_open(void) {
   drawer_open = false;
   pressed = dragging = false;
   pending_op = OP_NONE;
+  adding = false;
+  load_agents();
   note[0] = 0;
   memset(first, 0, sizeof first);
   sel_id = 0;
@@ -261,7 +309,7 @@ static void act_on(const BoardTask *t, CardState st) {
       break;
     case CS_CAN:
       tasks_close();
-      app_start_task(t->id);
+      app_start_task(t->id, agents.a[agent_i].name);
       break;
     case CS_ELSEWHERE: case CS_IDLE: app_toast(L"That task runs in window %hs, pane %d", t->session[0] ? t->session : "?", t->claim_pane); break;
     case CS_IDEA: app_toast(L"R makes it ready to start"); break;
@@ -270,9 +318,35 @@ static void act_on(const BoardTask *t, CardState st) {
   }
 }
 
-static void new_task(void) {
-  tasks_close();
-  app_new_task_tab();
+/* One argument as CreateProcess wants it. */
+static void quote_arg(wchar_t *out, size_t cap, const wchar_t *s) {
+  size_t k = 0;
+  if (k + 1 < cap) out[k++] = L'"';
+  for (size_t i = 0;; i++) {
+    size_t slashes = 0;
+    while (s[i] == L'\\') { slashes++; i++; }
+    if (!s[i]) {
+      for (size_t j = 0; j < slashes * 2 && k + 1 < cap; j++) out[k++] = L'\\';
+      break;
+    }
+    size_t n = s[i] == L'"' ? slashes * 2 + 1 : slashes;
+    for (size_t j = 0; j < n && k + 1 < cap; j++) out[k++] = L'\\';
+    if (k + 1 < cap) out[k++] = s[i];
+  }
+  if (k + 1 < cap) out[k++] = L'"';
+  out[k] = 0;
+}
+
+static void add_idea(void) {
+  int a = 0;
+  while (a < ntitle && title[a] == L' ') a++;
+  if (a == ntitle) { adding = false; return; } /* nothing typed */
+  if (lb_proc) { app_toast(L"Still busy with the last move"); return; }
+  wchar_t q[400], args[460];
+  quote_arg(q, 400, title + a);
+  _snwprintf_s(args, 460, _TRUNCATE, L"add %ls", q);
+  if (!run_lb(args, true)) app_toast(L"Could not start lb.exe. Is it next to berth.exe?");
+  adding = false;
 }
 
 /* ------------------------------------------------------------------ keys */
@@ -290,8 +364,23 @@ bool tasks_key(const KeyPress *k) {
     palette_open();
     return true;
   }
+  if (adding && k->vk != VK_ESCAPE) { /* the box for a new idea takes every key */
+    if (k->vk == VK_RETURN) add_idea();
+    else if (k->vk == VK_BACK) {
+      if (ntitle) ntitle--;
+      if (ntitle && IS_LOW_SURROGATE(title[ntitle])) ntitle--;
+      title[ntitle] = 0;
+    } else if (ctrl == alt && k->ntext && k->text[0] >= 0x20 && k->text[0] != 0x7F) {
+      for (int i = 0; i < k->ntext && ntitle < 160; i++) title[ntitle++] = k->text[i];
+      if (ntitle && IS_HIGH_SURROGATE(title[ntitle - 1])) ntitle--;
+      title[ntitle] = 0;
+    }
+    app_redraw();
+    return true;
+  }
   if (k->vk == VK_ESCAPE) {
-    if (dragging || pressed) { tasks_cancel_drag(); ReleaseCapture(); }
+    if (adding) adding = false;
+    else if (dragging || pressed) { tasks_cancel_drag(); ReleaseCapture(); }
     else if (pending_op) { pending_op = OP_NONE; note[0] = 0; }
     else if (filtering || nfilter) { filtering = false; nfilter = 0; filter[0] = 0; rebuild(); }
     else tasks_close();
@@ -336,7 +425,12 @@ bool tasks_key(const KeyPress *k) {
     } else if (t && (k->text[0] == L'p' || k->text[0] == L'P')) {
       try_move(cols.col[sel_col].idx[sel_k], COL_IDEAS);
     } else if (k->text[0] == L'n' || k->text[0] == L'N') {
-      new_task();
+      adding = true;
+      ntitle = 0;
+      title[0] = 0;
+    } else if (k->text[0] == L'a' || k->text[0] == L'A') {
+      agent_i = (agent_i + 1) % agents.n;
+      app_toast(L"Start with %hs", agents.a[agent_i].name);
     }
   }
   app_redraw();
@@ -421,7 +515,7 @@ void tasks_up(int x, int y) {
       int64_t id = tasks[ti].id;
       int tab = drag_tab;
       tasks_close();
-      app_start_task_in(tab, id);
+      app_start_task_in(tab, id, agents.a[agent_i].name);
     } else if (drag_col >= 0) {
       try_move(ti, (BoardCol)drag_col);
     }
@@ -504,10 +598,13 @@ void tasks_view(BoardView *v, int width, int height) {
     if (first[c] > most) first[c] = most > 0 ? most : 0;
   }
   int dt = dragging ? index_of(press_id) : -1;
+  wchar_t agent[AGENT_NAME];
+  MultiByteToWideChar(CP_UTF8, 0, agents.a[agent_i].name, -1, agent, AGENT_NAME);
   *v = (BoardView){ .g = geom, .tasks = tasks, .state = state, .cols = &cols, .ntasks = ntasks, .sel_col = sel_col,
                     .sel_k = sel_k, .drawer = drawer_open, .filter = filter, .filtering = filtering, .now = now_s,
                     .note = note[0] ? note : NULL, .dragging = dt >= 0, .drag_task = dt, .drag_x = drag_x,
                     .drag_y = drag_y, .drag_col = drag_col, .drag_tab = drag_tab, .drag_op = drag_op,
-                    .drag_why = drag_why, .drag_ok = drag_ok };
+                    .drag_why = drag_why, .drag_ok = drag_ok, .adding = adding, .title = title };
+  wcscpy_s(v->agent, AGENT_NAME, agent);
   memcpy(v->first, first, sizeof first);
 }
