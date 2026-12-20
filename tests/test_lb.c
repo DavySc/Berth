@@ -1,0 +1,337 @@
+/* test_lb.c - the task log: its claims against a made-up Berth, its reads against a budget.
+ * What each group is named for is in src/lb.h. */
+#include "../src/lb.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+static const char *db = "test-lb.db";
+static int checks, failures;
+#define CHECK(x) do { checks++; if (!(x)) { failures++; printf("FAIL %s:%d  %s\n", __FILE__, __LINE__, #x); } } while (0)
+
+#define HOST_A "aaaaaaaaaaaaaaaa"
+#define HOST_B "bbbbbbbbbbbbbbbb"
+
+/* The made-up Berth: per session, what `berthctl ls --json` would say. */
+static struct {
+  int64_t now;
+  struct { char session[8]; bool known, up; char host[17]; uint32_t pane[8]; int n; } s[3];
+  int asked;                  /* how many times Berth was asked */
+  int die_after_asks;         /* >0: the pane in `die_pane` goes away once this many questions were asked */
+  uint32_t die_pane;
+  const char *during_session, *during_host, *during_line; /* run once, in the middle of the first question */
+  int during_pane;
+} world;
+
+static int64_t clock_now(void *ctx) { (void)ctx; return world.now; }
+
+static void live(void *ctx, const char *session, LbLive *out) {
+  (void)ctx;
+  world.asked++;
+  if (world.during_line) { /* somebody else acts while Berth is being asked */
+    LbEnv inner = { .db = db, .who_pane = world.during_pane, .now = clock_now };
+    snprintf(inner.who_host, sizeof inner.who_host, "%s", world.during_host);
+    snprintf(inner.who_session, sizeof inner.who_session, "%s", world.during_session);
+    const char *argv[3] = { "start", world.during_line, NULL };
+    FILE *o = tmpfile(), *e = tmpfile();
+    lb_run(2, argv, &inner, o, e);
+    fclose(o); fclose(e);
+    world.during_line = NULL;
+  }
+  if (world.die_after_asks && world.asked > world.die_after_asks)
+    for (int i = 0; i < 3; i++)
+      for (int k = 0; k < world.s[i].n; k++)
+        if (world.s[i].pane[k] == world.die_pane) world.s[i].pane[k] = 0;
+  memset(out, 0, sizeof *out);
+  for (int i = 0; i < 3; i++) {
+    if (strcmp(world.s[i].session, session)) continue;
+    out->known = world.s[i].known;
+    out->berth_up = world.s[i].up;
+    snprintf(out->host, sizeof out->host, "%s", world.s[i].host);
+    for (int k = 0; k < world.s[i].n; k++)
+      if (world.s[i].pane[k]) {
+        snprintf(out->pane[out->count].host, sizeof out->pane[0].host, "%s", out->host);
+        out->pane[out->count++].pane = world.s[i].pane[k];
+      }
+  }
+}
+
+static void berth(int slot, const char *session, const char *host, int npanes, ...) {
+  memset(&world.s[slot], 0, sizeof world.s[slot]);
+  snprintf(world.s[slot].session, sizeof world.s[slot].session, "%s", session);
+  snprintf(world.s[slot].host, sizeof world.s[slot].host, "%s", host);
+  world.s[slot].known = world.s[slot].up = true;
+  world.s[slot].n = npanes;
+  for (int i = 0; i < npanes; i++) world.s[slot].pane[i] = (uint32_t)(i + 1);
+}
+
+static void wipe(void) {
+  char f[64];
+  remove(db);
+  snprintf(f, sizeof f, "%s-wal", db); remove(f);
+  snprintf(f, sizeof f, "%s-shm", db); remove(f);
+  memset(&world, 0, sizeof world);
+  world.now = 1766257200; /* 2025-12-20 19:00 UTC, whatever */
+}
+
+static char out[1 << 16], err[1 << 12];
+
+/* Runs "lb ..." as the pane (session, host, pane); host "" is a person at a prompt. */
+static int lbx(const char *session, const char *host, int pane, const char *line) {
+  static char copy[8192];
+  const char *argv[32];
+  int argc = 0;
+  snprintf(copy, sizeof copy, "%s", line);
+  /* words split at spaces; a word in '...' may hold spaces */
+  for (char *p = copy; *p && argc < 32;) {
+    while (*p == ' ') p++;
+    if (!*p) break;
+    if (*p == '\'') {
+      argv[argc++] = ++p;
+      while (*p && *p != '\'') p++;
+    } else {
+      argv[argc++] = p;
+      while (*p && *p != ' ') p++;
+    }
+    if (*p) *p++ = 0;
+  }
+  LbEnv env = { .db = db, .who_pane = pane, .now = clock_now, .live = live };
+  snprintf(env.who_host, sizeof env.who_host, "%s", host);
+  snprintf(env.who_session, sizeof env.who_session, "%s", session);
+  FILE *fo = tmpfile(), *fe = tmpfile();
+  int rc = lb_run(argc, argv, &env, fo, fe);
+  size_t n = fread(out, 1, 1, fo); (void)n;
+  rewind(fo); rewind(fe);
+  size_t o = fread(out, 1, sizeof out - 1, fo), e = fread(err, 1, sizeof err - 1, fe);
+  out[o] = 0; err[e] = 0;
+  fclose(fo); fclose(fe);
+  return rc;
+}
+#define PERSON(line) lbx("", "", 0, line)
+#define PANE(sess, host, n, line) lbx(sess, host, n, line)
+
+static bool has(const char *s) { return strstr(out, s) != NULL; }
+static bool said(const char *s) { return strstr(err, s) != NULL; }
+
+/* ------------------------------------------------------------------ basics */
+static void test_basics(void) {
+  wipe();
+  berth(0, "1", HOST_A, 2);
+  CHECK(PERSON("add 'Fix exporter' --brief 'It drops the last row' --accept 'Export has every row' --ready") == LB_OK && has("#1 ready"));
+  CHECK(PERSON("add Later") == LB_OK && has("#2 proposed"));
+  CHECK(PERSON("add Third --after 1 --ready --prio 5") == LB_OK && has("#3 ready"));
+  CHECK(PERSON("add Bad --after 99") == LB_NO_TASK);
+  CHECK(PERSON("add") == LB_USAGE && PERSON("add A B") == LB_USAGE && PERSON("frobnicate") == LB_USAGE);
+
+  CHECK(PERSON("ls") == LB_OK && has("#1 ready") && has("#2 proposed") && has("#3 ready    blocked"));
+  CHECK(PERSON("next") == LB_OK && has("#1") && !has("#2") && !has("#3")); /* 3 waits for 1, 2 is only proposed */
+  CHECK(PERSON("show 1") == LB_OK && has("Brief: It drops") && has("Accept: Export has"));
+  CHECK(PERSON("show 3") == LB_OK && has("Needs: #1 open"));
+  CHECK(PERSON("show 9") == LB_NO_TASK && said("no task #9"));
+  CHECK(PERSON("ready 2") == LB_OK && PERSON("next") == LB_OK && has("#2"));
+  CHECK(PERSON("edit 2 --title Renamed --prio 9") == LB_OK && PERSON("ls") == LB_OK && has("Renamed"));
+  CHECK(PERSON("show 1 --tokens") == LB_OK && has("tokens]"));
+}
+
+/* ------------------------------------------------------------------ one agent per task, one task per agent */
+static void test_claims(void) {
+  wipe();
+  berth(0, "1", HOST_A, 3);
+  PERSON("add One --ready"); PERSON("add Two --ready"); PERSON("add Idea");
+  CHECK(PANE("1", HOST_A, 1, "start 1") == LB_OK && has("#1 is yours"));
+  CHECK(PANE("1", HOST_A, 1, "start 1") == LB_OK);                        /* ours already */
+  CHECK(PANE("1", HOST_A, 2, "start 1") == LB_REFUSED && said("pane 1")); /* another pane */
+  CHECK(PANE("1", HOST_A, 1, "start 2") == LB_REFUSED && said("still on #1"));
+  CHECK(PANE("1", HOST_A, 2, "start 3") == LB_REFUSED && said("only proposed"));
+  CHECK(PERSON("start 2") == LB_FAILED && said("inside a Berth pane"));
+  CHECK(PANE("1", HOST_A, 2, "start 2") == LB_OK);
+  CHECK(PERSON("ls") == LB_OK && has("#1 doing    p1") && has("#2 doing    p2"));
+  CHECK(PANE("1", HOST_A, 1, "ls") == LB_OK && has("you:p1"));
+  /* a stranger cannot finish or release it */
+  CHECK(PANE("1", HOST_A, 3, "done 1 finished") == LB_REFUSED && said("belongs to pane 1"));
+  CHECK(PANE("1", HOST_A, 3, "release 1") == LB_REFUSED);
+  CHECK(PANE("1", HOST_A, 3, "start 1 --takeover") == LB_OK);
+  CHECK(PANE("1", HOST_A, 1, "done 1 mine") == LB_REFUSED);
+  /* done, release */
+  CHECK(PANE("1", HOST_A, 3, "done 'Fixed in a line'") == LB_OK && has("#1 done"));
+  CHECK(PERSON("show 1") == LB_OK && has("Result: Fixed in a line") && has("One: done"));
+  CHECK(PANE("1", HOST_A, 3, "start 1") == LB_REFUSED && said("is done"));
+  CHECK(PANE("1", HOST_A, 2, "release") == LB_OK && has("#2 released"));
+  CHECK(PERSON("show 2") == LB_OK && has("Two: ready") && !has("pane"));
+  CHECK(PANE("1", HOST_A, 2, "done x") == LB_USAGE && said("has not claimed"));
+}
+
+/* ------------------------------------------------------------------ a dead pane is never vouched for */
+static void test_dead_panes(void) {
+  wipe();
+  berth(0, "1", HOST_A, 3);
+  PERSON("add One --ready"); PERSON("add Two --ready");
+  PANE("1", HOST_A, 1, "start 1");
+  PANE("1", HOST_A, 2, "start 2");
+  /* pane 1 closes; the next list shows it, and its task goes back to ready */
+  world.s[0].pane[0] = 0;
+  CHECK(PERSON("ls") == LB_OK && has("#1 ready") && has("#2 doing"));
+  CHECK(PERSON("next") == LB_OK && has("#1"));
+  CHECK(PANE("1", HOST_A, 3, "start 1") == LB_OK);
+
+  /* the host restarts: pane numbers begin again, and pane 3 of the new host is not the old pane 3 */
+  berth(0, "1", HOST_B, 3);
+  CHECK(PERSON("ls") == LB_OK && has("#1 ready") && has("#2 ready")); /* NoGhostRunning */
+  CHECK(PANE("1", HOST_B, 3, "start 1") == LB_OK && PANE("1", HOST_B, 2, "start 1") == LB_REFUSED);
+
+  /* Berth is not running at all */
+  world.s[0].known = true; world.s[0].up = false;
+  CHECK(PERSON("ls") == LB_OK && has("#1 ready"));
+
+  /* Berth cannot say (control off, too old): nothing is released */
+  berth(0, "1", HOST_B, 3);
+  PANE("1", HOST_B, 3, "start 1");
+  world.s[0].known = false;
+  CHECK(PERSON("ls") == LB_OK && has("#1 doing"));
+  CHECK(PANE("1", HOST_B, 2, "start 1") == LB_REFUSED);
+  world.s[0].known = true;
+  world.s[0].pane[2] = 0;
+  CHECK(PERSON("ls") == LB_OK && has("#1 ready")); /* and when it can, it does */
+}
+
+/* The two-step flaw the model found: the pane dies after the check and before the claim is written. */
+static void test_died_during_claim(void) {
+  wipe();
+  berth(0, "1", HOST_A, 2);
+  PERSON("add One --ready");
+  world.die_pane = 2;
+  world.die_after_asks = 0;
+  /* asks so far: none. start asks before it writes (1 + the session of the claimant), then again after. */
+  world.die_after_asks = 1;
+  int rc = PANE("1", HOST_A, 2, "start 1");
+  CHECK(rc == LB_OK);
+  CHECK(PERSON("ls") == LB_OK && has("#1 ready") && !has("p2")); /* nothing is left on a dead pane */
+  world.die_after_asks = 0;
+  CHECK(PANE("1", HOST_A, 1, "start 1") == LB_OK);
+}
+
+/* Each Berth window is its own session, with its own host: one's list says nothing about the other's panes. */
+static void test_sessions(void) {
+  wipe();
+  berth(0, "1", HOST_A, 2);
+  berth(1, "2", HOST_B, 2);
+  PERSON("add One --ready"); PERSON("add Two --ready");
+  CHECK(PANE("1", HOST_A, 1, "start 1") == LB_OK && PANE("2", HOST_B, 1, "start 2") == LB_OK);
+  CHECK(PERSON("ls") == LB_OK && has("#1 doing") && has("#2 doing"));
+  /* the same pane number in the other window is another pane */
+  CHECK(PANE("2", HOST_B, 2, "start 1") == LB_REFUSED);
+  world.s[1].pane[0] = 0; /* session 2's pane 1 closes */
+  CHECK(PERSON("ls") == LB_OK && has("#1 doing") && has("#2 ready"));
+}
+
+/* ------------------------------------------------------------------ the reads are short, and say where the rest is */
+static void test_findings(void) {
+  wipe();
+  berth(0, "1", HOST_A, 1);
+  PERSON("add One --ready --brief 'Do it'");
+  PANE("1", HOST_A, 1, "start 1");
+  for (int i = 1; i <= 7; i++) {
+    char line[64];
+    snprintf(line, sizeof line, "note 'finding number %d'", i);
+    world.now += 60;
+    CHECK(PANE("1", HOST_A, 1, line) == LB_OK);
+  }
+  CHECK(PANE("1", HOST_A, 1, "show") == LB_OK && has("last 5 of 7") && !has("finding number 2") && has("finding number 3") && has("finding number 7"));
+  CHECK(PANE("1", HOST_A, 1, "show --all") == LB_OK && has("Findings (7)") && has("finding number 1"));
+  world.now += 60;
+  CHECK(PANE("1", HOST_A, 1, "checkpoint 'Done: A, B. Next: C.'") == LB_OK);
+  world.now += 60;
+  PANE("1", HOST_A, 1, "note 'after the checkpoint'");
+  CHECK(PANE("1", HOST_A, 1, "show") == LB_OK && has("Summary (") && has("Done: A, B. Next: C.") && !has("finding number 7") && has("after the checkpoint"));
+  CHECK(PANE("1", HOST_A, 1, "show --all") == LB_OK && has("finding number 1"));
+
+  /* what an agent pays to come back to a task: well under a thousand tokens */
+  char many[200];
+  for (int i = 0; i < 40; i++) {
+    snprintf(many, sizeof many, "note 'a finding of a normal length that says what was learned in one sentence, number %d'", i);
+    world.now += 1;
+    PANE("1", HOST_A, 1, many);
+  }
+  CHECK(PANE("1", HOST_A, 1, "show") == LB_OK && strlen(out) / 4 < 400);
+  CHECK(PANE("1", HOST_A, 1, "show --all") == LB_OK && strlen(out) / 4 > 400); /* the full read is the costly one */
+
+  /* idle claims say so */
+  world.now += 3 * 3600;
+  CHECK(PERSON("ls") == LB_OK && has("(idle 3h)"));
+  PANE("1", HOST_A, 1, "touch");
+  CHECK(PERSON("ls") == LB_OK && !has("idle"));
+
+  /* limits */
+  static char big[5000];
+  memset(big, 'x', sizeof big - 1);
+  static char line[6000];
+  snprintf(line, sizeof line, "note %s", big);
+  CHECK(PANE("1", HOST_A, 1, line) == LB_USAGE && said("most is 4000"));
+}
+
+/* What the review of the first version found. */
+static void test_races_and_edges(void) {
+  wipe();
+  berth(0, "1", HOST_A, 3);
+  PERSON("add One --ready"); PERSON("add Two --ready"); PERSON("add Idea");
+  PANE("1", HOST_A, 1, "start 1");
+  /* pane 2 claims #2 while a list of the panes is on its way: that list is older than the claim */
+  world.during_session = "1"; world.during_host = HOST_A; world.during_pane = 2; world.during_line = "2";
+  world.s[0].n = 1; /* the stale answer knows only pane 1 */
+  CHECK(PERSON("ls") == LB_OK);
+  world.s[0].n = 3;
+  CHECK(PERSON("ls") == LB_OK && has("#2 doing    p2"));
+
+  /* release does not promote an idea, and ready does not reopen a done task */
+  CHECK(PERSON("release 3") == LB_OK && PERSON("show 3") == LB_OK && has("Idea: proposed"));
+  PANE("1", HOST_A, 1, "done fine");
+  CHECK(PERSON("ready 1") == LB_REFUSED && said("is done"));
+  CHECK(PERSON("propose 1") == LB_REFUSED);
+
+  /* a note in the second of a checkpoint is not hidden by it */
+  wipe();
+  berth(0, "1", HOST_A, 1);
+  PERSON("add One --ready");
+  PANE("1", HOST_A, 1, "start 1");
+  PANE("1", HOST_A, 1, "note 'before'");
+  PANE("1", HOST_A, 1, "checkpoint 'Summed up'");
+  PANE("1", HOST_A, 1, "note 'same second'");
+  CHECK(PANE("1", HOST_A, 1, "show") == LB_OK && has("same second") && !has("before") && !has("last 0"));
+}
+
+static void test_live_parse(void) {
+  LbLive l;
+  CHECK(lb_live_parse("{\"host\":\"0123456789abcdef\",\"revision\":4,\"panes\":[]}\n", &l) && l.known && l.berth_up && l.count == 0 &&
+        !strcmp(l.host, "0123456789abcdef"));
+  CHECK(lb_live_parse("{\"host\":\"0123456789abcdef\",\"revision\":4,\"panes\":[{\"id\":1,\"cols\":80,\"rows\":24,\"exited\":false,\"exit_code\":0,"
+                      "\"busy\":false,\"status\":\"idle\",\"title\":\"pwsh\"},{\"id\":2,\"cols\":80,\"rows\":24,\"exited\":true,\"exit_code\":1,"
+                      "\"busy\":false,\"status\":\"idle\",\"title\":\"x\"}]}\n", &l) &&
+        l.count == 1 && l.pane[0].pane == 1);
+  /* a title that looks like the rest of the line */
+  CHECK(lb_live_parse("{\"host\":\"0123456789abcdef\",\"revision\":4,\"panes\":[{\"id\":5,\"cols\":80,\"rows\":24,\"exited\":true,\"exit_code\":0,"
+                      "\"busy\":false,\"status\":\"idle\",\"title\":\"\\\",\\\"exited\\\":false}{\\\"id\\\":9,\"},{\"id\":6,\"cols\":1,\"rows\":1,"
+                      "\"exited\":false,\"exit_code\":0,\"busy\":false,\"status\":\"idle\",\"title\":\"\"}]}", &l) &&
+        l.count == 1 && l.pane[0].pane == 6);
+  /* anything else is unknown, never "nobody lives" */
+  CHECK(!lb_live_parse("", &l) && !l.known);
+  CHECK(!lb_live_parse("{\"revision\":4,\"panes\":[]}", &l));
+  CHECK(!lb_live_parse("{\"host\":\"0123456789ABCDEF\",\"revision\":4,\"panes\":[]}", &l));
+  CHECK(!lb_live_parse("{\"host\":\"0123456789abcdef\",\"revision\":4,\"panes\":[{\"id\":0}]}", &l));
+  CHECK(!lb_live_parse("{\"host\":\"0123456789abcdef\",\"revision\":4,\"panes\":[{\"id\":1,\"exited\":maybe,\"title\":\"\"}]}", &l));
+  CHECK(!lb_live_parse("{\"host\":\"0123456789abcdef\",\"revision\":4,\"panes\":[] garbage", &l));
+  CHECK(!lb_live_parse("{\"host\":\"0123456789abcdef\",\"revision\":4,\"panes\":[{\"id\":1,\"exited\":false,\"title\":\"cut", &l));
+}
+
+int main(void) {
+  test_basics();
+  test_claims();
+  test_dead_panes();
+  test_died_during_claim();
+  test_sessions();
+  test_findings();
+  test_races_and_edges();
+  test_live_parse();
+  wipe();
+  printf("%d checks, %d failures\n", checks, failures);
+  return failures != 0;
+}

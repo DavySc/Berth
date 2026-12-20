@@ -1,0 +1,65 @@
+# Task tracking for agents (`lb`)
+
+Goals, in Davy's order: save tokens, and make several agents easy to follow. Origin: the design
+notes of 2026-12-20 (claims, append-only findings, compact reads, from Billet). This file is what is
+built and why it differs from those notes.
+
+## Pieces
+
+| Piece | State | What it does |
+| --- | --- | --- |
+| Host id (`BERTH_HOST`, `ls --json` `host`) | merged, PR 13 | names a pane across host restarts: pane numbers start at 1 again |
+| `lb.exe` | this PR | the task log: tasks, claims tied to panes, findings, compact reads. Own SQLite file |
+| Tab status and task number, task board | next | Berth shows who works on what |
+| Hooks and the CLAUDE.md text | next | `lb skill` prints the text; hooks keep the heartbeat and the status |
+
+## Rules (kept by `src/lb.c`, tested in `tests/test_lb.c`)
+
+- A claim names **(session, host, pane)**. Each Berth window is a session with a host of its own;
+  `lb` asks `berthctl --session S ls --json` for the session of each claim and nothing else.
+- **No watcher.** Every `lb` command that finds a claim first asks Berth which panes live and releases
+  the claims of the dead, putting their task back to `ready`. Nobody has to keep a process running, and
+  nothing is lost across a reboot. The board refreshes on Berth's pane events, which is what keeps it
+  swept.
+- **Unknown is not dead.** If `berthctl` is missing, refused (control off), cannot find a host or answers
+  garbled, nothing is released: berthctl's "no host" also happens when Berth runs with another elevation
+  or account, where every pane lives. Only a list that names the session's host and lacks the pane releases.
+  So claims stay while Berth is down, and are released when a host for that session answers again.
+- **An old answer never releases a new claim.** `lb` notes the newest event before it asks Berth, and
+  releases only claims made at or before it (`claim_ev`). Checks and writes of one command are one transaction.
+- One task per pane, one pane per task. `start` refuses a taken task and says so in a line an agent can act on;
+  `--takeover` is the explicit way past a claim you know is stuck. `proposed` tasks cannot be started: a person says `ready`.
+- Findings are only added. `checkpoint` stores a summary and the short read hides what came before it;
+  `show --all` has everything. The short read is the last 5 findings after the summary, so resuming costs
+  about the same on day 1 and day 30 (tested: under 400 tokens with 40 findings; `--tokens` prints the cost).
+- Only a Windows `lb.exe` opens the database. WAL does not work between WSL and Windows file systems, so agents in
+  WSL run `lb.exe` and never the file. The database is `%LOCALAPPDATA%\Berth\logbook.db` (`LB_DB` overrides).
+
+## What the model checking said (`design/tla/`)
+
+`BerthClaims.tla` is the original watcher model. Its `Claim` reads Berth and writes in one atomic step,
+which the real flow cannot. `BerthClaimsLB.tla` models what is built: a two-step claim (read Berth, then
+write in one transaction) and a Sweep on every command.
+
+- Shipped (Sweeper = TRUE), 2 tasks, 2 panes, 2 hosts: 3,066 distinct states, no error.
+- Without the sweep (`BerthClaimsLB-nosweep.cfg`): `StaleClaimsCleared` fails in 9 steps. A pane starts a
+  claim, closes, the watcher reconnects and sees nothing to release, then the write lands on the dead pane
+  and nothing ever clears it.
+- Honest scope: the window needs `lb` to outlive its pane's program. The pane's job object kills the tree,
+  so this is rare, but a watcher-only design would leave the claim for good when it happens.
+
+Run: `java -cp tla2tools.jar tlc2.TLC -config BerthClaimsLB.cfg -deadlock BerthClaimsLB.tla`
+
+## Decided without asking (Davy can reverse any of these)
+
+- Claims are swept lazily, not by a watcher.
+- One global task log per user, not per project. A `project` column is cheap to add later.
+- The board is one surface with a detail pane; the drawer from the canvas is not a third surface.
+- OSC 7501 through the tty is the hook route for status; `berthctl status` is the fallback if the write does not
+  reach Berth from WSL. Not tested here (needs Davy's machine).
+
+## Not done yet
+
+- Berth UI (tab status word with task number, "can start" list, board).
+- Hooks: PreToolUse touches the heartbeat (`lb touch`), Stop sets status; installer text.
+- `berthctl status` for Claude Code on native Windows.
