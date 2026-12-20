@@ -331,6 +331,15 @@ static void test_board(void) {
   draw(&w, &hits);
   CHECK(wrote("/exp") && wrote("Take #3 back") && !wrote("Enter jump or start"));
 
+  /* the box for a new idea or a link */
+  v.note = NULL;
+  v.adding = true;
+  v.title = L"https://github.com/a/b/issues/1";
+  v.agent[0] = 0;
+  draw(&w, &hits);
+  CHECK(wrote("New idea, or paste a link") && wrote("github.com/a/b/issues/1") && wrote("is imported"));
+  v.adding = false;
+
   /* a drag: the card follows the pointer, a refusal says why */
   v.filter = L"";
   v.filtering = false;

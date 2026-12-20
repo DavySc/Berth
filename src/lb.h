@@ -56,6 +56,7 @@ typedef struct {
   void (*live)(void *ctx, const char *session, LbLive *out); /* the panes of that session; NULL: unknown */
   void (*emit)(void *ctx, const char *bytes, size_t n); /* terminal bytes for this pane (OSC 7501); NULL: none */
   const char *agents;                               /* the agents file; NULL or missing: claude only */
+  int (*fetch)(void *ctx, const char *const *argv, int argc, char *out, size_t cap); /* runs gh or az, gives what it printed (cut to cap); its exit code, <0 if it could not start; NULL: `lb import` cannot */
   int (*prepare)(void *ctx, const char *const *argv, int argc); /* before the claim: can this be started? <0: no, and it said why; NULL: skip */
   int (*launch)(void *ctx, const char *const *argv, int argc); /* runs the agent here, waits, gives its exit code; NULL: `lb run` cannot */
   void *ctx;

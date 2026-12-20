@@ -925,7 +925,7 @@ static void board(Canvas *c, const BoardView *v) {
   fill(c, g->area.x, g->area.y, g->area.w, g->area.h, bg);
 
   wchar_t head[160];
-  if (v->adding) _snwprintf_s(head, 160, _TRUNCATE, L"New idea   %ls\x2502", v->title);
+  if (v->adding) _snwprintf_s(head, 160, _TRUNCATE, L"New idea, or paste a link   %ls\x2502", v->title);
   else if (v->filtering || v->filter[0]) _snwprintf_s(head, 160, _TRUNCATE, L"Tasks   /%ls%ls", v->filter, v->filtering ? L"\x2502" : L"");
   else wcscpy_s(head, 160, L"Tasks");
   label(c, g->header, head, true, fg, ALIGN_LEFT);
@@ -978,7 +978,7 @@ static void board(Canvas *c, const BoardView *v) {
   }
   const wchar_t *foot = v->note ? v->note
       : v->dragging ? (v->drag_why ? v->drag_why : v->drag_ok ? L"Drop to move it    Esc keeps it where it was" : L"Esc keeps it where it was")
-      : v->adding ? L"Enter adds it as an idea    Esc cancel"
+      : v->adding ? L"Enter adds it (a GitHub or Azure DevOps link is imported)    Ctrl+V pastes    Esc cancel"
       : v->filtering ? L"Type to filter    Enter keep    Esc clear"
       : L"\x2190\x2192\x2191\x2193 pick    Enter jump or start    Space details    R ready    P idea    N new    A agent    / filter    Esc close";
   label(c, g->footer, foot, false, v->dragging && v->drag_why ? warn : muted, ALIGN_LEFT);

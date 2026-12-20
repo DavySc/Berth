@@ -50,7 +50,7 @@ rem berthctl: a console program, so that a shell waits for it and sees its exit 
 if exist %OUT%\berthctl.exe ren %OUT%\berthctl.exe berthctl-old-%RANDOM%.exe >nul 2>nul
 cl %CFLAGS% src\ctl_main.c src\ctl.c src\envblock.c src\link.c src\queue.c src\wire.c src\status.c /Fe%OUT%\berthctl.exe /link /INCREMENTAL:NO /SUBSYSTEM:CONSOLE advapi32.lib || exit /b 1
 if exist %OUT%\lb.exe ren %OUT%\lb.exe lb-old-%RANDOM%.exe >nul 2>nul
-cl %CFLAGS% src\lb_main.c src\lb.c src\lb_live.c src\agents.c src\envblock.c %OUT%\sqlite3.obj /Fe%OUT%\lb.exe /link /INCREMENTAL:NO /SUBSYSTEM:CONSOLE || exit /b 1
+cl %CFLAGS% src\lb_main.c src\lb.c src\lb_live.c src\agents.c src\importer.c src\envblock.c %OUT%\sqlite3.obj /Fe%OUT%\lb.exe /link /INCREMENTAL:NO /SUBSYSTEM:CONSOLE || exit /b 1
 rem DLLs and the console host are in use while berth runs: copy only what differs
 for %%f in (vendor\ghostty-vt\bin\ghostty-vt.dll vendor\conpty\conpty.dll vendor\conpty\OpenConsole.exe) do (
   fc /b %%f %OUT%\%%~nxf >nul 2>nul || copy /Y %%f %OUT%\ >nul || exit /b 1
@@ -85,13 +85,15 @@ rem What a control connection may ask of the session host, on real terminals wit
 cl %CFLAGS% tests\test_control.c src\session.c src\mirror.c src\term.c src\wire.c src\status.c src\settings.c src\theme.c src\text.c /Fe%OUT%\test_control.exe /link /INCREMENTAL:NO vendor\ghostty-vt\lib\ghostty-vt.lib || exit /b 1
 %OUT%\test_control.exe || exit /b 1
 rem The conformance tables: this build against the portable spec in tests\conformance.
-cl %CFLAGS% tests\test_board.c src\board.c src\boardcols.c src\lb.c src\agents.c %OUT%\sqlite3.obj /Fe%OUT%\test_board.exe /link /INCREMENTAL:NO || exit /b 1
+cl %CFLAGS% tests\test_board.c src\board.c src\boardcols.c src\lb.c src\agents.c src\importer.c %OUT%\sqlite3.obj /Fe%OUT%\test_board.exe /link /INCREMENTAL:NO || exit /b 1
 %OUT%\test_board.exe || exit /b 1
 
-cl %CFLAGS% tests\test_lb.c src\lb.c src\lb_live.c src\agents.c %OUT%\sqlite3.obj /Fe%OUT%\test_lb.exe /link /INCREMENTAL:NO || exit /b 1
+cl %CFLAGS% tests\test_lb.c src\lb.c src\lb_live.c src\agents.c src\importer.c %OUT%\sqlite3.obj /Fe%OUT%\test_lb.exe /link /INCREMENTAL:NO || exit /b 1
 %OUT%\test_lb.exe || exit /b 1
-cl %CFLAGS% tests\test_agents.c src\agents.c src\lb.c src\lb_live.c %OUT%\sqlite3.obj /Fe%OUT%\test_agents.exe /link /INCREMENTAL:NO || exit /b 1
+cl %CFLAGS% tests\test_agents.c src\agents.c src\importer.c src\lb.c src\lb_live.c %OUT%\sqlite3.obj /Fe%OUT%\test_agents.exe /link /INCREMENTAL:NO || exit /b 1
 %OUT%\test_agents.exe || exit /b 1
+cl %CFLAGS% tests\test_importer.c src\importer.c src\agents.c src\lb.c src\lb_live.c %OUT%\sqlite3.obj /Fe%OUT%\test_importer.exe /link /INCREMENTAL:NO || exit /b 1
+%OUT%\test_importer.exe || exit /b 1
 
 cl %CFLAGS% tests\test_conformance.c src\conformance.c src\term.c src\text.c src\settings.c src\theme.c src\status.c /Fe%OUT%\test_conformance.exe /link /INCREMENTAL:NO vendor\ghostty-vt\lib\ghostty-vt.lib || exit /b 1
 %OUT%\test_conformance.exe || exit /b 1

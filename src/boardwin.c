@@ -338,6 +338,24 @@ static void quote_arg(wchar_t *out, size_t cap, const wchar_t *s) {
   out[k] = 0;
 }
 
+/* Ctrl+V into the box: the first line of what is on the clipboard. */
+static void paste_into_title(void) {
+  if (!OpenClipboard(app.hwnd)) return;
+  HANDLE h = GetClipboardData(CF_UNICODETEXT);
+  const wchar_t *w = h ? GlobalLock(h) : NULL;
+  if (w) {
+    while (*w == L' ' || *w == L'\t' || *w == L'\r' || *w == L'\n') w++;
+    for (; *w && *w != L'\r' && *w != L'\n' && ntitle < 160; w++) {
+      title[ntitle++] = *w;
+      title[ntitle] = 0;
+      if (WideCharToMultiByte(CP_UTF8, 0, title, -1, NULL, 0, NULL, NULL) > 201) { title[--ntitle] = 0; break; }
+    }
+    if (ntitle && IS_HIGH_SURROGATE(title[ntitle - 1])) title[--ntitle] = 0;
+    GlobalUnlock(h);
+  }
+  CloseClipboard();
+}
+
 static void add_idea(void) {
   int a = 0;
   while (a < ntitle && title[a] == L' ') a++;
@@ -345,7 +363,8 @@ static void add_idea(void) {
   if (lb_proc) { app_toast(L"Still busy with the last move"); return; }
   wchar_t q[400], args[480];
   quote_arg(q, 400, title + a);
-  _snwprintf_s(args, 480, _TRUNCATE, L"add --title %ls", q);
+  bool link = !wcsncmp(title + a, L"https://", 8); /* an issue or work item: lb import checks it letter by letter */
+  _snwprintf_s(args, 480, _TRUNCATE, link ? L"import %ls" : L"add --title %ls", q);
   if (!run_lb(args, true)) app_toast(L"Could not start lb.exe. Is it next to berth.exe?");
   adding = false;
 }
@@ -367,6 +386,7 @@ bool tasks_key(const KeyPress *k) {
   }
   if (adding && k->vk != VK_ESCAPE) { /* the box for a new idea takes every key */
     if (k->vk == VK_RETURN) add_idea();
+    else if (ctrl && k->vk == 'V') paste_into_title();
     else if (k->vk == VK_BACK) {
       if (ntitle) ntitle--;
       if (ntitle && IS_LOW_SURROGATE(title[ntitle])) ntitle--;
