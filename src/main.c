@@ -551,18 +551,19 @@ void app_focus_pane(int pane) {
   focus_changed();
 }
 
-/* A shell of its own for the task: `lb start N` is typed, so what happens is in front of you, and the
- * claim is the pane's. Start your agent there; it reads the task with `lb show`. */
-void app_start_task(int64_t id) {
+/* A shell of its own for the task: `lb run N --agent X` is typed, so what happens is in front of you, the claim is
+ * the pane's, and the agent starts there and reads the task with `lb show`. agent is a name from agents.txt: lower
+ * case letters, digits, - and _, so it is safe to type. */
+void app_start_task(int64_t id, const char *agent) {
   if (!new_tab(NULL, NULL)) return;
   Pane *p = focused_pane();
-  char text[40];
-  int n = snprintf(text, sizeof text, "lb start %lld\r", (long long)id);
-  if (p && n > 0) pane_write(p, text, (size_t)n);
+  char text[80];
+  int n = agent ? snprintf(text, sizeof text, "lb run %lld --agent %s\r", (long long)id, agent) : snprintf(text, sizeof text, "lb run %lld\r", (long long)id);
+  if (p && n > 0 && n < (int)sizeof text) pane_write(p, text, (size_t)n);
 }
 
-void app_start_task_in(int tab, int64_t id) {
-  if (tab == app.ntabs) { app_start_task(id); return; }
+void app_start_task_in(int tab, int64_t id, const char *agent) {
+  if (tab == app.ntabs) { app_start_task(id, agent); return; }
   if (tab < 0 || tab >= app.ntabs) return;
   Pane *p = pane_by_id(app.tab[tab].focus);
   bool idle = p && !p->exited;
@@ -576,16 +577,9 @@ void app_start_task_in(int tab, int64_t id) {
   app.cur = tab;
   app.tab[tab].zoomed = false;
   focus_changed();
-  char text[40];
-  int n = snprintf(text, sizeof text, "lb start %lld\r", (long long)id);
-  if (n > 0) pane_write(p, text, (size_t)n);
-}
-
-void app_new_task_tab(void) {
-  if (!new_tab(NULL, NULL)) return;
-  Pane *p = focused_pane();
-  static const char text[] = "lb add \"\"\x1b[D"; /* the cursor goes between the quotes */
-  if (p) pane_write(p, text, sizeof text - 1);
+  char text[80];
+  int n = agent ? snprintf(text, sizeof text, "lb run %lld --agent %s\r", (long long)id, agent) : snprintf(text, sizeof text, "lb run %lld\r", (long long)id);
+  if (n > 0 && n < (int)sizeof text) pane_write(p, text, (size_t)n);
 }
 
 /* Blocked panes first, then finished ones you have not looked at. */
