@@ -1,5 +1,6 @@
 /* test_board.c - the task board reads what lb wrote: order, one line each, what Enter does. */
 #include "../src/board.h"
+#include "../vendor/sqlite/sqlite3.h"
 #include "../src/boardcols.h"
 #include "../src/lb.h"
 #include <stdio.h>
@@ -186,6 +187,23 @@ int main(void) {
   CHECK(board_load(db, t, 3) == 3); /* a small room is respected */
 
   wipe();
+  /* the manual order shows: a task moved to the top of the column comes first; a log from before the order existed still loads */
+  wipe();
+  LB("", 0, "add", "One", "--ready");
+  LB("", 0, "add", "Two", "--ready");
+  LB("", 0, "move", "2", "--top");
+  static BoardTask t2[BOARD_MAX];
+  int n2 = board_load(db, t2, BOARD_MAX);
+  CHECK(n2 == 2 && t2[0].id == 2 && t2[1].id == 1);
+  {
+    sqlite3 *h = NULL;
+    sqlite3_open(db, &h);
+    sqlite3_exec(h, "DROP TRIGGER pos_on_insert; ALTER TABLE tasks DROP COLUMN pos; PRAGMA user_version = 3", NULL, NULL, NULL);
+    sqlite3_close(h);
+    n2 = board_load(db, t2, BOARD_MAX);
+    CHECK(n2 == 2 && t2[0].id == 1 && t2[1].id == 2); /* no pos: by number again */
+  }
+
   printf("%d checks, %d failures\n", checks, failures);
   return failures != 0;
 }

@@ -145,6 +145,17 @@ a new checkpoint, or the result when the task finished, else "Nothing new since 
 pane's marks, a person outside a pane always gets the whole read, and plain `lb show` is unchanged, so an agent that lost its context
 (/clear) still gets everything. Budgets are tests in `tests/test_lb.c` (`test_new_and_changes`, `test_findings`).
 
+## Order inside a column
+
+A column is the tasks of one status; their order is priority, then `pos`, then number. `pos` is a real number (log version 4, set to
+`id * 1024` for old tasks; a trigger gives a new task the largest + 1024, so new tasks go last and nothing changes until somebody moves one).
+`lb move N --before M | --after M | --top | --bottom` puts N between two neighbours: pos = the middle of theirs, and N takes the priority of
+the side it was dropped on (otherwise a higher priority next door would undo the drop). When two neighbours are closer than 1e-6 the column
+is numbered afresh (spacing 1024), which keeps the order, so only one row changes per drop in the usual case. A `moved` event is written
+(it is not news for `show --new`). Anchors must be in the same status; done tasks are ordered by when they finished and are refused.
+`board.c` reads `pos` when the log has it and falls back for older logs. The window does not use it yet: the drag polish (insertion line,
+lift, `lb move` on drop) is the next step in `boardwin.c`/`frame.c`.
+
 ## Not done yet
 
 - A "can start" count in the status bar; starting an agent (not just a shell) from the board.
