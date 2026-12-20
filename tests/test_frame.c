@@ -317,7 +317,7 @@ static void test_board(void) {
   board_geom(&v.g, f.area, 96, false);
   w.in.board = &v;
   draw(&w, &hits);
-  CHECK(wrote("Can start") && wrote("Doing") && wrote("Ideas") && wrote("Done this week"));
+  CHECK(wrote("Can start") && wrote("Doing") && wrote("Ideas") && wrote("Recently done"));
   CHECK(wrote("#1 Fix the exporter") && wrote("#2 Idea for later") && wrote("#3 Write docs"));
   CHECK(wrote("ready to start") && wrote("an idea") && wrote("pane 4"));
   CHECK(wrote("Enter jump or start"));

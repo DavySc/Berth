@@ -117,7 +117,7 @@ BoardOp board_move(CardState s, BoardCol to, const wchar_t **why) {
       *why = L"A finished task can only be reopened";
       return OP_NONE;
   }
-  if (to == COL_DOING) *why = L"Start it in a pane: drop it on a tab";
+  if (to == COL_DOING) *why = s == CS_CAN ? L"Start it in a pane: drop it on a tab" : s == CS_IDEA ? L"Make it ready first (R), then start it" : L"It waits for other tasks";
   else if (to == COL_DONE) *why = L"Finishing needs a result: the agent runs lb done";
   return OP_NONE;
 }

@@ -155,7 +155,7 @@ static void test_board_moves(void) {
   CHECK(PERSON("ready 1") == LB_REFUSED && said("is done"));
   CHECK(PERSON("reopen 2") == LB_REFUSED && said("not done"));
   CHECK(PERSON("reopen 1") == LB_OK && has("#1 ready"));
-  CHECK(PERSON("show 1") == LB_OK && has("One: ready"));
+  CHECK(PERSON("show 1") == LB_OK && has("One: ready") && has("first try"));
   CHECK(PERSON("reopen 99") == LB_NO_TASK);
   CHECK(PERSON("reopen") == LB_USAGE);
 }

@@ -74,11 +74,11 @@ berth could set that in the pane environment itself, a follow-up that needs a Wi
 ## The board
 
 A view over the panes (Ctrl+Shift+K), drawn by `frame.c`; the state is in `boardwin.c`, the rules in `boardcols.c` (pure, tested).
-Four columns: Ideas, Can start (tasks waiting for others sit here, dimmed), Doing, Done this week (the latest ten). A card
+Four columns: Ideas, Can start (tasks waiting for others sit here, dimmed), Doing, Recently done (the latest ten, of any age). A card
 has seven looks: idea, can start, waiting, doing here, doing elsewhere, quiet for 30 minutes or more, done.
 The view reads the log itself, read-only, at most every 1.5 s, so `lb` is not needed to look. The window never writes to the
 log: a move is `lb.exe ready|propose|release --force|reopen N`, started on its own with an environment without `BERTH_PANE`
-(`--force` is only honoured without a pane, so an agent cannot use it), and the log is read again when it finishes. One at a
+(`--force` is only honoured without any `BERTH_*` variable; an agent that clears them could still use it, so it guards against mistakes and is not a lock), and the log is read again when it finishes. One at a
 time; a refusal's first line shows as a toast.
 
 | From | To | Result |

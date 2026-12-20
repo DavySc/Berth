@@ -113,7 +113,7 @@ reads one short answer, not a file. `lb next` shows what may be started, `lb sta
 are in (a claim ends by itself when that pane goes away), `lb show` brings back brief, summary and the last findings,
 `lb note`, `lb checkpoint` and `lb done` write to it. `lb skill` prints the text for an agent's CLAUDE.md, `lb help`
 lists everything. The log is `%LOCALAPPDATA%\Berth\logbook.db`; agents in WSL run `lb.exe` and never open the file.
-The task board (Ctrl+Shift+K) shows four columns over the panes: Ideas, Can start, Doing and Done this week. Arrow keys pick a
+The task board (Ctrl+Shift+K) shows four columns over the panes: Ideas, Can start, Doing and Recently done. Arrow keys pick a
 card, Enter jumps to the pane (Doing) or starts the task in a new tab (Can start; `lb` must be on the shell's PATH), Space opens
 the details, **R** makes an idea ready (or reopens a finished task), **P** turns a ready task back into an idea, **N** opens a tab
 with `lb add ""` typed, **/** filters. Cards can be dragged: to another column to move them (Doing to Can start asks first, then

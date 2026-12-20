@@ -695,7 +695,7 @@ void action_run(Action a) {
   Pane *p = focused_pane();
   switch (a) {
     case ACT_PALETTE: if (app.palette.open) palette_close(); else palette_open(); break;
-    case ACT_TASKS: if (app.palette.open && app.palette.tasks) palette_close(); else tasks_open(); break;
+    case ACT_TASKS: if (app.palette.open && app.palette.tasks) tasks_close(); else tasks_open(); break;
     case ACT_NEW_TAB: new_tab(NULL, NULL); break;
     case ACT_RENAME_TAB: palette_rename(cur_tab()->focus, cur_tab()->name); break;
     case ACT_CLOSE_PANE: if (p) close_pane_ex(p->id, true); break;

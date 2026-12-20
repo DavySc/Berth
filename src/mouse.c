@@ -351,6 +351,15 @@ static void button_up(GhosttyMouseButton button, int x, int y) {
 
 /* Something else took the mouse (Alt+Tab, a dialog): the releases will never
  * arrive, so send them, or the program thinks the buttons are still down. */
+void mouse_end_drag(void) {
+  Pane *p = drag == DRAG_REPORT ? pane_by_id(drag_pane) : NULL;
+  GhosttyMouseButton button;
+  while (p && buttons_drop(&down, &button))
+    report(p, GHOSTTY_MOUSE_ACTION_RELEASE, button, last_pos.x, last_pos.y, down.held != 0);
+  down = (Buttons){ 0 };
+  drag = DRAG_NONE;
+}
+
 static void capture_lost(void) {
   Pane *p = drag == DRAG_REPORT ? pane_by_id(drag_pane) : NULL;
   GhosttyMouseButton button;

@@ -934,7 +934,7 @@ static void board(Canvas *c, const BoardView *v) {
     label(c, g->header, n, false, muted, ALIGN_RIGHT);
   }
 
-  static const wchar_t *const names[COL_N] = { L"Ideas", L"Can start", L"Doing", L"Done this week" };
+  static const wchar_t *const names[COL_N] = { L"Ideas", L"Can start", L"Doing", L"Recently done" };
   for (int col = 0; col < COL_N; col++) {
     const ColList *cl = &v->cols->col[col];
     bool target = v->dragging && v->drag_col == col;

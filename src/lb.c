@@ -781,7 +781,7 @@ int lb_run(int argc, const char *const *argv, const LbEnv *env, FILE *out, FILE 
   int n = 0;
   for (int i = 0; i < argc && n < 64; i++) {
     if (!strcmp(argv[i], "--tokens")) r.tokens = true;
-    else if (!strcmp(argv[i], "--force") && !env->who_pane) r.force = true; /* an agent has a pane, so it cannot */
+    else if (!strcmp(argv[i], "--force") && !env->who_pane && !env->who_host[0] && !env->who_session[0]) r.force = true; /* a person has no BERTH_* variables. An agent that clears them can still do it: this is a guard against mistakes, not a lock */
     else args[n++] = argv[i];
   }
   int rc;

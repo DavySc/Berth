@@ -9,6 +9,7 @@
 #include "board.h"
 #include "boardcols.h"
 #include "client.h"
+#include "mouse.h"
 #include "render.h"
 
 #define DRAG_PX 6
@@ -44,9 +45,13 @@ static int64_t click_id;
 /* a release that asked first */
 static BoardOp pending_op;
 static int64_t pending_id;
+static int pending_pane; /* the claim the question was about */
 static wchar_t note[160];
 
 static HANDLE lb_proc, lb_out;
+static ULONGLONG lb_started;
+static char lb_text[256]; /* what it has said so far */
+static DWORD lb_len;
 
 static bool log_path(char *out, size_t cap) {
   wchar_t w[MAX_PATH];
@@ -83,7 +88,7 @@ static wchar_t *person_env(void) {
       memcpy(out + at, e, n * sizeof *out);
       at += n;
     }
-    out[at] = 0;
+    out[at] = out[at + 1] = 0;
   }
   FreeEnvironmentStringsW(all);
   return out;
@@ -118,6 +123,8 @@ static bool run_lb(const wchar_t *args, bool wait) {
   if (wait) {
     lb_proc = pi.hProcess;
     lb_out = rd;
+    lb_started = GetTickCount64();
+    lb_len = 0;
   } else {
     CloseHandle(pi.hProcess);
   }
@@ -157,8 +164,8 @@ static bool reload(void) {
     sweep_at = read_at;
     run_lb(L"ls", false);
   }
-  if (same) return false;
-  rebuild();
+  rebuild(); /* also moves time on: quiet claims turn idle, panes that closed stop being "here" */
+  (void)same;
   return true;
 }
 
@@ -170,6 +177,7 @@ static int index_of(int64_t id) {
 
 /* ------------------------------------------------------------------ open and close */
 void tasks_open(void) {
+  mouse_end_drag();
   app.palette.open = true;
   app.palette.tasks = true;
   filtering = false;
@@ -226,12 +234,14 @@ static void do_move(BoardOp op, int64_t id) {
     wcscat_s(args, 96, i ? L" " : L"");
     wcscat_s(args, 96, w);
   }
-  if (!run_lb(args, true)) app_toast(L"Still busy with the last move");
+  if (lb_proc) { app_toast(L"Still busy with the last move"); return; }
+  if (!run_lb(args, true)) app_toast(L"Could not start lb.exe. Is it next to berth.exe?");
 }
 
 static void ask_release(const BoardTask *t) {
   pending_op = OP_RELEASE;
   pending_id = t->id;
+  pending_pane = t->claim_pane;
   _snwprintf_s(note, 160, _TRUNCATE, L"Take #%lld back from pane %d? The agent there keeps running.    Enter yes    Esc no", (long long)t->id, t->claim_pane);
 }
 
@@ -290,7 +300,9 @@ bool tasks_key(const KeyPress *k) {
   }
   if (pending_op) {
     if (k->vk == VK_RETURN) {
-      do_move(pending_op, pending_id);
+      int at = index_of(pending_id);
+      if (at < 0 || tasks[at].claim_pane != pending_pane) app_toast(L"It changed meanwhile. Look again");
+      else do_move(pending_op, pending_id);
       pending_op = OP_NONE;
       note[0] = 0;
     }
@@ -341,7 +353,7 @@ static void drag_target(int x, int y) {
   drag_why = NULL;
   drag_ok = false;
   int ti = index_of(press_id);
-  if (ti < 0) { tasks_cancel_drag(); return; } /* it is gone from the log */
+  if (ti < 0) { tasks_cancel_drag(); ReleaseCapture(); return; } /* it is gone from the log */
   int tab = render_tab_at(x, y);
   if (tab >= 0) {
     drag_tab = tab;
@@ -441,13 +453,25 @@ void tasks_wheel(int dir) {
 bool tasks_tick(void) {
   bool open = app.palette.open && app.palette.tasks;
   bool redraw = false;
+  if (lb_proc) {
+    DWORD avail = 0; /* drained as it comes, so a chatty lb never fills the pipe, and nothing here can block */
+    while (lb_out && lb_len < sizeof lb_text - 1 && PeekNamedPipe(lb_out, NULL, 0, NULL, &avail, NULL) && avail) {
+      DWORD got = 0;
+      if (!ReadFile(lb_out, lb_text + lb_len, (DWORD)(sizeof lb_text - 1 - lb_len), &got, NULL) || !got) break;
+      lb_len += got;
+    }
+    if (lb_len >= sizeof lb_text - 1 && lb_out) { /* the rest is of no use: stop reading, let it finish */
+      CloseHandle(lb_out);
+      lb_out = NULL;
+    }
+  }
+  if (lb_proc && GetTickCount64() - lb_started > 10000) TerminateProcess(lb_proc, 1); /* hung: the next tick reaps it */
   if (lb_proc && WaitForSingleObject(lb_proc, 0) == WAIT_OBJECT_0) {
     DWORD code = 0;
     GetExitCodeProcess(lb_proc, &code);
-    char out[256] = "";
-    DWORD got = 0;
-    if (lb_out) ReadFile(lb_out, out, sizeof out - 1, &got, NULL);
-    out[got] = 0;
+    char out[256];
+    memcpy(out, lb_text, lb_len);
+    out[lb_len] = 0;
     char *nl = strpbrk(out, "\r\n");
     if (nl) *nl = 0;
     CloseHandle(lb_proc);
