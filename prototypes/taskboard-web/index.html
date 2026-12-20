@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><title>Task board prototype</title>
 <meta name="claude:search" content="A kanban-style task board prototype with four columns (ideas, can start, doing, recently done). Tap or drag cards to move them, see optimistic updates and refusals, and open a drawer showing what an AI agent would read and its token cost. Works with keyboard, touch and a command menu. Resembles Linear or Trello with simulated agents.">
-<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
 <meta name="color-scheme" content="light dark">
 <style>
 :root{--bg:#14161a;--panel:#1b1e24;--card:#22262d;--line:#2d323b;--text:#e7e9ee;--dim:#8b93a1;--accent:#7aa2ff;--ok:#5fd39a;--warn:#f1b84b;--bad:#ef6f6f}
@@ -40,6 +40,7 @@ footer .msg{flex:1}footer .err{color:var(--bad)}
 @media (max-width:720px){
  header{padding:10px 12px;padding-top:max(10px,env(safe-area-inset-top))}
  #hint,#open-menu kbd,footer .keys,#drawer .keys{display:none}
+ header{gap:8px}header h1{flex:0}#count{display:none}
  button.k{min-height:40px;padding:6px 12px}
  main{display:flex;overflow-x:auto;scroll-snap-type:x mandatory;gap:10px;padding:10px 12px;-webkit-overflow-scrolling:touch}
  .col{flex:0 0 84vw;scroll-snap-align:center}
@@ -52,11 +53,16 @@ footer .msg{flex:1}footer .err{color:var(--bad)}
  #drawer h3{padding-right:44px}
 }
 @media (pointer:coarse){.card{cursor:pointer}}
+#composer{position:fixed;left:0;right:0;bottom:0;display:none;gap:8px;padding:12px 12px calc(12px + env(safe-area-inset-bottom));background:var(--panel);border-top:1px solid var(--line);box-shadow:0 -10px 40px #0005;z-index:60}
+#composer.open{display:flex}#composer input{flex:1;min-width:0;min-height:44px;font:16px system-ui,sans-serif;background:var(--card);color:var(--text);border:1px solid var(--line);border-radius:8px;padding:0 12px;outline:0}
+#composer input:focus{border-color:var(--accent)}#composer button{min-height:44px;padding:0 16px;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--text);font:inherit;cursor:pointer}#composer button.go{background:var(--accent);border-color:var(--accent);color:#fff}
+.col h2 .add{background:none;border:0;color:var(--accent);font:inherit;text-transform:none;letter-spacing:0;cursor:pointer;min-height:32px;padding:0 4px}
 </style></head><body>
-<header><h1>Tasks</h1><span id="count" style="color:var(--dim)"></span><span class="sp"></span><span id="hint" style="color:var(--dim)">simulated agents</span><button class="k" id="open-menu"><kbd>Ctrl K</kbd> Commands</button></header>
+<header><h1>Tasks</h1><span id="count" style="color:var(--dim)"></span><span class="sp"></span><span id="hint" style="color:var(--dim)">simulated agents</span><button class="k" id="new-idea">+ New idea</button><button class="k" id="open-menu"><kbd>Ctrl K</kbd> Commands</button></header>
 <main id="board"></main>
 <footer><span class="msg" id="msg">Tap a card for actions. Swipe sideways for more columns.</span><span id="chg"></span></footer>
 <aside id="drawer"></aside>
+<form id="composer" autocomplete="off"><input id="ctitle" type="text" enterkeyhint="done" placeholder="New idea…" maxlength="200" aria-label="New idea"><button type="submit" class="go">Add</button><button type="button" id="cancel">Cancel</button></form>
 <div id="menu"><div class="box"><input id="q" placeholder="Type a command…" autocomplete="off"><ul id="list"></ul></div></div>
 <script>
 // ---- the "log": the source of truth, with a change counter like the real lb would have ----
@@ -93,7 +99,7 @@ function quiet(t){return t.state==="doing"&&Date.now()-t.last>30*60e3}
 function render(){const b=document.getElementById("board");b.innerHTML="";
  for(const [k,name] of COLS){const col=document.createElement("section");col.className="col";col.dataset.k=k;
   const list=tasks.filter(t=>t.state===k).sort((a,b)=>a.id-b.id);
-  col.innerHTML=`<h2><span>${name}</span><span>${list.length}</span></h2><div class="cards"></div>`;
+  col.innerHTML=`<h2><span>${name}</span><span>${k==="idea"?`<button class="add" data-add aria-label="New idea">+ New</button> `:""}${list.length}</span></h2><div class="cards"></div>`;
   const box=col.querySelector(".cards");
   for(const t of list){const c=document.createElement("div");
    c.className="card"+(t.id===sel?" sel":"")+(pending.has(t.id)?" pending":"")+(t.waiting?" waiting":"");c.draggable=true;c.dataset.id=t.id;
@@ -103,6 +109,7 @@ function render(){const b=document.getElementById("board");b.innerHTML="";
    c.onpointerdown=e=>{if(e.pointerType!=="mouse"){c.draggable=false;press(e,t,c)}};c.oncontextmenu=e=>{if(touch.matches)e.preventDefault()};c.ondragstart=e=>{e.dataTransfer.setData("t",t.id);c.classList.add("drag")};c.ondragend=()=>c.classList.remove("drag");box.appendChild(c)}
   col.ondragover=e=>{e.preventDefault();col.classList.add("over")};col.ondragleave=()=>col.classList.remove("over");
   col.ondrop=e=>{e.preventDefault();col.classList.remove("over");move(+e.dataTransfer.getData("t"),k)};b.appendChild(col)}
+ document.querySelectorAll("[data-add]").forEach(b=>b.onclick=()=>composer(true));
  document.getElementById("count").textContent=tasks.filter(t=>t.state==="ready"&&!t.waiting).length+" can start";
  document.getElementById("chg").textContent="change #"+change;}
 // ---- touch drag: long-press picks a card up, drag across columns (the strip scrolls at the edges), release to drop ----
@@ -142,8 +149,13 @@ function openDrawer(id){sel=id;const t=tasks.find(x=>x.id===id),d=document.getEl
  d.querySelectorAll("[data-t]").forEach(b=>b.onclick=()=>{tier=b.dataset.t;openDrawer(id)});render()}
 // ---- command menu: every action lives here ----
 const cmds=[["Mark ready","R",()=>move(sel,"ready")],["Propose (back to ideas)","P",()=>move(sel,"idea")],["Release (stop claim)","",()=>move(sel,"ready")],["Reopen","",()=>move(sel,"ready")],
- ["Show details","Enter",()=>openDrawer(sel)],["New idea…","N",()=>{newIdea()}]];
-function newIdea(){const id=Math.max(...tasks.map(t=>t.id))+1;commit(()=>tasks.push({id,title:"New idea",state:"idea",findings:[],summary:""}),id);sel=id;render();say("Added #"+id+" as an idea")}
+ ["Show details","Enter",()=>openDrawer(sel)],["New idea…","N",()=>composer(true)]];
+function newIdea(title){title=(title||"").trim();if(!title)return;const id=Math.max(...tasks.map(t=>t.id))+1;commit(()=>tasks.push({id,title,state:"idea",findings:[],summary:""}),id);sel=id;render();say("Added #"+id+" as an idea")}
+const comp=document.getElementById("composer"),ct=document.getElementById("ctitle");
+function composer(open){comp.classList.toggle("open",open);if(open){document.getElementById("drawer").classList.remove("open");ct.value="";ct.focus()}else ct.blur()}
+comp.onsubmit=e=>{e.preventDefault();newIdea(ct.value);composer(false)};
+document.getElementById("cancel").onclick=()=>composer(false);ct.onkeydown=e=>{e.stopPropagation();if(e.key==="Escape")composer(false)};
+document.getElementById("new-idea").onclick=()=>composer(true);
 let mi=0;function menu(open){const m=document.getElementById("menu");m.classList.toggle("open",open);if(open){q.value="";mi=0;draw();q.focus()}}
 function draw(){const f=q.value.toLowerCase();const items=cmds.filter(c=>c[0].toLowerCase().includes(f));
  list.innerHTML=items.map((c,i)=>`<li class="${i===mi?"on":""}" data-i="${i}"><span>${c[0]}</span><kbd>${c[1]}</kbd></li>`).join("");
@@ -161,7 +173,7 @@ addEventListener("keydown",e=>{
  if(e.key==="j"||e.key==="k"){const l=col(t.state),i=l.indexOf(t),n=l[i+(e.key==="j"?1:-1)];if(n)sel=n.id}
  else if(e.key==="h"||e.key==="l"){const l=col(COLS[Math.max(0,Math.min(3,ci+(e.key==="l"?1:-1)))][0]);if(l.length)sel=l[0].id}
  else if(e.key==="r")return move(sel,"ready");else if(e.key==="p")return move(sel,"idea");
- else if(e.key==="n")return newIdea();else if(e.key==="Enter")return openDrawer(sel);
+ else if(e.key==="n"){e.preventDefault();return composer(true)}else if(e.key==="Enter")return openDrawer(sel);
  render()});
 // ---- simulated agents + the change feed: surfaces ask "changes since N", not "everything" ----
 let seen=0;setInterval(()=>{const t=tasks.find(x=>x.id===57);if(t&&t.state==="doing"){commit(()=>{t.last=Date.now();t.findings.push("step "+(t.findings.length+1)+" done")},57)}
