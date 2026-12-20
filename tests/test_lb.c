@@ -23,6 +23,12 @@ static struct {
   int during_pane;
 } world;
 
+static char tabbed[2048]; /* what the tab was told, since the last clear */
+static void emit(void *ctx, const char *b, size_t n) {
+  (void)ctx;
+  if (strlen(tabbed) + n < sizeof tabbed) strncat(tabbed, b, n);
+}
+
 static int64_t clock_now(void *ctx) { (void)ctx; return world.now; }
 
 static void live(void *ctx, const char *session, LbLive *out) {
@@ -95,7 +101,8 @@ static int lbx(const char *session, const char *host, int pane, const char *line
     }
     if (*p) *p++ = 0;
   }
-  LbEnv env = { .db = db, .who_pane = pane, .now = clock_now, .live = live };
+  LbEnv env = { .db = db, .who_pane = pane, .now = clock_now, .live = live, .emit = emit };
+  tabbed[0] = 0;
   snprintf(env.who_host, sizeof env.who_host, "%s", host);
   snprintf(env.who_session, sizeof env.who_session, "%s", session);
   FILE *fo = tmpfile(), *fe = tmpfile();
@@ -299,6 +306,60 @@ static void test_races_and_edges(void) {
   CHECK(PANE("1", HOST_A, 1, "show") == LB_OK && has("same second") && !has("before") && !has("last 0"));
 }
 
+/* the tab: what Berth's status parser would read */
+static void test_tab(void) {
+  wipe();
+  berth(0, "1", HOST_A, 2);
+  PERSON("add 'Fix exporter' --ready");
+  CHECK(PANE("1", HOST_A, 1, "start 1") == LB_OK);
+  /* "#1 Fix exporter" in base64 */
+  CHECK(strstr(tabbed, "\x1b]7501;state=working:app=lb:msg=IzEgRml4IGV4cG9ydGVy\x1b\\") != NULL);
+  CHECK(PANE("1", HOST_A, 1, "status blocked --kind permission") == LB_OK && out[0] == 0 &&
+        strstr(tabbed, "state=blocked:kind=permission:app=lb:msg=IzEgRml4IGV4cG9ydGVy") != NULL);
+  CHECK(PANE("1", HOST_A, 1, "status idle") == LB_OK && strstr(tabbed, "state=idle:app=lb:msg=") != NULL);
+  CHECK(PANE("1", HOST_A, 2, "status working") == LB_OK && strstr(tabbed, "state=working:app=lb") && !strstr(tabbed, "msg=")); /* no task */
+  CHECK(PERSON("status working") == LB_OK && tabbed[0] == 0);                   /* not in a pane: silent, and not an error */
+  CHECK(PANE("1", HOST_A, 1, "status flying") == LB_USAGE);
+  CHECK(PANE("1", HOST_A, 1, "status blocked --kind weird") == LB_USAGE);
+  CHECK(PANE("1", HOST_A, 1, "done 'ok'") == LB_OK && strstr(tabbed, "state=done:app=lb:msg=IzEgRml4") != NULL);
+  /* a long title is cut between characters: "#2 " + "a" + 3-byte characters leaves room that ends inside one */
+  static char add[600];
+  strcpy(add, "add 'a");
+  for (int i = 0; i < 60; i++) strcat(add, "\xE4\xB8\xAD");
+  strcat(add, "' --ready");
+  PERSON(add);
+  CHECK(PANE("1", HOST_A, 1, "start 2") == LB_OK);
+  const char *m = strstr(tabbed, ":msg=");
+  CHECK(m != NULL);
+  if (m) {
+    static const char abc[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    unsigned char dec[400];
+    size_t n = 0;
+    unsigned acc = 0;
+    int bits = 0;
+    for (m += 5; *m && *m != '\x1b' && *m != '='; m++) {
+      acc = acc << 6 | (unsigned)(strchr(abc, *m) - abc);
+      bits += 6;
+      if (bits >= 8) { bits -= 8; dec[n++] = (unsigned char)(acc >> bits); acc &= (1u << bits) - 1; }
+    }
+    dec[n] = 0;
+    CHECK(n == 3 + 1 + 51 * 3 && !memcmp(dec, "#2 a\xE4\xB8\xAD", 7) && ((dec[n - 3] == 0xE4) && dec[n - 2] == 0xB8 && dec[n - 1] == 0xAD));
+  }
+}
+
+static void test_hooks(void) {
+  wipe();
+  CHECK(PERSON("hooks") == LB_OK && has("\"PreToolUse\"") && has("lb.exe status working || true\" }]") && !has("/dev/tty") && has("\"matcher\": \"permission_prompt\""));
+  CHECK(PERSON("hooks --wsl") == LB_OK && has("lb.exe status working --print 2>/dev/null > /dev/tty || true") && has("status done --print"));
+  CHECK(PERSON("hooks --what") == LB_USAGE);
+  /* a hook inside WSL prints the bytes instead of writing them, and prints nothing outside a pane */
+  berth(0, "1", HOST_A, 1);
+  PERSON("add T --ready");
+  PANE("1", HOST_A, 1, "start 1");
+  CHECK(PANE("1", HOST_A, 1, "status working --print") == LB_OK && has("\x1b]7501;state=working") && tabbed[0] == 0);
+  CHECK(PERSON("status working --print") == LB_OK && out[0] == 0);
+}
+
 static void test_live_parse(void) {
   LbLive l;
   CHECK(lb_live_parse("{\"host\":\"0123456789abcdef\",\"revision\":4,\"panes\":[]}\n", &l) && l.known && l.berth_up && l.count == 0 &&
@@ -330,6 +391,8 @@ int main(void) {
   test_sessions();
   test_findings();
   test_races_and_edges();
+  test_tab();
+  test_hooks();
   test_live_parse();
   wipe();
   printf("%d checks, %d failures\n", checks, failures);

@@ -10,8 +10,9 @@ built and why it differs from those notes.
 | --- | --- | --- |
 | Host id (`BERTH_HOST`, `ls --json` `host`) | merged, PR 13 | names a pane across host restarts: pane numbers start at 1 again |
 | `lb.exe` | this PR | the task log: tasks, claims tied to panes, findings, compact reads. Own SQLite file |
-| Tab status and task number, task board | next | Berth shows who works on what |
-| Hooks and the CLAUDE.md text | next | `lb skill` prints the text; hooks keep the heartbeat and the status |
+| Tab status and task number | this PR | `lb start/done/release/status` send OSC 7501 with `#57 Title`; the tab row shows it with no change to Berth's code |
+| Hooks and the CLAUDE.md text | this PR | `lb hooks [--wsl]` prints the Claude Code hooks (heartbeat + tab); `lb skill` the CLAUDE.md text |
+| Task board | next | Berth shows all tasks and jumps to the pane |
 
 ## Rules (kept by `src/lb.c`, tested in `tests/test_lb.c`)
 
@@ -58,8 +59,19 @@ Run: `java -cp tla2tools.jar tlc2.TLC -config BerthClaimsLB.cfg -deadlock BerthC
 - OSC 7501 through the tty is the hook route for status; `berthctl status` is the fallback if the write does not
   reach Berth from WSL. Not tested here (needs Davy's machine).
 
+## The tab
+
+The tab already shows a pane's status word and message (OSC 7501, `frame_summary_add`). So the task number is
+not a new Berth feature: `lb` sends `state=working:app=lb:msg=<base64 "#57 Fix exporter">` when a pane starts
+a task, and the hooks (`lb hooks`) keep it current: working on every tool call, blocked with a kind on a
+permission prompt or question, done on Stop. `lb.exe` writes to `CONOUT$`; a hook in WSL has no Windows console,
+so `lb hooks --wsl` has it print the bytes (`--print`) and the shell sends them to its own `/dev/tty`.
+Not tested here: whether those bytes reach Berth from WSL (needs Davy's machine).
+Hooks end in `|| true`: a hook that exits 2 would block Claude Code. In WSL, `lb.exe` only sees
+`BERTH_HOST`/`BERTH_PANE` if `WSLENV` lists them (`export WSLENV=$WSLENV:BERTH_HOST:BERTH_PANE:BERTH_SESSION`);
+berth could set that in the pane environment itself, a follow-up that needs a Windows test.
+
 ## Not done yet
 
-- Berth UI (tab status word with task number, "can start" list, board).
-- Hooks: PreToolUse touches the heartbeat (`lb touch`), Stop sets status; installer text.
+- The task board in Berth ("can start" list, jump to the pane).
 - `berthctl status` for Claude Code on native Windows.
