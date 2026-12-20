@@ -67,6 +67,9 @@ a task, and the hooks (`lb hooks`) keep it current: working on every tool call, 
 permission prompt or question, done on Stop. `lb.exe` writes to `CONOUT$`; a hook in WSL has no Windows console,
 so `lb hooks --wsl` has it print the bytes (`--print`) and the shell sends them to its own `/dev/tty`.
 Not tested here: whether those bytes reach Berth from WSL (needs Davy's machine).
+Hooks end in `|| true`: a hook that exits 2 would block Claude Code. In WSL, `lb.exe` only sees
+`BERTH_HOST`/`BERTH_PANE` if `WSLENV` lists them (`export WSLENV=$WSLENV:BERTH_HOST:BERTH_PANE:BERTH_SESSION`);
+berth could set that in the pane environment itself, a follow-up that needs a Windows test.
 
 ## Not done yet
 

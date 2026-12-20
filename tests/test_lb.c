@@ -322,14 +322,34 @@ static void test_tab(void) {
   CHECK(PANE("1", HOST_A, 1, "status flying") == LB_USAGE);
   CHECK(PANE("1", HOST_A, 1, "status blocked --kind weird") == LB_USAGE);
   CHECK(PANE("1", HOST_A, 1, "done 'ok'") == LB_OK && strstr(tabbed, "state=done:app=lb:msg=IzEgRml4") != NULL);
-  /* a long title is cut in a character, not through one */
-  PERSON("add '\xE4\xB8\xAD\xE4\xB8\xAD\xE4\xB8\xAD\xE4\xB8\xAD\xE4\xB8\xAD\xE4\xB8\xAD\xE4\xB8\xAD\xE4\xB8\xAD\xE4\xB8\xAD\xE4\xB8\xAD\xE4\xB8\xAD\xE4\xB8\xAD\xE4\xB8\xAD\xE4\xB8\xAD\xE4\xB8\xAD\xE4\xB8\xAD\xE4\xB8\xAD\xE4\xB8\xAD\xE4\xB8\xAD\xE4\xB8\xAD\xE4\xB8\xAD\xE4\xB8\xAD\xE4\xB8\xAD\xE4\xB8\xAD\xE4\xB8\xAD\xE4\xB8\xAD\xE4\xB8\xAD\xE4\xB8\xAD\xE4\xB8\xAD\xE4\xB8\xAD\xE4\xB8\xAD\xE4\xB8\xAD\xE4\xB8\xAD\xE4\xB8\xAD\xE4\xB8\xAD\xE4\xB8\xAD\xE4\xB8\xAD\xE4\xB8\xAD\xE4\xB8\xAD\xE4\xB8\xAD\xE4\xB8\xAD\xE4\xB8\xAD\xE4\xB8\xAD\xE4\xB8\xAD\xE4\xB8\xAD\xE4\xB8\xAD\xE4\xB8\xAD\xE4\xB8\xAD\xE4\xB8\xAD\xE4\xB8\xAD\xE4\xB8\xAD\xE4\xB8\xAD\xE4\xB8\xAD' --ready");
-  CHECK(PANE("1", HOST_A, 1, "start 2") == LB_OK && strstr(tabbed, "state=working") != NULL);
+  /* a long title is cut between characters: "#2 " + "a" + 3-byte characters leaves room that ends inside one */
+  static char add[600];
+  strcpy(add, "add 'a");
+  for (int i = 0; i < 60; i++) strcat(add, "\xE4\xB8\xAD");
+  strcat(add, "' --ready");
+  PERSON(add);
+  CHECK(PANE("1", HOST_A, 1, "start 2") == LB_OK);
+  const char *m = strstr(tabbed, ":msg=");
+  CHECK(m != NULL);
+  if (m) {
+    static const char abc[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    unsigned char dec[400];
+    size_t n = 0;
+    unsigned acc = 0;
+    int bits = 0;
+    for (m += 5; *m && *m != '\x1b' && *m != '='; m++) {
+      acc = acc << 6 | (unsigned)(strchr(abc, *m) - abc);
+      bits += 6;
+      if (bits >= 8) { bits -= 8; dec[n++] = (unsigned char)(acc >> bits); acc &= (1u << bits) - 1; }
+    }
+    dec[n] = 0;
+    CHECK(n == 3 + 1 + 51 * 3 && !memcmp(dec, "#2 a\xE4\xB8\xAD", 7) && ((dec[n - 3] == 0xE4) && dec[n - 2] == 0xB8 && dec[n - 1] == 0xAD));
+  }
 }
 
 static void test_hooks(void) {
   wipe();
-  CHECK(PERSON("hooks") == LB_OK && has("\"PreToolUse\"") && has("lb.exe status working\" }]") && !has("/dev/tty") && has("\"matcher\": \"permission_prompt\""));
+  CHECK(PERSON("hooks") == LB_OK && has("\"PreToolUse\"") && has("lb.exe status working || true\" }]") && !has("/dev/tty") && has("\"matcher\": \"permission_prompt\""));
   CHECK(PERSON("hooks --wsl") == LB_OK && has("lb.exe status working --print 2>/dev/null > /dev/tty || true") && has("status done --print"));
   CHECK(PERSON("hooks --what") == LB_USAGE);
   /* a hook inside WSL prints the bytes instead of writing them, and prints nothing outside a pane */

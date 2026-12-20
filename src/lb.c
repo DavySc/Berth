@@ -712,7 +712,8 @@ static int cmd_status(Run *r, int argc, const char *const *argv) {
 
 /* The hooks for Claude Code's settings.json. In WSL the bytes go to the shell's own terminal. */
 static void print_hooks(Run *r, bool wsl) {
-  const char *tail = wsl ? " --print 2>/dev/null > /dev/tty || true" : "";
+  /* a hook that fails is shown to the user, and exit 2 even stops Claude: it must never fail */
+  const char *tail = wsl ? " --print 2>/dev/null > /dev/tty || true" : " || true";
   static const struct { const char *event, *matcher, *args; } h[] = {
     { "UserPromptSubmit", NULL, "working" },
     { "PreToolUse", NULL, "working" },
@@ -789,8 +790,13 @@ int lb_run(int argc, const char *const *argv, const LbEnv *env, FILE *out, FILE 
   else if (!strcmp(cmd, "release")) rc = cmd_act(&r, ACT_RELEASE, ac, av);
   else if (!strcmp(cmd, "touch")) rc = cmd_touch(&r);
   else if (!strcmp(cmd, "hooks")) {
-    print_hooks(&r, ac == 1 && !strcmp(av[0], "--wsl"));
-    rc = ac == 0 || (ac == 1 && !strcmp(av[0], "--wsl")) ? LB_OK : fail(&r, LB_USAGE, "usage: lb hooks [--wsl]");
+    bool wsl = ac == 1 && !strcmp(av[0], "--wsl");
+    if (ac == 0 || wsl) {
+      print_hooks(&r, wsl);
+      rc = LB_OK;
+    } else {
+      rc = fail(&r, LB_USAGE, "usage: lb hooks [--wsl]");
+    }
   } else if (!strcmp(cmd, "status")) rc = cmd_status(&r, ac, av);
   else if (!strcmp(cmd, "ready")) rc = cmd_set(&r, ac, av, "ready");
   else if (!strcmp(cmd, "propose")) rc = cmd_set(&r, ac, av, "proposed");
@@ -815,5 +821,6 @@ const char *lb_skill_text(void) {
     "- Learned something the next session needs? `lb note \"...\"`. Short, dated, one fact each.\n"
     "- Context getting long? `lb checkpoint \"what is done, what is next\"`, then /clear. `lb show` brings you back.\n"
     "- Finished? Check the acceptance criteria, then `lb done \"what changed, in a line or two\"`.\n"
-    "- Cannot continue? `lb release`, with a note saying why. Never leave a claim you are not working on.\n";
+    "- Cannot continue? `lb release`, with a note saying why. Never leave a claim you are not working on.\n"
+    "- In WSL, `lb.exe` only knows your pane if `export WSLENV=$WSLENV:BERTH_HOST:BERTH_PANE:BERTH_SESSION` is set (put it in ~/.bashrc).\n";
 }
