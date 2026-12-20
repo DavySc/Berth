@@ -34,6 +34,13 @@ static void test_parse(void) {
   CHECK(!strpbrk(p, "&|<>^%\"'`$;()"));
   /* redefining replaces */
   CHECK(agents_parse("claude = claude --model x {prompt}\n", &a, err, sizeof err) == 0 && a.n == 4 && agents_find(&a, "claude")->n == 4);
+  /* Notepad's mark, a name that cannot be mistaken for an option, a word that does not fit */
+  agents_defaults(&a);
+  CHECK(agents_parse("\xEF\xBB\xBF# mine\nbom = x {prompt}\n", &a, err, sizeof err) == 0 && agents_find(&a, "bom"));
+  agents_defaults(&a);
+  CHECK(agents_parse("--tokens = x\n", &a, err, sizeof err) == 1);
+  agents_defaults(&a);
+  CHECK(agents_parse("long = x {prompt}{prompt}{prompt}{prompt}\n", &a, err, sizeof err) == 0 && agents_expand(agents_find(&a, "long"), 1, store, argv) == -1);
   /* mistakes say which line */
   agents_defaults(&a);
   CHECK(agents_parse("ok = a\nbroken line\n", &a, err, sizeof err) == 2 && strstr(err, "expected"));
@@ -53,6 +60,7 @@ static void test_parse(void) {
 static const char *db = "test-agents.db";
 static char launched[AGENT_ARGS][AGENT_EXPANDED];
 static int nlaunched = -1, launch_code;
+static int refuse_prepare(void *ctx, const char *const *argv, int argc) { (void)ctx; (void)argv; (void)argc; return -1; }
 static int launch(void *ctx, const char *const *argv, int argc) {
   (void)ctx;
   nlaunched = argc;
@@ -115,6 +123,19 @@ static void test_run(void) {
   CHECK(lbx("test-agents.txt", "run 2", false, launch) == LB_FAILED && nlaunched == -1); /* not in a pane */
   lbx("test-agents.txt", "release", true, NULL);
   CHECK(lbx("test-agents.txt", "run 2 --agent claude", true, NULL) == LB_FAILED && strstr(err, "cannot start")); /* no launcher */
+  /* an agent that cannot be started (not on the PATH) claims nothing */
+  LbEnv e2 = { .db = db, .agents = "test-agents.txt", .launch = launch, .prepare = refuse_prepare };
+  snprintf(e2.who_host, sizeof e2.who_host, "0123456789abcdef");
+  snprintf(e2.who_session, sizeof e2.who_session, "1");
+  e2.who_pane = 1;
+  const char *runv[] = { "run", "2" };
+  nlaunched = -1;
+  FILE *fo = tmpfile(), *fe = tmpfile();
+  CHECK(lb_run(2, runv, &e2, fo, fe) == LB_FAILED && nlaunched == -1);
+  fclose(fo); fclose(fe);
+  CHECK(lbx("test-agents.txt", "ls", false, NULL) == LB_OK && strstr(out, "#2 ready"));
+  /* a title that starts with a dash */
+  CHECK(lbx(NULL, "add --title -1_off-by-one", false, NULL) == LB_OK && strstr(out, "ready") == NULL && strstr(out, "proposed"));
   /* a broken file says where */
   f = fopen("test-agents.txt", "wb");
   fputs("fine = x\nnonsense\n", f);

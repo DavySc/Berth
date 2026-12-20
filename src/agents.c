@@ -18,7 +18,7 @@ void agents_defaults(Agents *out) {
 static bool name_ok(const char *s, size_t n) {
   if (!n || n >= AGENT_NAME) return false;
   for (size_t i = 0; i < n; i++)
-    if (!islower((unsigned char)s[i]) && !isdigit((unsigned char)s[i]) && s[i] != '-' && s[i] != '_') return false;
+    if (!islower((unsigned char)s[i]) && !isdigit((unsigned char)s[i]) && (i == 0 || (s[i] != '-' && s[i] != '_'))) return false;
   return true;
 }
 
@@ -52,6 +52,7 @@ static int words(const char *p, Agent *a, char *err, size_t cap) {
 int agents_parse(const char *text, Agents *out, char *err, size_t cap) {
   int line = 0;
   err[0] = 0;
+  if (!strncmp(text, "\xEF\xBB\xBF", 3)) text += 3; /* Notepad's mark */
   for (const char *p = text; *p;) {
     line++;
     const char *end = strchr(p, '\n');
@@ -69,7 +70,7 @@ int agents_parse(const char *text, Agents *out, char *err, size_t cap) {
     if (!eq) { fail_at(err, cap, "expected  name = program arguments"); return line; }
     char *e = eq;
     while (e > s && (e[-1] == ' ' || e[-1] == '\t')) e--;
-    if (!name_ok(s, (size_t)(e - s))) { fail_at(err, cap, "a name is lower case letters, digits, - and _"); return line; }
+    if (!name_ok(s, (size_t)(e - s))) { fail_at(err, cap, "a name is lower case letters and digits, and - or _ after the first"); return line; }
     char name[AGENT_NAME];
     memcpy(name, s, (size_t)(e - s));
     name[e - s] = 0;
@@ -103,26 +104,31 @@ const Agent *agents_find(const Agents *a, const char *name) {
   return NULL;
 }
 
-static void replace(const char *in, int64_t id, const char *prompt, char *out, size_t cap) {
+static bool replace(const char *in, int64_t id, const char *prompt, char *out, size_t cap) {
   size_t k = 0;
-  for (const char *p = in; *p && k + 1 < cap;) {
+  for (const char *p = in; *p;) {
+    if (k + 1 >= cap) { out[k] = 0; return false; }
     const char *with = NULL;
     char num[24];
     size_t skip = 0;
     if (!strncmp(p, "{prompt}", 8)) { with = prompt; skip = 8; }
     else if (!strncmp(p, "{task}", 6)) { snprintf(num, sizeof num, "%lld", (long long)id); with = num; skip = 6; }
     if (!with) { out[k++] = *p++; continue; }
-    for (; *with && k + 1 < cap; with++) out[k++] = *with;
+    for (; *with; with++) {
+      if (k + 1 >= cap) { out[k] = 0; return false; }
+      out[k++] = *with;
+    }
     p += skip;
   }
   out[k] = 0;
+  return true;
 }
 
 int agents_expand(const Agent *a, int64_t id, char store[AGENT_ARGS][AGENT_EXPANDED], const char *argv[AGENT_ARGS]) {
   char prompt[AGENT_EXPANDED];
   agents_prompt(id, prompt, sizeof prompt);
   for (int i = 0; i < a->n; i++) {
-    replace(a->arg[i], id, prompt, store[i], AGENT_EXPANDED);
+    if (!replace(a->arg[i], id, prompt, store[i], AGENT_EXPANDED)) return -1;
     argv[i] = store[i];
   }
   return a->n;

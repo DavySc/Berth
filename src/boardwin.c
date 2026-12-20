@@ -106,7 +106,7 @@ static wchar_t *person_env(void) {
  * tasks_tick. wait: false for the sweep, which says nothing. */
 static bool run_lb(const wchar_t *args, bool wait) {
   if (lb_proc) return false;
-  wchar_t exe[MAX_PATH + 16], cmd[MAX_PATH + 160];
+  wchar_t exe[MAX_PATH + 16], cmd[MAX_PATH + 800];
   if (!lb_path(exe, MAX_PATH + 16) || _snwprintf_s(cmd, _countof(cmd), _TRUNCATE, L"\"%ls\" %ls", exe, args) < 0) return false;
   SECURITY_ATTRIBUTES sa = { sizeof sa, NULL, TRUE };
   HANDLE rd = NULL, wr = NULL;
@@ -201,7 +201,7 @@ static bool agents_path(wchar_t *out, size_t cap) {
 }
 
 static void load_agents(void) {
-  static char text[16384];
+  static char text[AGENTS_FILE_MAX + 1];
   agents_defaults(&agents);
   wchar_t path[MAX_PATH];
   FILE *f = agents_path(path, MAX_PATH) ? _wfopen(path, L"rb") : NULL;
@@ -210,10 +210,11 @@ static void load_agents(void) {
     fclose(f);
     text[n] = 0;
     char why[160];
-    int line = agents_parse(text, &agents, why, sizeof why);
+    int line = n > AGENTS_FILE_MAX ? 1 : agents_parse(text, &agents, why, sizeof why);
+    if (n > AGENTS_FILE_MAX) snprintf(why, sizeof why, "the file is too big");
     if (line) {
       agents_defaults(&agents);
-      app_toast(L"agents.txt, line %d: %hs", line, why);
+      app_toast(L"agents.txt, line %d: %hs. lb refuses to start anything until it is fixed", line, why);
     }
   }
   agent_i = 0;
@@ -342,9 +343,9 @@ static void add_idea(void) {
   while (a < ntitle && title[a] == L' ') a++;
   if (a == ntitle) { adding = false; return; } /* nothing typed */
   if (lb_proc) { app_toast(L"Still busy with the last move"); return; }
-  wchar_t q[400], args[460];
+  wchar_t q[400], args[480];
   quote_arg(q, 400, title + a);
-  _snwprintf_s(args, 460, _TRUNCATE, L"add %ls", q);
+  _snwprintf_s(args, 480, _TRUNCATE, L"add --title %ls", q);
   if (!run_lb(args, true)) app_toast(L"Could not start lb.exe. Is it next to berth.exe?");
   adding = false;
 }
@@ -371,7 +372,11 @@ bool tasks_key(const KeyPress *k) {
       if (ntitle && IS_LOW_SURROGATE(title[ntitle])) ntitle--;
       title[ntitle] = 0;
     } else if (ctrl == alt && k->ntext && k->text[0] >= 0x20 && k->text[0] != 0x7F) {
-      for (int i = 0; i < k->ntext && ntitle < 160; i++) title[ntitle++] = k->text[i];
+      for (int i = 0; i < k->ntext && ntitle < 160; i++) {
+        title[ntitle++] = k->text[i];
+        title[ntitle] = 0;
+        if (WideCharToMultiByte(CP_UTF8, 0, title, -1, NULL, 0, NULL, NULL) > 201) { title[--ntitle] = 0; break; } /* lb: 200 bytes */
+      }
       if (ntitle && IS_HIGH_SURROGATE(title[ntitle - 1])) ntitle--;
       title[ntitle] = 0;
     }

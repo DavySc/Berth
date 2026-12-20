@@ -9,6 +9,7 @@
 #include <io.h>
 #include <windows.h>
 #include <shellapi.h>
+#include <locale.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -144,34 +145,90 @@ static void quote(wchar_t *out, size_t cap, const wchar_t *s) {
   out[k] = 0;
 }
 
-/* Runs the agent in this pane's console, and waits: the pane is where its work is watched. A .cmd or .bat (npm
- * installs agents that way) goes through cmd.exe; nothing of a task is in the words, so there is nothing to inject. */
+/* The agent's program and command line, worked out before anything is claimed. The program is looked for on the
+ * PATH only, never in the current directory (a cloned repo could hold a claude.exe or a cmd.exe of its own) and is
+ * given to CreateProcess by its full path. A .cmd or .bat (npm installs agents that way) goes through the system's
+ * cmd.exe /d /s /c; nothing of a task is in the words, so there is nothing to inject. */
+typedef struct { wchar_t app[MAX_PATH], line[8192]; } Command;
+
+static bool has_sep(const wchar_t *s) { return wcspbrk(s, L"\\/:") != NULL; }
+
+static bool build_command(const char *const *argv, int argc, Command *c) {
+  wchar_t prog[1024], found[MAX_PATH], rest[8192] = L"";
+  if (!MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, argv[0], -1, prog, 1024)) {
+    fprintf(stderr, "lb: the agent's program is not valid text\n");
+    return false;
+  }
+  for (int i = 1; i < argc; i++) {
+    wchar_t w[1024], q[2200];
+    if (!MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, argv[i], -1, w, 1024)) {
+      fprintf(stderr, "lb: an argument of the agent is not valid text\n");
+      return false;
+    }
+    quote(q, 2200, w);
+    if (wcslen(rest) + wcslen(q) + 2 >= _countof(rest)) {
+      fprintf(stderr, "lb: the agent's command line is too long\n");
+      return false;
+    }
+    wcscat_s(rest, _countof(rest), L" ");
+    wcscat_s(rest, _countof(rest), q);
+  }
+  static wchar_t path[32768];
+  DWORD n = has_sep(prog) ? 0 : GetEnvironmentVariableW(L"PATH", path, _countof(path));
+  bool ok = false;
+  if (has_sep(prog)) {
+    DWORD got = GetFullPathNameW(prog, MAX_PATH, found, NULL);
+    ok = got && got < MAX_PATH && GetFileAttributesW(found) != INVALID_FILE_ATTRIBUTES;
+  } else if (n && n < _countof(path)) {
+    static const wchar_t *const ext[] = { L".exe", L".cmd", L".bat" };
+    for (int i = 0; i < 3 && !ok; i++) {
+      DWORD got = SearchPathW(path, prog, ext[i], MAX_PATH, found, NULL);
+      ok = got && got < MAX_PATH;
+    }
+  }
+  if (!ok) {
+    fprintf(stderr, "lb: %s is not on the PATH. `lb agents` shows the command; edit agents.txt\n", argv[0]);
+    return false;
+  }
+  size_t len = wcslen(found);
+  bool script = len > 4 && (!_wcsicmp(found + len - 4, L".cmd") || !_wcsicmp(found + len - 4, L".bat"));
+  wchar_t q[MAX_PATH + 4];
+  if (script) {
+    wchar_t sys[MAX_PATH];
+    UINT got = GetSystemDirectoryW(sys, MAX_PATH);
+    if (!got || got >= MAX_PATH - 12 || _snwprintf_s(c->app, MAX_PATH, _TRUNCATE, L"%ls\\cmd.exe", sys) < 0) return false;
+    if (_snwprintf_s(c->line, _countof(c->line), _TRUNCATE, L"\"%ls\" /d /s /c \"\"%ls\"%ls\"", c->app, found, rest) < 0) goto long_line;
+  } else {
+    wcscpy_s(c->app, MAX_PATH, found);
+    quote(q, _countof(q), found);
+    if (_snwprintf_s(c->line, _countof(c->line), _TRUNCATE, L"%ls%ls", q, rest) < 0) goto long_line;
+  }
+  return true;
+long_line:
+  fprintf(stderr, "lb: the agent's command line is too long\n");
+  return false;
+}
+
+static int prepare_agent(void *ctx, const char *const *argv, int argc) {
+  (void)ctx;
+  static Command c;
+  return build_command(argv, argc, &c) ? 0 : -1;
+}
+
+static BOOL WINAPI keep_going(DWORD type) { return type == CTRL_C_EVENT || type == CTRL_BREAK_EVENT; }
+
+/* Runs the agent in this pane's console, and waits: the pane is where its work is watched. */
 static int launch_agent(void *ctx, const char *const *argv, int argc) {
   (void)ctx;
-  static wchar_t line[8192];
-  line[0] = 0;
-  for (int i = 0; i < argc; i++) {
-    wchar_t w[1024], q[2200];
-    if (!MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, argv[i], -1, w, 1024)) return -1;
-    quote(q, 2200, w);
-    if (i && wcscat_s(line, 8192, L" ")) return -1;
-    if (wcscat_s(line, 8192, q)) return -1;
-  }
-  wchar_t prog[1024], found[MAX_PATH];
-  MultiByteToWideChar(CP_UTF8, 0, argv[0], -1, prog, 1024);
-  /* the program as it stands (an .exe), or a .cmd / .bat of that name on the PATH */
-  static wchar_t full[8300];
-  wchar_t *cmdline = line;
-  if (!SearchPathW(NULL, prog, L".exe", MAX_PATH, found, NULL) &&
-      (SearchPathW(NULL, prog, L".cmd", MAX_PATH, found, NULL) || SearchPathW(NULL, prog, L".bat", MAX_PATH, found, NULL))) {
-    const wchar_t *args = line + (line[0] == L'"' ? (size_t)(wcschr(line + 1, L'"') - line) + 1 : wcscspn(line, L" "));
-    if (_snwprintf_s(full, _countof(full), _TRUNCATE, L"cmd.exe /d /s /c \"\"%ls\"%ls\"", found, args) < 0) return -1;
-    cmdline = full;
-  }
+  static Command c;
+  if (!build_command(argv, argc, &c)) return -1;
+  /* Ctrl+C belongs to the agent (it uses it to stop a turn). lb stays, so the pane keeps one owner and the exit code
+   * is not lost. A handler, not "ignore": ignoring is inherited and the agent would stop hearing it. */
+  SetConsoleCtrlHandler(keep_going, TRUE);
   STARTUPINFOW si = { .cb = sizeof si };
   PROCESS_INFORMATION pi;
-  if (!CreateProcessW(NULL, cmdline, NULL, NULL, TRUE, 0, NULL, NULL, &si, &pi)) {
-    fprintf(stderr, "lb: could not start %s (error %lu). Is it on the PATH? `lb agents` shows the command\n", argv[0], (unsigned long)GetLastError());
+  if (!CreateProcessW(c.app, c.line, NULL, NULL, TRUE, 0, NULL, NULL, &si, &pi)) {
+    fprintf(stderr, "lb: could not start %s (error %lu). The task stays yours: lb release, or run it again\n", argv[0], (unsigned long)GetLastError());
     return -1;
   }
   CloseHandle(pi.hThread);
@@ -194,6 +251,7 @@ int wmain(int argc, wchar_t **wargv) {
     argv[i - 1] = store[i];
   }
   SetConsoleOutputCP(CP_UTF8);
+  setlocale(LC_ALL, ".UTF8"); /* the narrow CRT (fopen of a profile path with an accent) reads UTF-8 */
   _setmode(_fileno(stdout), _O_BINARY); /* a line ends in \n, not \r\n: agents in WSL read it */
   _setmode(_fileno(stderr), _O_BINARY);
   char db[1024];
@@ -210,7 +268,7 @@ int wmain(int argc, wchar_t **wargv) {
     if (cut && (size_t)(cut - agents) + 12 < sizeof agents) strcpy(cut + 1, "agents.txt");
     else agents[0] = 0;
   }
-  LbEnv env = { .db = db, .live = ask_berth, .emit = emit_to_pane, .agents = agents[0] ? agents : NULL, .launch = launch_agent };
+  LbEnv env = { .db = db, .live = ask_berth, .emit = emit_to_pane, .agents = agents[0] ? agents : NULL, .launch = launch_agent, .prepare = prepare_agent };
   env_text(L"" ENV_HOST, env.who_host, sizeof env.who_host);
   env_text(L"" ENV_SESSION, env.who_session, sizeof env.who_session);
   char pane[16];

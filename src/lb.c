@@ -317,8 +317,9 @@ static int cmd_add(Run *r, int argc, const char *const *argv) {
       int64_t id;
       if (nafter == 16 || !parse_id(argv[++i], &id)) return fail(r, LB_USAGE, "--after takes a task number (at most 16)");
       after[nafter++] = id;
-    } else if (!title && a[0] != '-') title = a;
-    else return fail(r, LB_USAGE, "add: what is \"%s\"? usage: lb add TITLE [--brief T] [--accept T] [--after N] [--prio N] [--ready]", a);
+    } else if (!strcmp(a, "--title") && more && !title) title = argv[++i]; /* a title that starts with - */
+    else if (!title && a[0] != '-') title = a;
+    else return fail(r, LB_USAGE, "add: what is \"%s\"? usage: lb add TITLE|--title T [--brief T] [--accept T] [--after N] [--prio N] [--ready]", a);
   }
   if (!title || !*title) return fail(r, LB_USAGE, "add: a title is needed");
   if (!fits(r, "the title", title, TITLE_MAX) || !fits(r, "the brief", brief, TEXT_MAX) || !fits(r, "the acceptance criteria", accept, TEXT_MAX))
@@ -665,9 +666,9 @@ static int load_agents(Run *r, Agents *out) {
   if (!r->env->agents) return LB_OK;
   FILE *f = fopen(r->env->agents, "rb");
   if (!f) return LB_OK; /* no file: claude */
-  static char text[16384];
+  static char text[AGENTS_FILE_MAX + 1];
   size_t n = fread(text, 1, sizeof text - 1, f);
-  bool big = !feof(f) && n == sizeof text - 1;
+  bool big = n > AGENTS_FILE_MAX;
   fclose(f);
   text[n] = 0;
   char why[160];
@@ -698,6 +699,11 @@ static int cmd_run(Run *r, int argc, const char *const *argv) {
   const Agent *a = agents_find(&ag, name);
   if (!a) return fail(r, LB_USAGE, "no agent \"%s\". `lb agents` lists them", name);
   if (!r->env->launch) return fail(r, LB_FAILED, "this lb cannot start programs");
+  char store[AGENT_ARGS][AGENT_EXPANDED];
+  const char *words[AGENT_ARGS];
+  int nw = agents_expand(a, id, store, words);
+  if (nw < 0) return fail(r, LB_FAILED, "agent %s: an argument is too long once {prompt} is in it", a->name);
+  if (r->env->prepare && r->env->prepare(r->env->ctx, words, nw) < 0) return LB_FAILED; /* nothing is claimed */
   const char *sv[2] = { idarg, "--takeover" };
   rc = cmd_start(r, takeover ? 2 : 1, sv);
   if (rc) return rc;
