@@ -127,7 +127,9 @@ enum {
   MSG_CTL_RESULT = 'r'   /* tag, kind: CTL_* */
 };
 
-enum { CTLCAP_TEXT, CTLCAP_VT };
+/* The formats of a capture. The host does text; VT and HTML are numbered so that a later host
+ * can add them without changing the wire, and are answered CTL_UNSUPPORTED until then. */
+enum { CTLCAP_TEXT, CTLCAP_VT, CTLCAP_HTML };
 enum { CTLCAPF_TRIM = 1, CTLCAPF_SCROLLBACK = 2 }; /* drop trailing blanks; include what scrolled off */
 enum { CTLKEY_PRESS, CTLKEY_REPEAT, CTLKEY_RELEASE };
 enum { CTLMOD_SHIFT = 1, CTLMOD_ALT = 2, CTLMOD_CTRL = 4, CTLMOD_SUPER = 8 };

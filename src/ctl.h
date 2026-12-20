@@ -32,7 +32,7 @@ enum {
   CTL_EXIT_GONE = 125
 };
 
-typedef enum { CMD_LS, CMD_CAPTURE, CMD_SEND, CMD_PASTE, CMD_WAIT, CMD_KILL, CMD_EVENTS, CMD_VERSION, CMD_HELP, CMD_COUNT } CtlCmd;
+typedef enum { CMD_LS, CMD_CAPTURE, CMD_SEND, CMD_PASTE, CMD_WAIT, CMD_KILL, CMD_EVENTS, CMD_SKILL, CMD_VERSION, CMD_HELP, CMD_COUNT } CtlCmd;
 
 #define CTL_SESSION_MAX 32
 #define CTL_TEXT_MAX 65536 /* what `send` takes on the command line, after escapes */
@@ -65,7 +65,11 @@ const char *ctl_name(CtlCmd c);
 /* help and version, which need no host: prints, and returns the exit code. */
 int ctl_local(const CtlArgs *a, const CtlSink *out);
 
-/* Is the command one that needs a host? (`help` and `version` do not.) */
+/* The guide for a program or an agent that is to drive Berth, as markdown, made from the same table
+ * as the parser and `help` so that it cannot say what they do not. */
+void ctl_guide(const CtlSink *out);
+
+/* Is the command one that needs a host? (`help`, `skill` and `version` do not.) */
 bool ctl_needs_host(CtlCmd c);
 /* Does the command read the standard input (paste)? Its bytes go to ctl_request. */
 bool ctl_reads_input(CtlCmd c);
