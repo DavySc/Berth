@@ -916,6 +916,29 @@ static void drawer(Canvas *c, const BoardView *v, uint32_t surface) {
   label(c, (Box){ g->drawer.x + pad, y, w, row }, line, false, muted, ALIGN_LEFT);
   y += row;
   label(c, (Box){ g->drawer.x + pad, y, w, row }, L"An agent reads about 380 tokens, not the history", false, muted, ALIGN_LEFT);
+  /* the last checks: the first line says passed or failed, the rest is what the program printed (the end of it) */
+  if (v->detail && v->detail[0]) {
+    y += row + scale(c, 4);
+    fill(c, g->drawer.x + pad, y, w, 1, mix(bg, fg, 14));
+    y += scale(c, 8);
+    const wchar_t *p = v->detail;
+    bool first = true;
+    while (*p && y + row <= g->drawer.y + g->drawer.h) {
+      const wchar_t *e = wcschr(p, L'\n');
+      size_t n = e ? (size_t)(e - p) : wcslen(p);
+      if (n) {
+        wchar_t one[160];
+        size_t m = n < 159 ? n : 159;
+        wmemcpy(one, p, m);
+        one[m] = 0;
+        label(c, (Box){ g->drawer.x + pad, y, w, row }, one, first, first ? fg : muted, ALIGN_LEFT);
+        y += row;
+        first = false;
+      }
+      if (!e) break;
+      p = e + 1;
+    }
+  }
 }
 
 static void board(Canvas *c, const BoardView *v) {
@@ -931,7 +954,8 @@ static void board(Canvas *c, const BoardView *v) {
   label(c, g->header, head, true, fg, ALIGN_LEFT);
   if (v->ntasks >= 0 && !v->adding) {
     wchar_t n[96];
-    _snwprintf_s(n, 96, _TRUNCATE, L"starts with %ls   \x00B7   %d in the log", v->agent, v->ntasks);
+    _snwprintf_s(n, 96, _TRUNCATE, L"starts with %ls   \x00B7   %d can start   \x00B7   %d in the log", v->agent,
+                    v->cols->col[COL_CAN].n, v->ntasks);
     label(c, g->header, n, false, muted, ALIGN_RIGHT);
   }
 

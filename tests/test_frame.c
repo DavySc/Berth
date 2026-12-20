@@ -323,6 +323,19 @@ static void test_board(void) {
   CHECK(wrote("Enter jump or start"));
   CHECK(!wrote("abcdefghij")); /* the panes are under it */
   CHECK(hits.ntabs == 2); /* the tabs stay clickable: they are where a card is dropped */
+  CHECK(wrote("1 can start"));
+  /* the drawer shows what the last checks said */
+  v.drawer = true;
+  board_geom(&v.g, f.area, 96, true);
+  v.detail = L"check build failed (exit 3)\nerror C2065: x undeclared\nbuild FAILED";
+  draw(&w, &hits);
+  CHECK(wrote("check build failed (exit 3)") && wrote("error C2065") && wrote("build FAILED"));
+  v.detail = L"";
+  draw(&w, &hits);
+  CHECK(!wrote("error C2065"));
+  v.drawer = false;
+  v.detail = NULL;
+  board_geom(&v.g, f.area, 96, false);
 
   /* the filter shows in the header, a note replaces the keys */
   v.filter = L"exp";
