@@ -343,6 +343,13 @@ static void test_move(void) {
   PANE("1", HOST_A, 1, "start 3");
   PANE("1", HOST_A, 1, "done fine");
   CHECK(PERSON("move 3 --top") == LB_REFUSED && said("is done"));
+  /* tasks that wait for others are their own group, like on the board: they sort after the ones that can start, and a drop does not cross over */
+  wipe();
+  berth(0, "1", HOST_A, 1);
+  PERSON("add A --ready"); PERSON("add B --ready"); PERSON("add W1 --ready --after 1"); PERSON("add W2 --ready --after 1");
+  CHECK(PERSON("move 1 --after 3") == LB_REFUSED && said("not in the same column"));
+  CHECK(PERSON("move 4 --top") == LB_OK && order_of("ready", o, 8) == 4 && o[0] == 1 && o[1] == 2 && o[2] == 4 && o[3] == 3);
+  CHECK(PERSON("move 2 --top") == LB_OK && order_of("ready", o, 8) == 4 && o[0] == 2 && o[1] == 1 && o[2] == 4);
   /* many drops in one spot: the positions run out of room and the column is numbered afresh, the order stays */
   wipe();
   berth(0, "1", HOST_A, 1);

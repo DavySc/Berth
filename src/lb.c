@@ -562,7 +562,7 @@ static int cmd_ls(Run *r, int argc, const char *const *argv, bool only_next) {
     : all
     ? "SELECT t.id, t.title, t.status, t.claim_host, t.claim_pane, t.last_seen, t.claimed_at, " OPEN_BLOCKERS " FROM tasks t ORDER BY t.id"
     : "SELECT t.id, t.title, t.status, t.claim_host, t.claim_pane, t.last_seen, t.claimed_at, " OPEN_BLOCKERS " FROM tasks t"
-      " WHERE t.status<>'done' ORDER BY CASE t.status WHEN 'doing' THEN 0 WHEN 'ready' THEN 1 ELSE 2 END, t.prio DESC, t.pos, t.id";
+      " WHERE t.status<>'done' ORDER BY CASE t.status WHEN 'doing' THEN 0 WHEN 'ready' THEN 1 ELSE 2 END, (t.status='ready' AND " OPEN_BLOCKERS " > 0), t.prio DESC, t.pos, t.id";
   sqlite3_stmt *st = prep(r, sql, "");
   if (!st) return fail(r, LB_FAILED, "the task log could not be read: %s", sqlite3_errmsg(r->db));
   int n = 0;
@@ -732,7 +732,13 @@ static int cmd_move(Run *r, int argc, const char *const *argv) {
   sqlite3_finalize(st);
   if (rc == LB_OK && !strcmp(status, "done")) rc = fail(r, LB_REFUSED, "#%lld is done: finished tasks are ordered by when they finished", (long long)id);
   if (rc == LB_OK) { /* the column without the task itself */
-    st = prep(r, "SELECT id, prio, pos FROM tasks WHERE status=? AND id<>? ORDER BY prio DESC, pos, id", "si", status, id);
+    if (scalar(r, "SELECT COUNT(*) FROM tasks WHERE status=?", "s", status) > MOVE_MAX)
+      rc = fail(r, LB_REFUSED, "more than %d tasks are %s: too many to order by hand", MOVE_MAX, status);
+  }
+  if (rc == LB_OK) {
+    /* tasks that wait for others are a group of their own, as on the board: only the same group is the neighbourhood */
+    st = prep(r, "SELECT t.id, t.prio, t.pos FROM tasks t WHERE t.status=? AND t.id<>? AND (" OPEN_BLOCKERS " > 0) = (SELECT COUNT(*) FROM deps d JOIN tasks b ON b.id=d.blocker WHERE d.task=? AND b.status<>'done') > 0"
+                   " ORDER BY t.prio DESC, t.pos, t.id", "sii", status, id, id);
     while (st && sqlite3_step(st) == SQLITE_ROW && n < MOVE_MAX) {
       col[n].id = sqlite3_column_int64(st, 0);
       col[n].prio = sqlite3_column_int64(st, 1);
@@ -762,15 +768,18 @@ static int cmd_move(Run *r, int argc, const char *const *argv) {
       if (lo && hi && !(q->pos - p->pos > 1e-6)) { /* too close to split again: number the column afresh, then look again */
         for (int i = 0; i < n; i++) {
           col[i].pos = (i + 1) * 1024.0;
-          exec(r, "UPDATE tasks SET pos=? WHERE id=?", "di", col[i].pos, col[i].id);
+          if (!exec(r, "UPDATE tasks SET pos=? WHERE id=?", "di", col[i].pos, col[i].id)) rc = fail(r, LB_FAILED, "could not move: %s", sqlite3_errmsg(r->db));
         }
+        if (rc != LB_OK) break;
         continue;
       }
       if (exec(r, "UPDATE tasks SET prio=?, pos=?, updated=? WHERE id=?", "idii", prio, pos, now_s(r), id)) {
         char what[40];
         snprintf(what, sizeof what, "%s", mode == 3 ? "to the top" : mode == 4 ? "to the bottom" : mode == 1 ? "before" : "after");
         if (anchor) {
-          event(r, id, "moved", what);
+          char ev[64];
+          snprintf(ev, sizeof ev, "%s #%lld", what, (long long)anchor);
+          event(r, id, "moved", ev);
           put(&r->out, "#%lld moved %s #%lld\n", (long long)id, what, (long long)anchor);
         } else {
           event(r, id, "moved", what);
