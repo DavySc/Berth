@@ -6,6 +6,7 @@
 #include <string.h>
 
 static const char *db = "test-lb.db";
+static const char *hooks_file = "test-hooks.txt";
 static int checks, failures;
 #define CHECK(x) do { checks++; if (!(x)) { failures++; printf("FAIL %s:%d  %s\n", __FILE__, __LINE__, #x); } } while (0)
 
@@ -30,6 +31,21 @@ static void emit(void *ctx, const char *b, size_t n) {
 }
 
 static int64_t clock_now(void *ctx) { (void)ctx; return world.now; }
+
+/* The only command lb runs in these tests is git, for the facts that `done` records. */
+static const char *git_says = "";
+static char hook_ran[200]; /* the last command that was not git */
+static int hook_exit;
+static int fake_run(void *ctx, const char *const *argv, int argc, char *out, size_t cap, unsigned timeout_s) {
+  (void)ctx; (void)timeout_s;
+  if (strcmp(argv[0], "git")) {
+    hook_ran[0] = 0;
+    for (int i = 0; i < argc; i++) { strncat(hook_ran, argv[i], sizeof hook_ran - strlen(hook_ran) - 2); strcat(hook_ran, " "); }
+    return hook_exit;
+  }
+  snprintf(out, cap, "%s", git_says);
+  return git_says[0] == '!' ? 128 : 0;
+}
 
 static void live(void *ctx, const char *session, LbLive *out) {
   (void)ctx;
@@ -101,7 +117,7 @@ static int lbx(const char *session, const char *host, int pane, const char *line
     }
     if (*p) *p++ = 0;
   }
-  LbEnv env = { .db = db, .who_pane = pane, .now = clock_now, .live = live, .emit = emit };
+  LbEnv env = { .db = db, .who_pane = pane, .now = clock_now, .live = live, .emit = emit, .run_check = fake_run, .hooks = hooks_file };
   tabbed[0] = 0;
   snprintf(env.who_host, sizeof env.who_host, "%s", host);
   snprintf(env.who_session, sizeof env.who_session, "%s", session);
@@ -294,6 +310,70 @@ static void test_findings(void) {
   static char line[6000];
   snprintf(line, sizeof line, "note %s", big);
   CHECK(PANE("1", HOST_A, 1, line) == LB_USAGE && said("most is 4000"));
+}
+
+/* hooks.txt: the person's commands at the moments of a task. */
+static void test_hooks_file(void) {
+  wipe();
+  berth(0, "1", HOST_A, 1);
+  remove(hooks_file);
+  PERSON("add One --ready");
+  hook_ran[0] = 0;
+  CHECK(PANE("1", HOST_A, 1, "start 1") == LB_OK && !hook_ran[0]); /* no file: nothing */
+  FILE *f = fopen(hooks_file, "wb");
+  fputs("start = notify.cmd began {task}\ndone = notify.cmd finished {task}\n", f);
+  fclose(f);
+  PERSON("add Two --ready");
+  PANE("1", HOST_A, 1, "release");
+  CHECK(!hook_ran[0]); /* no hook for release */
+  CHECK(PANE("1", HOST_A, 1, "start 2") == LB_OK && !strncmp(hook_ran, "notify.cmd began 2", 18));
+  hook_exit = 1;
+  CHECK(PANE("1", HOST_A, 1, "done fine") == LB_OK && !strncmp(hook_ran, "notify.cmd finished 2", 21) && has("hook done failed")); /* it cannot undo the done */
+  CHECK(PERSON("ls --all") == LB_OK && has("#2 done"));
+  hook_exit = 0;
+  f = fopen(hooks_file, "wb");
+  fputs("done notify\n", f); /* not a line of the format */
+  fclose(f);
+  PERSON("add Three --ready");
+  PANE("1", HOST_A, 1, "start 3");
+  hook_ran[0] = 0;
+  CHECK(PANE("1", HOST_A, 1, "done fine") == LB_OK && !hook_ran[0]); /* a broken file is no hook, and the done still happens */
+  remove(hooks_file);
+}
+
+/* `lb done` writes down what git says changed. */
+static void test_facts(void) {
+  wipe();
+  berth(0, "1", HOST_A, 1);
+  PERSON("add One --ready");
+  PANE("1", HOST_A, 1, "start 1");
+  git_says = " 3 files changed, 40 insertions(+), 2 deletions(-)\n";
+  CHECK(PANE("1", HOST_A, 1, "done 'fixed it'") == LB_OK);
+  CHECK(PERSON("show 1 --all") == LB_OK && has("changes: 3 files changed, 40 insertions(+), 2 deletions(-)") && has("Result: fixed it"));
+  PERSON("add Two --ready");
+  PANE("1", HOST_A, 1, "start 2");
+  git_says = "!fatal: not a git repository";
+  CHECK(PANE("1", HOST_A, 1, "done 'no repo'") == LB_OK && PERSON("show 2 --all") == LB_OK && !has("changes:"));
+  PERSON("add Three --ready");
+  PANE("1", HOST_A, 1, "start 3");
+  git_says = "\x1b[31m evil \n";
+  CHECK(PANE("1", HOST_A, 1, "done 'odd bytes'") == LB_OK && PERSON("show 3 --all") == LB_OK && !has("evil"));
+  git_says = "";
+}
+
+/* `lb do`: a short task in one command. */
+static void test_do(void) {
+  wipe();
+  berth(0, "1", HOST_A, 2);
+  CHECK(PERSON("do Fix typo") == LB_FAILED && said("inside a Berth pane"));
+  CHECK(PANE("1", HOST_A, 1, "do 'Fix the typo in README'") == LB_OK && has("#1 is yours") && !has("ready"));
+  CHECK(PERSON("ls") == LB_OK && has("#1 doing") && has("Fix the typo in README") && has("p1"));
+  CHECK(PANE("1", HOST_A, 1, "do Another") == LB_REFUSED && said("still on #1")); /* one task per pane */
+  CHECK(PERSON("ls") == LB_OK && !has("Another")); /* ...and the refused one was not made as a leftover? */
+  CHECK(PANE("1", HOST_A, 1, "do 'x' --ready") == LB_USAGE);
+  CHECK(PANE("1", HOST_A, 1, "done 'typo fixed'") == LB_OK);
+  CHECK(PANE("1", HOST_A, 1, "do 'Second' --prio 3") == LB_OK && has("#"));
+  CHECK(PANE("1", HOST_A, 2, "do") == LB_USAGE);
 }
 
 /* Where a task stands inside its column: priority, then the manual order, then the number. */
@@ -567,9 +647,12 @@ int main(void) {
   test_findings();
   test_new_and_changes();
   test_move();
+  test_do();
+  test_facts();
+  test_hooks();
   test_races_and_edges();
   test_tab();
-  test_hooks();
+  test_hooks_file();
   test_live_parse();
   wipe();
   printf("%d checks, %d failures\n", checks, failures);

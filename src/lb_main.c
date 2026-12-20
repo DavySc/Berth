@@ -406,7 +406,16 @@ int wmain(int argc, wchar_t **wargv) {
     if (cut && (size_t)(cut - checks) + 12 < sizeof checks) strcpy(cut + 1, "checks.txt");
     else checks[0] = 0;
   }
-  LbEnv env = { .db = db, .live = ask_berth, .emit = emit_to_pane, .agents = agents[0] ? agents : NULL, .launch = launch_agent, .prepare = prepare_agent, .fetch = fetch_remote, .run_check = run_check_here, .checks = checks[0] ? checks : NULL };
+  char hooks[1100];
+  if (!in_pane) env_text(L"LB_HOOKS", hooks, sizeof hooks);
+  else hooks[0] = 0;
+  if (!hooks[0]) { /* hooks.txt beside the log */
+    snprintf(hooks, sizeof hooks, "%s", db);
+    char *cut = strrchr(hooks, '\\');
+    if (cut && (size_t)(cut - hooks) + 12 < sizeof hooks) strcpy(cut + 1, "hooks.txt");
+    else hooks[0] = 0;
+  }
+  LbEnv env = { .db = db, .live = ask_berth, .emit = emit_to_pane, .agents = agents[0] ? agents : NULL, .launch = launch_agent, .prepare = prepare_agent, .fetch = fetch_remote, .run_check = run_check_here, .checks = checks[0] ? checks : NULL, .hooks = hooks[0] ? hooks : NULL };
   env_text(L"" ENV_HOST, env.who_host, sizeof env.who_host);
   env_text(L"" ENV_SESSION, env.who_session, sizeof env.who_session);
   char pane[16];

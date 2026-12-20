@@ -18,6 +18,7 @@ static int nran, exit_for_build, exit_for_tests;
 static const char *said = "";
 static int run_check(void *ctx, const char *const *argv, int argc, char *out, size_t cap, unsigned timeout_s) {
   (void)ctx; (void)timeout_s;
+  if (!strcmp(argv[0], "git")) return -1; /* the facts `done` writes down are not a check */
   if (nran < 8) snprintf(ran[nran], sizeof ran[0], "%s %s", argv[0], argc > 1 ? argv[1] : "");
   nran++;
   snprintf(out, cap, "%s", said);
