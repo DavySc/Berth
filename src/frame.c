@@ -823,7 +823,7 @@ static void palette(Canvas *c, const PaletteView *v) {
   _snwprintf_s(query, 96, _TRUNCATE, L"%ls\x2502", v->query);
   label(c, (Box){ x + pad, y + pad / 2, width - 2 * pad, row_h }, query, false, fg, ALIGN_LEFT);
   if (!v->query[0])
-    label(c, (Box){ x + pad * 2, y + pad / 2, width - 3 * pad, row_h }, v->renaming ? L"name for this tab" : L"type to filter",
+    label(c, (Box){ x + pad * 2, y + pad / 2, width - 3 * pad, row_h }, v->renaming ? L"name for this tab" : v->tasks ? L"filter tasks" : L"type to filter",
           false, muted, ALIGN_LEFT);
   fill(c, x, y + at->header - 1, width, 1, mix(bg, fg, soft ? 14 : 20));
 
@@ -844,7 +844,8 @@ static void palette(Canvas *c, const PaletteView *v) {
     if (it->setting && selected) _snwprintf_s(value, 140, _TRUNCATE, L"\x25C2  %ls  \x25B8", it->value);
     else wcsncpy_s(value, 140, it->value, _TRUNCATE);
 
-    label(c, (Box){ x + pad, ry, scale(c, 66), row_h }, it->group, false, muted, ALIGN_LEFT);
+    uint32_t tone = it->tone == 1 ? accent : it->tone == 2 ? state_color(c->th, ST_DONE) : muted;
+    label(c, (Box){ x + pad, ry, scale(c, 66), row_h }, it->group, false, tone, ALIGN_LEFT);
     int name_x = x + pad + scale(c, 72);
     label(c, (Box){ name_x, ry, width - (name_x - x) - (value[0] ? scale(c, 140) : pad), row_h }, it->name, false,
           fg, ALIGN_LEFT);
@@ -856,6 +857,7 @@ static void palette(Canvas *c, const PaletteView *v) {
   }
   label(c, (Box){ x + pad, y + at->height - at->footer, width - 2 * pad, at->footer },
         v->renaming ? L"Enter rename    Esc cancel"
+        : v->tasks  ? L"\x2191\x2193 pick    Enter jump to the pane or start    Ctrl+Shift+K close    Esc close"
                     : L"\x2191\x2193 pick    \x2190\x2192 change    Ctrl+Shift+B flip    Ctrl+Shift+S save    Esc close",
         false,
         muted, ALIGN_LEFT);

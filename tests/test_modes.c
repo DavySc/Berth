@@ -94,6 +94,7 @@ static void keys(void) {
   KeyContext one = { 0 }, split = { .split = true }, mode = { .in_mode = true }, palette = { .palette_open = true };
 
   CHECK(action(&s, key(GHOSTTY_KEY_T, CTRL | SHIFT), one) == ACT_NEW_TAB);
+  CHECK(action(&s, key(GHOSTTY_KEY_K, CTRL | SHIFT), one) == ACT_TASKS);
   CHECK(action(&s, key(GHOSTTY_KEY_TAB, CTRL), one) == ACT_NEXT_TAB);
   CHECK(action(&s, key(GHOSTTY_KEY_TAB, CTRL | SHIFT), one) == ACT_PREV_TAB);
   CHECK(action(&s, key(GHOSTTY_KEY_F11, 0), one) == ACT_FULLSCREEN);

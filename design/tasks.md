@@ -12,7 +12,7 @@ built and why it differs from those notes.
 | `lb.exe` | this PR | the task log: tasks, claims tied to panes, findings, compact reads. Own SQLite file |
 | Tab status and task number | this PR | `lb start/done/release/status` send OSC 7501 with `#57 Title`; the tab row shows it with no change to Berth's code |
 | Hooks and the CLAUDE.md text | this PR | `lb hooks [--wsl]` prints the Claude Code hooks (heartbeat + tab); `lb skill` the CLAUDE.md text |
-| Task board | next | Berth shows all tasks and jumps to the pane |
+| Task board (Ctrl+Shift+K) | this PR | the palette panel in a tasks mode: reads the log read-only (`board.c`), Enter jumps to the pane or starts the task in a new tab |
 
 ## Rules (kept by `src/lb.c`, tested in `tests/test_lb.c`)
 
@@ -71,7 +71,22 @@ Hooks end in `|| true`: a hook that exits 2 would block Claude Code. In WSL, `lb
 `BERTH_HOST`/`BERTH_PANE` if `WSLENV` lists them (`export WSLENV=$WSLENV:BERTH_HOST:BERTH_PANE:BERTH_SESSION`);
 berth could set that in the pane environment itself, a follow-up that needs a Windows test.
 
+## The board
+
+It is the command palette's panel with the task log as its rows, not a third surface: same place, same keys, same
+filter box. Each row is `group · #N title · value`; the group is colored (doing accent, can start green).
+The panel reads the log itself, read-only, at most every 1.5 s, so `lb` is not needed to look. A claim is shown as
+a jump target only if its session is this window's and the pane is one of its panes.
+"Start" opens a tab and types `lb start N`, so the claim is the pane's and you see it happen; start your agent in
+that tab. The board writes nothing, so a claim on a dead pane is only released when `lb` runs: while the panel is open it starts
+`lb.exe ls` in the background (at most every 5 s) to sweep, and a jump needs the claim's session to be this window's
+and the pane to exist. The window does not know its host's id, so in the seconds after a host restart a stale claim
+could still point at a new pane with the same number (the sweep clears it); passing the id to the window would close
+that, at the price of a window protocol change.
+Not verified here: how it looks (no Windows), and that `lb` is on the shell's PATH in a new pane.
+
 ## Not done yet
 
-- The task board in Berth ("can start" list, jump to the pane).
+- A "can start" count in the status bar; starting an agent (not just a shell) from the board.
+- Putting Berth's folder on the panes' PATH so `lb` and `berthctl` are always found.
 - `berthctl status` for Claude Code on native Windows.

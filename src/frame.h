@@ -117,7 +117,7 @@ typedef struct {
 } PaletteLayout;
 PaletteLayout frame_palette_layout(const Settings *s, int width, int height, int dpi, int nitems);
 
-typedef struct { wchar_t group[16], name[96], value[128]; bool setting; } PaletteRow;
+typedef struct { wchar_t group[16], name[96], value[128]; bool setting; uint8_t tone; /* group color: 0 muted, 1 accent, 2 good */ } PaletteRow;
 
 typedef struct {
   PaletteLayout at;
@@ -125,6 +125,7 @@ typedef struct {
   const PaletteRow *rows; /* the ones in view */
   int nrows, selected;    /* selected: which of those, or -1 */
   bool renaming;          /* the query is a tab's new name */
+  bool tasks;             /* the rows are the task board */
 } PaletteView;
 
 typedef struct {

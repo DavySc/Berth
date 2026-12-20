@@ -2,6 +2,8 @@
  * Settings change live with Left/Right so you can look before deciding. */
 #include "palette.h"
 #include "app.h"
+#include "board.h"
+#include "client.h"
 #include <stdio.h>
 #include <string.h>
 
@@ -31,6 +33,7 @@ static const Command commands[] = {
   { ACT_FOCUS_BACK, L"Back to the previous pane", L"Ctrl+Alt+Left", L"leader <" },
   { ACT_FOCUS_FORWARD, L"Forward to the next pane", L"Ctrl+Alt+Right", L"leader >" },
   { ACT_ATTENTION, L"Jump to pane that needs you", L"Ctrl+Shift+J", L"leader a" },
+  { ACT_TASKS, L"Tasks: what is running where, and what can start", L"Ctrl+Shift+K", L"leader t" },
   { ACT_COPY, L"Copy", L"Ctrl+Shift+C", NULL },
   { ACT_PASTE, L"Paste", L"Ctrl+Shift+V", NULL },
   { ACT_FULLSCREEN, L"Full screen", L"F11", NULL },
@@ -59,6 +62,12 @@ typedef struct {
   Action act;
   wchar_t name[96];
   wchar_t group[16];
+  /* the task board: what the row says on the right, and what Enter does */
+  wchar_t value[128];
+  uint8_t tone;
+  BoardDo todo;
+  int64_t task;
+  int pane;
 } Item;
 
 #define MAX_ITEMS 128
@@ -84,6 +93,7 @@ static bool matches(const Item *it) {
 static void add(int setting, Action act, const wchar_t *group, const wchar_t *name) {
   if (nitems >= MAX_ITEMS) return;
   Item *it = &items[nitems];
+  memset(it, 0, sizeof *it); /* the board leaves its marks in a row it used */
   it->setting = setting;
   it->act = act;
   wcsncpy_s(it->group, 16, group, _TRUNCATE);
@@ -91,10 +101,97 @@ static void add(int setting, Action act, const wchar_t *group, const wchar_t *na
   if (matches(it)) nitems++;
 }
 
+/* ------------------------------------------------------------------ the task board */
+static BoardTask board_tasks[BOARD_MAX];
+static int board_n = -2; /* -2 not read yet, -1 no log */
+static ULONGLONG board_at;
+
+static bool board_path(char *out, size_t cap) {
+  wchar_t w[MAX_PATH];
+  DWORD n = GetEnvironmentVariableW(L"LB_DB", w, MAX_PATH);
+  if (!n || n >= MAX_PATH) {
+    wchar_t dir[MAX_PATH];
+    n = GetEnvironmentVariableW(L"LOCALAPPDATA", dir, MAX_PATH);
+    if (!n || n >= MAX_PATH || _snwprintf_s(w, MAX_PATH, _TRUNCATE, L"%ls\\Berth\\logbook.db", dir) < 0) return false;
+  }
+  return WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, w, -1, out, (int)cap, NULL, NULL) > 0;
+}
+
+/* A claim whose pane is gone is only released when lb runs (the board writes nothing), so while the board is
+ * open lb is started now and then to sweep. It runs on its own: the window never waits for it. */
+static void board_sweep(void) {
+  static ULONGLONG last;
+  ULONGLONG now = GetTickCount64();
+  if (last && now - last < 5000) return;
+  last = now;
+  wchar_t exe[MAX_PATH + 16];
+  DWORD n = GetModuleFileNameW(NULL, exe, MAX_PATH);
+  wchar_t *slash = n && n < MAX_PATH ? wcsrchr(exe, L'\\') : NULL;
+  if (!slash) return;
+  wcscpy_s(slash + 1, 8, L"lb.exe");
+  wchar_t cmd[MAX_PATH + 24];
+  if (_snwprintf_s(cmd, _countof(cmd), _TRUNCATE, L"\"%ls\" ls", exe) < 0) return;
+  STARTUPINFOW si = { .cb = sizeof si };
+  PROCESS_INFORMATION pi;
+  if (CreateProcessW(NULL, cmd, NULL, NULL, FALSE, CREATE_NO_WINDOW, NULL, NULL, &si, &pi)) {
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+  }
+}
+
+static void board_reload(void) {
+  char db[1024];
+  board_n = board_path(db, sizeof db) ? board_load(db, board_tasks, BOARD_MAX) : -1;
+  board_at = GetTickCount64();
+  board_sweep();
+}
+
+static void add_task_rows(void) {
+  if (board_n == -2 || GetTickCount64() - board_at > 1500) board_reload();
+  char session[40] = "";
+  const wchar_t *ws = client_session();
+  if (ws) WideCharToMultiByte(CP_UTF8, 0, ws, -1, session, sizeof session, NULL, NULL);
+  FILETIME ft; /* seconds since 1970, the log's clock */
+  GetSystemTimeAsFileTime(&ft);
+  int64_t now = (int64_t)((((uint64_t)ft.dwHighDateTime << 32 | ft.dwLowDateTime) - 116444736000000000ull) / 10000000ull);
+  for (int i = 0; i < board_n && nitems < MAX_ITEMS; i++) {
+    const BoardTask *t = &board_tasks[i];
+    BoardLine line;
+    bool here = t->claim_pane && !strcmp(t->session, session) && app_has_pane(t->claim_pane);
+    board_line(t, session, here, now, &line);
+    Item *it = &items[nitems];
+    memset(it, 0, sizeof *it);
+    it->setting = -1;
+    it->act = ACT_NONE;
+    wcscpy_s(it->group, 16, line.group);
+    wcscpy_s(it->name, 96, line.name);
+    wcscpy_s(it->value, 128, line.value);
+    it->tone = (uint8_t)(line.tone == TONE_ACCENT ? 1 : line.tone == TONE_GOOD ? 2 : 0);
+    it->todo = line.act;
+    it->task = t->id;
+    it->pane = t->claim_pane;
+    if (matches(it)) nitems++;
+  }
+  if (!nitems && !app.palette.qlen) {
+    Item *it = &items[nitems++];
+    memset(it, 0, sizeof *it);
+    it->setting = -1;
+    wcscpy_s(it->group, 16, L"Tasks");
+    wcscpy_s(it->name, 96, board_n < 0 ? L"No task log yet: run lb add \"title\" --ready in a pane" : L"No tasks: lb add \"title\" --ready");
+  }
+}
+
 static void build(void) {
   nitems = 0;
+  if (app.palette.tasks) {
+    add_task_rows();
+    if (app.palette.sel >= nitems) app.palette.sel = nitems - 1;
+    if (app.palette.sel < 0) app.palette.sel = 0;
+    return;
+  }
   if (app.palette.renaming) { /* one row that says what Enter will do */
     Item *it = &items[nitems++];
+    memset(it, 0, sizeof *it);
     it->setting = -1;
     it->act = ACT_NONE;
     wcscpy_s(it->group, 16, L"Tab");
@@ -121,11 +218,19 @@ static void build(void) {
 
 void palette_open(void) {
   app.palette.open = true;
+  app.palette.tasks = false;
   app.palette.renaming = 0;
   app.palette.qlen = 0;
   app.palette.query[0] = 0;
   build();
   app_redraw();
+}
+
+void palette_open_tasks(void) {
+  palette_open();
+  app.palette.tasks = true;
+  board_n = -2; /* read the log now */
+  build();
 }
 
 void palette_rename(int pane, const wchar_t *now) {
@@ -149,6 +254,17 @@ static void move(int delta) {
 static void activate(int dir) {
   if (app.palette.sel < 0 || app.palette.sel >= nitems) return;
   Item it = items[app.palette.sel];
+  if (app.palette.tasks) {
+    if (dir < 0) return; /* a right click is not a request to start or jump */
+    if (it.todo == BOARD_JUMP) {
+      palette_close();
+      app_focus_pane(it.pane);
+    } else if (it.todo == BOARD_START) {
+      palette_close();
+      app_start_task(it.task);
+    }
+    return;
+  }
   if (app.palette.renaming) {
     palette_close();
     app_rename_tab(app.palette.renaming, app.palette.query);
@@ -169,7 +285,8 @@ bool palette_key(const KeyPress *k) {
   bool alt = (k->mods & GHOSTTY_MODS_ALT) != 0; /* AltGr arrives as Ctrl+Alt */
   if (ctrl && shift && k->vk == 'B') action_run(ACT_FLIP_LAST);
   else if (ctrl && shift && k->vk == 'S') action_run(ACT_SAVE);
-  else if (k->vk == VK_ESCAPE || (ctrl && shift && k->vk == 'P')) palette_close();
+  else if (ctrl && shift && k->vk == 'K' && !app.palette.tasks) palette_open_tasks();
+  else if (k->vk == VK_ESCAPE || (ctrl && shift && (k->vk == 'P' || k->vk == 'K'))) palette_close();
   else if (k->vk == VK_UP) move(-1);
   else if (k->vk == VK_DOWN) move(1);
   else if (k->vk == VK_PRIOR) move(-at.visible < -app.palette.sel ? -at.visible : -app.palette.sel);
@@ -232,7 +349,10 @@ void palette_view(PaletteView *v, int width, int height) {
     wcscpy_s(row->group, 16, it->group);
     wcscpy_s(row->name, 96, it->name);
     row->value[0] = 0;
-    if (it->setting >= 0) {
+    row->tone = it->tone;
+    if (app.palette.tasks) {
+      wcsncpy_s(row->value, 128, it->value, _TRUNCATE);
+    } else if (it->setting >= 0) {
       char value[96];
       settings_value_text(&app.set, it->setting, value, sizeof value);
       MultiByteToWideChar(CP_UTF8, 0, value, -1, row->value, 96);
@@ -241,5 +361,6 @@ void palette_view(PaletteView *v, int width, int height) {
     }
   }
   *v = (PaletteView){ .at = at, .query = app.palette.qlen ? app.palette.query : L"", .rows = rows, .nrows = n,
-                      .selected = app.palette.sel - app.palette.top, .renaming = app.palette.renaming != 0 };
+                      .selected = app.palette.sel - app.palette.top, .renaming = app.palette.renaming != 0,
+                      .tasks = app.palette.tasks };
 }

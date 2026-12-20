@@ -62,6 +62,9 @@ void app_close_tab(int tab);      /* ends every program in it */
 void app_rename_tab(int pane, const wchar_t *name); /* the tab holding the pane */
 void app_settings_changed(void);  /* re-apply everything */
 void app_change_setting(int i, int dir);
+bool app_has_pane(int pane);       /* is it one of this window's? */
+void app_focus_pane(int pane);    /* switch to its tab and focus it */
+void app_start_task(int64_t id);  /* a new tab, and `lb start N` typed into it */
 Box app_pane_area(void);
 Box app_tabbar_box(void);         /* w == 0 when hidden */
 Box app_statusbar_box(void);
