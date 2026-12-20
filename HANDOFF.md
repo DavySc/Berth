@@ -23,7 +23,8 @@ Berth is a Windows terminal (GPU renderer, session host, control CLI `berthctl`)
 NEXT STEP: see "Open work" below; then item 3.
 
 ## Open work (update this list)
-- (fill in) PR 24 `fix/panes-path`, reordering PR, ...
+- PR 24 (`fix/panes-path`) merged: Berth's folder first on panes' PATH, importer.c linked into berth.exe, analyzer fixes. Tested with mingw+Wine (test_lb, importer, checks, board pass; PATH logic run in a harness). The MSVC `/W4 /WX` build and a real pane have NOT run.
+- Next: reordering (`lb move` with fractional `pos`, log version 4), then the board's drag polish.
 
 ## Rules (Davy's)
 - One PR per step. Merge yourself after an Opus review (Agent with model opus, give it the diff and ask for real bugs only) plus tests. Davy accepts Wine/mingw testing instead of his Windows machine ("alien"); the alien is only for critical paths and for what cannot run elsewhere (MSVC `/W4 /WX`, `build.bat` links, real window/GPU/ConPTY).

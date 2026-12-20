@@ -132,13 +132,38 @@ static bool spawn(Pty *p, const wchar_t *cmdline, const wchar_t *folder, int col
   _snwprintf_s(pane_var, 40, _TRUNCATE, L"" ENV_PANE "=%d", pane);
   _snwprintf_s(session_var, 64, _TRUNCATE, L"" ENV_SESSION "=%ls", session);
   _snwprintf_s(host_var, 40, _TRUNCATE, L"" ENV_HOST "=%016llx", (unsigned long long)host);
-  const uint16_t *extra[3] = { (const uint16_t *)pane_var, (const uint16_t *)session_var, (const uint16_t *)host_var };
+  /* Berth's own folder first on PATH, so that lb and berthctl are found in every pane */
+  wchar_t *path_var = NULL;
+  size_t path_cap = 0;
+  {
+    wchar_t exe[MAX_PATH];
+    DWORD en = GetModuleFileNameW(NULL, exe, MAX_PATH);
+    wchar_t *slash = en && en < MAX_PATH ? wcsrchr(exe, L'\\') : NULL;
+    DWORD pn = GetEnvironmentVariableW(L"PATH", NULL, 0);
+    if (pn <= 1) pn = 0; /* unset, or set but empty: nothing to append to */
+    if (slash) {
+      if (slash == exe + 2 && exe[1] == L':') slash[1] = 0; /* "C:\" keeps its backslash: "C:" alone is the current folder of drive C */
+      else *slash = 0;
+      bool quote = wcschr(exe, L';') != NULL; /* a folder with ';' in it would split into two entries */
+      path_cap = 8 + 2 + wcslen(exe) + 1 + pn + 1;
+      path_var = malloc(path_cap * sizeof *path_var);
+      if (path_var) {
+        int k = _snwprintf_s(path_var, path_cap, _TRUNCATE, quote ? L"PATH=\"%ls\"" : L"PATH=%ls", exe);
+        DWORD got = pn ? GetEnvironmentVariableW(L"PATH", path_var + k + 1, (DWORD)(path_cap - (size_t)k - 1)) : 0;
+        if (k < 0 || (pn && (!got || got >= pn))) { free(path_var); path_var = NULL; }
+        else if (got) path_var[k] = L';';
+      }
+    }
+  }
+  const uint16_t *extra[4] = { (const uint16_t *)pane_var, (const uint16_t *)session_var, (const uint16_t *)host_var,
+                               (const uint16_t *)path_var };
   wchar_t *inherited = GetEnvironmentStringsW();
-  if (!inherited) goto cleanup;
-  size_t room = env_length((const uint16_t *)inherited) + 128;
+  if (!inherited) { free(path_var); goto cleanup; }
+  size_t room = env_length((const uint16_t *)inherited) + 128 + path_cap;
   uint16_t *environment = malloc(room * sizeof *environment);
-  size_t made = environment ? env_merge((const uint16_t *)inherited, extra, 3, environment, room) : 0;
+  size_t made = environment ? env_merge((const uint16_t *)inherited, extra, path_var ? 4 : 3, environment, room) : 0;
   FreeEnvironmentStringsW(inherited);
+  free(path_var);
   if (!made) { free(environment); goto cleanup; }
 
   BOOL started = CreateProcessW(NULL, cmd, NULL, NULL, FALSE,

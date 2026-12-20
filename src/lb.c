@@ -367,7 +367,7 @@ static int load_checks(Run *r, Agents *out) {
 /* "build,tests": every name must be in checks.txt. Only a person sets them. */
 static bool valid_checks(Run *r, const char *list, int *rc) {
   if (!person_here(r)) { *rc = fail(r, LB_REFUSED, "only a person sets a task's checks: run it outside a Berth pane, or edit checks.txt"); return false; }
-  Agents set;
+  static Agents set; /* static: too big for the stack frame (analyzer C6262) */
   if ((*rc = load_checks(r, &set)) != LB_OK) return false;
   char buf[TEXT_MAX + 1];
   snprintf(buf, sizeof buf, "%s", list);
@@ -422,7 +422,7 @@ static int run_checks(Run *r, int64_t id, bool *ran, bool *done_out) {
   if (done) { *done_out = true; return LB_OK; }
   if (theirs) /* before anything runs: its pane's folder is the one that counts, and its result is not ours to write */
     return fail(r, LB_REFUSED, "#%lld belongs to pane %lld, not to this one. If it is stuck: lb start %lld --takeover", (long long)id, (long long)other_pane, (long long)id);
-  Agents set;
+  static Agents set; /* static: too big for the stack frame (analyzer C6262) */
   int rc = load_checks(r, &set);
   if (rc) return rc;
   const char *names[AGENT_ARGS];
@@ -455,7 +455,7 @@ static int run_checks(Run *r, int64_t id, bool *ran, bool *done_out) {
   for (int i = 0; i < n; i++) {
     const Agent *c = strcmp(names[i], "default") ? agents_find(&set, names[i]) : NULL;
     if (!c) return fail(r, LB_FAILED, "check \"%s\" is not in checks.txt", names[i]);
-    char store[AGENT_ARGS][AGENT_EXPANDED];
+    static char store[AGENT_ARGS][AGENT_EXPANDED];
     const char *argv[AGENT_ARGS];
     int argc = agents_expand(c, id, store, argv);
     if (argc < 0) return fail(r, LB_FAILED, "check %s: a word is too long", names[i]);
@@ -520,7 +520,7 @@ static int cmd_add(Run *r, int argc, const char *const *argv) {
   if (!fits(r, "the title", title, TITLE_MAX) || !fits(r, "the brief", brief, TEXT_MAX) || !fits(r, "the acceptance criteria", accept, TEXT_MAX))
     return LB_USAGE;
   if (*checks) {
-    int crc;
+    int crc = 0; /* fits() fails before valid_checks() sets it */
     if (!fits(r, "the checks", checks, 200) || !valid_checks(r, checks, &crc)) return crc ? crc : LB_USAGE;
   }
   for (int k = 0; k < nafter; k++)
