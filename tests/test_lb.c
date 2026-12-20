@@ -365,6 +365,26 @@ static void test_facts(void) {
   git_says = "";
 }
 
+/* Output budgets: what an agent pays for each look must not grow with the log. */
+static void test_budgets(void) {
+  wipe();
+  berth(0, "1", HOST_A, 1);
+  for (int i = 0; i < 120; i++) {
+    char line[96];
+    snprintf(line, sizeof line, "add 'A task with a normal sized title, number %d' --ready", i);
+    PERSON(line);
+  }
+  CHECK(PERSON("ls") == LB_OK && has("... and 90 more") && strlen(out) / 4 < 700);
+  CHECK(PERSON("next") == LB_OK && strlen(out) / 4 < 120); /* three at most */
+  CHECK(PERSON("ls --all") == LB_OK && strlen(out) / 4 > 1500); /* the whole list is the costly, explicit one */
+  CHECK(PERSON("changes") == LB_OK && strlen(out) / 4 < 10);
+  CHECK(PERSON("changes --since 0") == LB_OK && strlen(out) / 4 < 450);
+  PANE("1", HOST_A, 1, "start 1");
+  CHECK(PANE("1", HOST_A, 1, "status working") == LB_OK && strlen(out) / 4 < 20);
+  CHECK(PANE("1", HOST_A, 1, "note 'x'") == LB_OK && strlen(out) / 4 < 10);
+  CHECK(PANE("1", HOST_A, 1, "show --new") == LB_OK && strlen(out) / 4 < 150);
+}
+
 /* `lb do`: a short task in one command. */
 static void test_do(void) {
   wipe();
@@ -385,7 +405,7 @@ static void test_do(void) {
 static int order_of(const char *status, int64_t *ids, int cap) {
   /* ids in the order `ls --all` prints them for one status */
   int n = 0;
-  PERSON("ls");
+  PERSON("ls --limit 0");
   for (char *p = out; *p && n < cap; ) {
     char *eol = strchr(p, '\n');
     if (!eol) break;
@@ -446,7 +466,7 @@ static void test_move(void) {
     snprintf(line, sizeof line, "move %d --before 2", 4 + i); /* each new one goes between #1 and #2, closer every time */
     CHECK(PERSON(line) == LB_OK);
   }
-  PERSON("ls");
+  PERSON("ls --limit 0");
   /* every drop went right before #2, so the later it was dropped the closer to #2: #1, then #4 (first), ..., #83 (last), #2, #3 */
   const char *a1 = strstr(out, "#1 "), *a4 = strstr(out, "#4 "), *a82 = strstr(out, "#82 "), *a83 = strstr(out, "#83 "), *a2 = strstr(out, "#2 "), *a3 = strstr(out, "#3 ");
   CHECK(a1 && a4 && a82 && a83 && a2 && a3 && a1 < a4 && a4 < a82 && a82 < a83 && a83 < a2 && a2 < a3);
@@ -653,6 +673,7 @@ int main(void) {
   test_new_and_changes();
   test_move();
   test_do();
+  test_budgets();
   test_facts();
   test_hooks();
   test_races_and_edges();

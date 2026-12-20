@@ -23,9 +23,9 @@ Remaining, in this order (each is one PR; read design/tasks.md first):
 6. Board drag polish in `boardwin.c`/`frame.c`: lift, insertion line, call `lb move` on drop (the log side exists). Needs a window to look at.
 7. Instant feel in the window: watch the log file (change notification on `logbook.db-wal`) instead of polling every 1.5 s; optimistic moves with rollback (copy the prototype's behaviour: show at once, run `lb`, roll back with the refusal line). `lb changes --since N` is there for cheap "what changed".
 8. Triage flag for imports (a flag on Ideas, count in the header; promoting clears it) and everything in the command menu (`palette.c`).
-9. Budget tests that fail when output grows: partly there (tests in test_lb: show/--new/changes budgets). Add: `ls`, `next`, `status` budgets with 100 tasks.
+9. DONE: output budgets in test_lb (`test_budgets`: `ls` is capped at 30 rows with "... and N more", `ls --limit 0` lists all; next/changes/status/note/show --new have token limits).
 10. Host adapter: identity, liveness, status behind one interface in `lb.c`/`lb_main.c` (today `berthctl ls --json`, OSC 7501, BERTH_* env). Then standalone (design/standalone-proposal.md sections 11 and 19): web board on `lb`, generic host, packaging, cross-OS CI.
-NEXT STEP: 6 (or 9 if no Windows machine is at hand: it needs none).
+NEXT STEP: 6 (needs a window); 10 needs none.
 
 ## Open work
 - No open PRs from this thread. Windows thread: owns real-machine testing (`build.bat check`).
