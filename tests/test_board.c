@@ -1,5 +1,6 @@
 /* test_board.c - the task board reads what lb wrote: order, one line each, what Enter does. */
 #include "../src/board.h"
+#include "../src/boardcols.h"
 #include "../src/lb.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -55,28 +56,118 @@ int main(void) {
   CHECK(t[3].id == 1 && !strcmp(t[3].status, "proposed"));
   CHECK(t[4].id == 5 && !strcmp(t[4].status, "done"));
 
-  BoardLine l;
-  board_line(&t[0], "2", true, clock_s, &l);
-  CHECK(!wcscmp(l.group, L"doing") && !wcscmp(l.name, L"#4 Third") && l.act == BOARD_JUMP && wcsstr(l.value, L"pane 4") && wcsstr(l.value, L"idle 3h") && l.tone == TONE_ACCENT);
-  board_line(&t[0], "2", false, clock_s, &l);
-  CHECK(l.act == BOARD_NOTHING && wcsstr(l.value, L"not in this window"));
-  board_line(&t[0], "7", false, clock_s, &l);
-  CHECK(l.act == BOARD_NOTHING && wcsstr(l.value, L"window 2, pane 4"));
-  board_line(&t[1], "2", false, clock_s, &l);
-  CHECK(!wcscmp(l.group, L"can start") && l.act == BOARD_START && l.tone == TONE_GOOD);
-  board_line(&t[2], "2", false, clock_s, &l);
-  CHECK(!wcscmp(l.group, L"waiting") && l.act == BOARD_NOTHING);
-  board_line(&t[3], "2", false, clock_s, &l);
-  CHECK(!wcscmp(l.group, L"idea") && wcsstr(l.value, L"lb ready 1"));
-  board_line(&t[4], "2", false, clock_s, &l);
-  CHECK(!wcscmp(l.group, L"done") && l.act == BOARD_NOTHING);
+  /* the seven states, and the column each sits in */
+  CardState st[BOARD_MAX];
+  for (int i = 0; i < n; i++) st[i] = board_state(&t[i], "2", i == 0, clock_s);
+  CHECK(st[0] == CS_IDLE && board_col_of(st[0]) == COL_DOING); /* #4: quiet for 3 hours */
+  CHECK(board_state(&t[0], "2", true, t[0].last_seen + 60) == CS_HERE);
+  CHECK(board_state(&t[0], "7", false, t[0].last_seen + 60) == CS_ELSEWHERE);
+  CHECK(st[1] == CS_CAN && st[2] == CS_WAITING && st[3] == CS_IDEA && st[4] == CS_DONE);
+  CHECK(board_col_of(CS_WAITING) == COL_CAN && board_col_of(CS_DONE) == COL_DONE && board_col_of(CS_IDEA) == COL_IDEAS);
+
+  wchar_t w[240];
+  board_title(&t[0], w, 240);
+  CHECK(!wcscmp(w, L"#4 Third"));
+  board_sub(&t[0], CS_IDLE, clock_s, w, 96);
+  CHECK(wcsstr(w, L"pane 4") && wcsstr(w, L"quiet for 3h"));
+  board_sub(&t[0], CS_ELSEWHERE, clock_s, w, 96);
+  CHECK(wcsstr(w, L"window 2, pane 4"));
+  board_sub(&t[2], CS_WAITING, clock_s, w, 96);
+  CHECK(wcsstr(w, L"waits for 1 other task") && !wcsstr(w, L"tasks"));
+
+  Columns cols;
+  board_split(t, st, n, L"", &cols);
+  CHECK(cols.col[COL_DOING].n == 1 && cols.col[COL_CAN].n == 2 && cols.col[COL_IDEAS].n == 1 && cols.col[COL_DONE].n == 1);
+  CHECK(cols.col[COL_CAN].idx[0] == 1 && cols.col[COL_CAN].idx[1] == 2); /* the log's order is kept */
+  board_split(t, st, n, L"THIRD", &cols); /* any case */
+  CHECK(cols.col[COL_DOING].n == 1 && cols.col[COL_CAN].n == 0 && cols.col[COL_IDEAS].n == 0);
+  board_split(t, st, n, L"#2", &cols);
+  CHECK(cols.col[COL_CAN].n == 1 && t[cols.col[COL_CAN].idx[0]].id == 2);
+  board_split(t, st, n, L"", &cols);
+
+  /* the drag matrix of the design */
+  const wchar_t *why;
+  CHECK(board_move(CS_IDEA, COL_CAN, &why) == OP_READY && !why);
+  CHECK(board_move(CS_CAN, COL_IDEAS, &why) == OP_PROPOSE);
+  CHECK(board_move(CS_WAITING, COL_IDEAS, &why) == OP_PROPOSE);
+  CHECK(board_move(CS_HERE, COL_CAN, &why) == OP_RELEASE);
+  CHECK(board_move(CS_ELSEWHERE, COL_CAN, &why) == OP_RELEASE && board_move(CS_IDLE, COL_CAN, &why) == OP_RELEASE);
+  CHECK(board_move(CS_DONE, COL_CAN, &why) == OP_REOPEN);
+  CHECK(board_move(CS_CAN, COL_CAN, &why) == OP_NONE && !why); /* same column: nothing, and nothing to say */
+  CHECK(board_move(CS_CAN, COL_DOING, &why) == OP_NONE && why);
+  CHECK(board_move(CS_IDEA, COL_DONE, &why) == OP_NONE && why);
+  CHECK(board_move(CS_HERE, COL_DONE, &why) == OP_NONE && why);
+  CHECK(board_move(CS_HERE, COL_IDEAS, &why) == OP_NONE && why);
+  CHECK(board_move(CS_DONE, COL_IDEAS, &why) == OP_NONE && why);
+  CHECK(board_can_start_on_tab(CS_CAN) && !board_can_start_on_tab(CS_WAITING) && !board_can_start_on_tab(CS_IDEA) && !board_can_start_on_tab(CS_HERE));
+  char args[4][24];
+  CHECK(board_op_args(OP_RELEASE, 4, args) == 3 && !strcmp(args[0], "release") && !strcmp(args[1], "4") && !strcmp(args[2], "--force"));
+  CHECK(board_op_args(OP_REOPEN, 5, args) == 2 && !strcmp(args[0], "reopen"));
+  CHECK(board_op_args(OP_NONE, 5, args) == 0);
+
+  /* the keys: empty columns are stepped over, the ends stop */
+  int col = COL_IDEAS, k = 0;
+  board_step(&cols, &col, &k, 1, 0);
+  CHECK(col == COL_CAN && k == 0);
+  board_step(&cols, &col, &k, 0, 1);
+  CHECK(k == 1);
+  board_step(&cols, &col, &k, 0, 1);
+  CHECK(k == 1); /* the last card */
+  board_step(&cols, &col, &k, 1, 0);
+  CHECK(col == COL_DOING && k == 0); /* one card there: k is kept inside */
+  board_step(&cols, &col, &k, 1, 0);
+  board_step(&cols, &col, &k, 1, 0);
+  CHECK(col == COL_DONE);
+  board_step(&cols, &col, &k, -1, 0);
+  board_step(&cols, &col, &k, -1, 0);
+  board_step(&cols, &col, &k, -1, 0);
+  board_step(&cols, &col, &k, -1, 0);
+  CHECK(col == COL_IDEAS);
+  col = COL_CAN; k = 5;
+  board_reselect(&cols, t, 4, &col, &k); /* by id: #4 is in Doing */
+  CHECK(col == COL_DOING && k == 0);
+  board_reselect(&cols, t, 99, &col, &k); /* gone: stays in the column */
+  CHECK(col == COL_DOING);
+  Columns none = { 0 };
+  col = COL_DONE; k = 3;
+  board_reselect(&none, t, 99, &col, &k);
+  CHECK(k == 0);
+
+  /* where things are: columns side by side, cards under their heads, hits agree */
+  BoardGeom g;
+  board_geom(&g, (Box){ 0, 40, 1200, 700 }, 96, false);
+  CHECK(g.col[0].x < g.col[1].x && g.col[1].x + g.col[1].w <= g.col[2].x && g.col[3].x + g.col[3].w <= 1200);
+  CHECK(g.visible >= 3 && g.drawer.w == 0);
+  Box c0 = board_card_box(&g, COL_CAN, 0, 0), c1 = board_card_box(&g, COL_CAN, 1, 0);
+  CHECK(c1.y == c0.y + g.card_h + g.gap && c0.x > g.col[COL_CAN].x && c0.x + c0.w < g.col[COL_CAN].x + g.col[COL_CAN].w);
+  int first[COL_N] = { 0 }, at_col;
+  CHECK(board_card_at(&g, &cols, first, c1.x + 5, c1.y + 5, &at_col) == 1 && at_col == COL_CAN);
+  CHECK(board_card_at(&g, &cols, first, c1.x + 5, c1.y + c1.h + 1, &at_col) == -1 && at_col == COL_CAN); /* the gap */
+  CHECK(board_card_at(&g, &cols, first, 2, 2, &at_col) == -1 && at_col == -1);
+  Box scrolled = board_card_box(&g, COL_CAN, 3, 2);
+  CHECK(scrolled.y == c1.y);
+  int top = 0;
+  board_scroll_to(&g, g.visible + 2, 40, &top);
+  CHECK(top == 3);
+  board_scroll_to(&g, 0, 40, &top);
+  CHECK(top == 0);
+  board_geom(&g, (Box){ 0, 40, 1200, 700 }, 96, true);
+  CHECK(g.drawer.w > 0 && g.col[3].x + g.col[3].w <= g.drawer.x);
+  board_geom(&g, (Box){ 0, 0, 40, 40 }, 192, true); /* absurdly small: no crash, no zero-size column */
+  CHECK(g.col[0].w >= 1 && g.visible >= 1);
 
   /* a long title and a non-ASCII one are cut or kept whole, never broken */
   LB("", 0, "add", "\xE4\xB8\xAD\xE6\x96\x87 title", "--ready");
   n = board_load(db, t, BOARD_MAX);
   bool found = false;
   for (int i = 0; i < n; i++)
-    if (t[i].id == 6) { board_line(&t[i], "2", false, clock_s, &l); found = l.name[3] == 0x4E2D; }
+    if (t[i].id == 6) { board_title(&t[i], w, 240); found = w[3] == 0x4E2D; }
+  CHECK(found);
+  LB("", 0, "add", "\xF0\x9F\x98\x80 emoji", "--ready"); /* outside the BMP: a surrogate pair */
+  n = board_load(db, t, BOARD_MAX);
+  found = false;
+  for (int i = 0; i < n; i++)
+    if (t[i].id == 7) { board_title(&t[i], w, 240); found = w[3] == 0xD83D && w[4] == 0xDE00; }
   CHECK(found);
 
   /* only the latest finished tasks follow the open ones */
@@ -84,7 +175,7 @@ int main(void) {
     LB("", 0, "add", "bulk", "--ready");
     clock_s += 1;
     char id[16];
-    snprintf(id, sizeof id, "%d", 7 + i);
+    snprintf(id, sizeof id, "%d", 8 + i);
     LB(H, 9, "start", id);
     LB(H, 9, "done", "x");
   }

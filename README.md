@@ -113,9 +113,12 @@ reads one short answer, not a file. `lb next` shows what may be started, `lb sta
 are in (a claim ends by itself when that pane goes away), `lb show` brings back brief, summary and the last findings,
 `lb note`, `lb checkpoint` and `lb done` write to it. `lb skill` prints the text for an agent's CLAUDE.md, `lb help`
 lists everything. The log is `%LOCALAPPDATA%\Berth\logbook.db`; agents in WSL run `lb.exe` and never open the file.
-The task board (Ctrl+Shift+K) lists the tasks in the panel: doing (Enter jumps to the pane), can start (Enter opens a
-tab and types `lb start N` there; `lb` must be on the shell's PATH), waiting, ideas and the latest finished ones. It reads the
-log and writes nothing. How it works, and what was checked: [design/tasks.md](design/tasks.md).
+The task board (Ctrl+Shift+K) shows four columns over the panes: Ideas, Can start, Doing and Recently done. Arrow keys pick a
+card, Enter jumps to the pane (Doing) or starts the task in a new tab (Can start; `lb` must be on the shell's PATH), Space opens
+the details, **R** makes an idea ready (or reopens a finished task), **P** turns a ready task back into an idea, **N** opens a tab
+with `lb add ""` typed, **/** filters. Cards can be dragged: to another column to move them (Doing to Can start asks first, then
+gives the claim back), onto an idle tab to start the task there. Esc cancels a drag. The board reads the log and writes nothing
+itself; every move is `lb.exe` run on its own. How it works, and what was checked: [design/tasks.md](design/tasks.md).
 
 ### Limits
 
@@ -161,7 +164,7 @@ log and writes nothing. How it works, and what was checked: [design/tasks.md](de
 | Switch tab | Ctrl+Tab, Alt+1..9 | leader n / p / 1..9 |
 | Zoom pane | Ctrl+Shift+Z | leader z |
 | Jump to the pane that needs you | Ctrl+Shift+J | leader a |
-| Task board: what runs where, what can start (Enter jumps to the pane, or opens a tab and starts the task) | Ctrl+Shift+K | leader t |
+| Task board: columns, drag a card to move it or onto a tab to start it | Ctrl+Shift+K | leader t |
 | Scroll to the previous / next shell prompt (needs OSC 133 marks; not in full-screen programs) | Ctrl+Shift+Up / Down | leader { / } |
 | Undo closing a pane (the program keeps running for 10 seconds; not for a whole tab) | Ctrl+Shift+U | leader u |
 | Back / forward through panes you were in | Ctrl+Alt+Left / Right | leader < / > |
@@ -230,6 +233,7 @@ reverse; `tests/layering.py` holds the two lists and checks it.
 | `src/glyph.c` | fonts, rasterizing once, the atlas cache, box characters |
 | `src/gpu.c`, `src/cell.hlsl` | Direct3D 11: swap chain, one instanced draw, ClearType blending |
 | `src/keymap.c` | who gets a key: shortcuts, leader key, the palette, a mode, the program. Pure |
+| `src/board.c`, `src/boardcols.c`, `src/boardwin.c` | the task board: reading the log (SQLite, read-only); columns, card states, drop rules and geometry (pure); keys, mouse, drag and the `lb.exe` it runs |
 | `src/search.c`, `src/copymode.c` | scrollback search; selecting with the keyboard. Both pure: a terminal and a key in, what should happen out |
 | `src/pointer.c`, `src/urls.c` | what the mouse does to a terminal; which addresses may be opened. Pure |
 | `src/modes.c` | doing what search and copy mode ask: locks, clipboard, toasts, redraws |

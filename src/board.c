@@ -5,7 +5,6 @@
 #include <string.h>
 
 #include "../vendor/sqlite/sqlite3.h"
-#include "text.h"
 
 #define BLOCKERS "(SELECT COUNT(*) FROM deps d JOIN tasks b ON b.id=d.blocker WHERE d.task=t.id AND b.status<>'done')"
 #define COLUMNS "t.id, t.title, t.status, COALESCE(t.claim_session,''), COALESCE(t.claim_pane,0), COALESCE(t.last_seen,0), " BLOCKERS
@@ -51,60 +50,4 @@ int board_load(const char *db, BoardTask *out, int cap) {
   }
   sqlite3_close(h);
   return n;
-}
-
-static void wide(const char *s, wchar_t *out, int cap) { text_utf16((const uint8_t *)s, strlen(s), (uint16_t *)out, cap); }
-
-static void ago(int64_t secs, wchar_t *out, int cap) {
-  if (secs < 3600) _snwprintf(out, (size_t)cap, L"%dm", (int)(secs / 60));
-  else if (secs < 86400) _snwprintf(out, (size_t)cap, L"%dh", (int)(secs / 3600));
-  else _snwprintf(out, (size_t)cap, L"%dd", (int)(secs / 86400));
-  out[cap - 1] = 0;
-}
-
-void board_line(const BoardTask *t, const char *my_session, bool pane_here, int64_t now, BoardLine *out) {
-  memset(out, 0, sizeof *out);
-  char name[260];
-  snprintf(name, sizeof name, "#%lld %s", (long long)t->id, t->title);
-  wide(name, out->name, 96);
-  const wchar_t *group = L"";
-  if (!strcmp(t->status, "doing")) {
-    group = L"doing";
-    out->tone = TONE_ACCENT;
-    bool here = !strcmp(t->session, my_session);
-    wchar_t idle[16] = L"";
-    int64_t quiet = now - t->last_seen;
-    if (t->last_seen && quiet >= 30 * 60) {
-      wchar_t a[12];
-      ago(quiet, a, 12);
-      _snwprintf(idle, 16, L" \x00B7 idle %ls", a);
-      idle[15] = 0;
-    }
-    if (here && pane_here) {
-      out->act = BOARD_JUMP;
-      _snwprintf(out->value, 128, L"pane %d%ls", t->claim_pane, idle);
-    } else if (here) {
-      _snwprintf(out->value, 128, L"pane %d, not in this window%ls", t->claim_pane, idle);
-    } else {
-      _snwprintf(out->value, 128, L"window %hs, pane %d%ls", t->session[0] ? t->session : "?", t->claim_pane, idle);
-    }
-  } else if (!strcmp(t->status, "ready") && !t->blockers) {
-    group = L"can start";
-    out->tone = TONE_GOOD;
-    out->act = BOARD_START;
-    wcscpy(out->value, L"Enter starts it");
-  } else if (!strcmp(t->status, "ready")) {
-    group = L"waiting";
-    out->tone = TONE_MUTED;
-    wcscpy(out->value, L"needs other tasks");
-  } else if (!strcmp(t->status, "proposed")) {
-    group = L"idea";
-    out->tone = TONE_MUTED;
-    _snwprintf(out->value, 128, L"lb ready %lld", (long long)t->id);
-  } else {
-    group = L"done";
-    out->tone = TONE_MUTED;
-  }
-  wcsncpy(out->group, group, 15);
-  out->value[127] = 0;
 }

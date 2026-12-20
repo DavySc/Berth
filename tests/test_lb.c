@@ -140,6 +140,26 @@ static void test_basics(void) {
   CHECK(PERSON("show 1 --tokens") == LB_OK && has("tokens]"));
 }
 
+/* ------------------------------------------------------------------ what the board does */
+static void test_board_moves(void) {
+  wipe();
+  berth(0, "1", HOST_A, 2);
+  PERSON("add One --ready"); PERSON("add Two --ready");
+  CHECK(PANE("1", HOST_A, 1, "start 1") == LB_OK);
+  /* a person may take a claim back; a pane may not take another's, not even with --force */
+  CHECK(PANE("1", HOST_A, 2, "release 1 --force") == LB_REFUSED);
+  CHECK(PERSON("release 1 --force") == LB_OK && has("#1 released"));
+  CHECK(PERSON("ls") == LB_OK && has("#1 ready"));
+  /* finished work comes back as ready, with what it found */
+  CHECK(PANE("1", HOST_A, 1, "start 1") == LB_OK && PANE("1", HOST_A, 1, "done 'first try'") == LB_OK);
+  CHECK(PERSON("ready 1") == LB_REFUSED && said("is done"));
+  CHECK(PERSON("reopen 2") == LB_REFUSED && said("not done"));
+  CHECK(PERSON("reopen 1") == LB_OK && has("#1 ready"));
+  CHECK(PERSON("show 1") == LB_OK && has("One: ready") && has("first try"));
+  CHECK(PERSON("reopen 99") == LB_NO_TASK);
+  CHECK(PERSON("reopen") == LB_USAGE);
+}
+
 /* ------------------------------------------------------------------ one agent per task, one task per agent */
 static void test_claims(void) {
   wipe();
@@ -385,6 +405,7 @@ static void test_live_parse(void) {
 
 int main(void) {
   test_basics();
+  test_board_moves();
   test_claims();
   test_dead_panes();
   test_died_during_claim();
