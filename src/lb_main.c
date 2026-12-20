@@ -154,7 +154,9 @@ typedef struct { wchar_t app[MAX_PATH], line[8192]; } Command;
 static bool has_sep(const wchar_t *s) { return wcspbrk(s, L"\\/:") != NULL; }
 
 static bool build_command(const char *const *argv, int argc, Command *c) {
-  wchar_t prog[1024], found[MAX_PATH], rest[8192] = L"";
+  static wchar_t rest[8192]; /* static: the stack frame would pass 16 KB (analyzer C6262); lb is one thread */
+  wchar_t prog[1024], found[MAX_PATH];
+  rest[0] = 0;
   if (!MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, argv[0], -1, prog, 1024)) {
     fprintf(stderr, "lb: the agent's program is not valid text\n");
     return false;
@@ -377,8 +379,8 @@ int wmain(int argc, wchar_t **wargv) {
   }
   SetConsoleOutputCP(CP_UTF8);
   setlocale(LC_ALL, ".UTF8"); /* the narrow CRT (fopen of a profile path with an accent) reads UTF-8 */
-  _setmode(_fileno(stdout), _O_BINARY); /* a line ends in \n, not \r\n: agents in WSL read it */
-  _setmode(_fileno(stderr), _O_BINARY);
+  (void)_setmode(_fileno(stdout), _O_BINARY); /* a line ends in \n, not \r\n: agents in WSL read it */
+  (void)_setmode(_fileno(stderr), _O_BINARY);
   char db[1024];
   env_text(L"LB_DB", db, sizeof db);
   if (!db[0] && !default_db(db, sizeof db)) {
