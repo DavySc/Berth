@@ -21,6 +21,7 @@ static const Command commands[] = {
   { ACT_SPLIT_RIGHT, L"Split right", L"Ctrl+Shift+D", L"leader v" },
   { ACT_SPLIT_DOWN, L"Split down", L"Ctrl+Shift+E", L"leader s" },
   { ACT_CLOSE_PANE, L"Close pane", L"Ctrl+Shift+W", L"leader x" },
+  { ACT_UNDO_CLOSE, L"Undo closing a pane (10 seconds)", L"Ctrl+Shift+U", L"leader u" },
   { ACT_ZOOM, L"Zoom pane", L"Ctrl+Shift+Z", L"leader z" },
   { ACT_RENAME_TAB, L"Rename tab", L"Ctrl+Shift+R", L"leader ," },
   { ACT_NEXT_TAB, L"Next tab", L"Ctrl+Tab", L"leader n" },

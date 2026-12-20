@@ -104,6 +104,7 @@ window that started it.
 | Zoom pane | Ctrl+Shift+Z | leader z |
 | Jump to the pane that needs you | Ctrl+Shift+J | leader a |
 | Scroll to the previous / next shell prompt (needs OSC 133 marks; not in full-screen programs) | Ctrl+Shift+Up / Down | leader { / } |
+| Undo closing a pane (the program keeps running for 10 seconds; not for a whole tab) | Ctrl+Shift+U | leader u |
 | Back / forward through panes you were in | Ctrl+Alt+Left / Right | leader < / > |
 
 Both styles: copy/paste Ctrl+Shift+C/V, font size Ctrl+= / - / 0 or Ctrl+wheel,

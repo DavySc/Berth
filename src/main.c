@@ -349,15 +349,29 @@ static void split(bool side_by_side, const wchar_t *cmdline) {
   app_relayout();
 }
 
-static void close_pane(int id) {
+static UndoClose undo_slot; /* the pane closed last, still running (undoclose.h) */
+
+static void end_pane(int id) {
+  if (id) pane_kill(pane_by_id(id));
+}
+
+/* Takes a pane out of its tab. `undoable` keeps its program running for
+ * UNDO_CLOSE_MS instead of ending it; not for a program that has ended, nor
+ * for the last pane of the window (that closes the window). */
+static void close_pane_ex(int id, bool undoable) {
   for (int ti = 0; ti < app.ntabs; ti++) {
     Tab *t = &app.tab[ti];
     int ids[LAYOUT_MAX_PANES];
     int n = layout_panes(&t->layout, ids, LAYOUT_MAX_PANES);
     for (int i = 0; i < n; i++) {
       if (ids[i] != id) continue;
+      Pane *dying = pane_by_id(id);
+      undoable = undoable && dying && !dying->exited && (n > 1 || app.ntabs > 1);
+      UndoClose item = { .pane = id, .tab = ti };
+      if (undoable) undoclose_where(&t->layout, id, &item);
       int next = layout_remove(&t->layout, id);
-      pane_kill(pane_by_id(id));
+      if (undoable) end_pane(undoclose_put(&undo_slot, &item, GetTickCount64()));
+      else pane_kill(dying);
       if (next) {
         if (t->focus == id) t->focus = next;
         t->zoomed = false;
@@ -369,9 +383,44 @@ static void close_pane(int id) {
       }
       if (!app.ntabs) PostMessageW(app.hwnd, WM_CLOSE, 0, 0);
       else app_relayout();
+      if (undoable) app_toast(L"Pane closed. Undo with Ctrl+Shift+U within 10 seconds");
       return;
     }
   }
+}
+
+static void close_pane(int id) { close_pane_ex(id, false); }
+
+static void focus_changed(void);
+
+/* Puts the pane closed last back: beside its neighbor, or as a tab of its own. */
+static void undo_close(void) {
+  UndoClose it;
+  if (!undoclose_take(&undo_slot, GetTickCount64(), &it)) { app_toast(L"Nothing to undo"); return; }
+  Pane *p = pane_by_id(it.pane);
+  if (!p || p->exited) { /* it ended while it waited: nothing to bring back */
+    if (p) pane_kill(p);
+    app_toast(L"That program has ended");
+    return;
+  }
+  for (int ti = 0; ti < app.ntabs; ti++) {
+    if (!undoclose_restore(&app.tab[ti].layout, &it)) continue; /* false: not this tab */
+    app.cur = ti;
+    app.tab[ti].focus = it.pane;
+    app.tab[ti].zoomed = false;
+    focus_changed();
+    return;
+  }
+  if (app.ntabs >= MAX_TABS) { pane_kill(p); app_toast(L"Tab limit reached"); return; }
+  int at = it.tab < app.ntabs ? it.tab : app.ntabs;
+  memmove(&app.tab[at + 1], &app.tab[at], (size_t)(app.ntabs - at) * sizeof app.tab[0]);
+  Tab *t = &app.tab[at];
+  memset(t, 0, sizeof *t);
+  layout_init(&t->layout, it.pane);
+  t->focus = it.pane;
+  app.ntabs++;
+  app.cur = at;
+  focus_changed();
 }
 
 void app_close_tab(int tab) {
@@ -595,7 +644,8 @@ void action_run(Action a) {
     case ACT_PALETTE: if (app.palette.open) palette_close(); else palette_open(); break;
     case ACT_NEW_TAB: new_tab(NULL, NULL); break;
     case ACT_RENAME_TAB: palette_rename(cur_tab()->focus, cur_tab()->name); break;
-    case ACT_CLOSE_PANE: if (p) close_pane(p->id); break;
+    case ACT_CLOSE_PANE: if (p) close_pane_ex(p->id, true); break;
+    case ACT_UNDO_CLOSE: undo_close(); break;
     case ACT_SPLIT_RIGHT: split(true, NULL); break;
     case ACT_SPLIT_DOWN: split(false, NULL); break;
     case ACT_FOCUS_LEFT: focus_dir(DIR_LEFT); break;
@@ -790,6 +840,7 @@ static void ui_tick(void) {
   static bool had_bell;
   ULONGLONG now = GetTickCount64();
   bool redraw = false;
+  end_pane(undoclose_expired(&undo_slot, now)); /* too late to take back */
   if (now - app.blink_since >= 530) {
     app.blink_since = now;
     app.cursor_on = !app.cursor_on;
@@ -922,6 +973,7 @@ static LRESULT CALLBACK wndproc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
         if (app_ask(msg, MB_YESNO | MB_ICONQUESTION) != IDYES) return 0;
       }
       end_on_exit = end;
+      end_pane(undoclose_flush(&undo_slot));
       save_workspace();
       DestroyWindow(h);
       return 0;
