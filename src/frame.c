@@ -993,8 +993,8 @@ static void board(Canvas *c, const BoardView *v) {
     if (v->dragging && target && v->drag_insert >= 0) { /* where the card would go: a line in the gap */
       int at = v->drag_insert, y = -1;
       if (at < cl->n && at >= v->first[col] && at < v->first[col] + g->visible) y = board_card_box(g, col, at, v->first[col]).y - g->gap / 2;
-      else if (at >= cl->n && cl->n > 0 && cl->n - 1 >= v->first[col] && cl->n - 1 < v->first[col] + g->visible) {
-        Box last = board_card_box(g, col, cl->n - 1, v->first[col]);
+      else if (at > 0 && at - 1 >= v->first[col] && at - 1 < v->first[col] + g->visible && at - 1 < cl->n) { /* below the last card shown */
+        Box last = board_card_box(g, col, at - 1, v->first[col]);
         y = last.y + last.h + g->gap / 2;
       }
       if (y >= 0) fill(c, g->col[col].x + g->gap, y - scale(c, 1), g->col[col].w - 2 * g->gap, scale(c, 3), accent);

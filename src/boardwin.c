@@ -507,16 +507,27 @@ static void drag_target(int x, int y) {
   drag_op = board_move(state[ti], (BoardCol)c, &drag_why);
   drag_ok = drag_op != OP_NONE;
   if (drag_op == OP_NONE && !drag_why && board_reorderable((BoardCol)c)) { /* the same column: put it in order */
+    /* Can start holds two groups (waiting cards sort after the others, and lb orders them apart): only the dragged card's own group
+     * is the list, and the gap is kept inside it */
     static int64_t ids[BOARD_MAX];
     const ColList *cl = &cols.col[c];
-    int from = -1;
+    bool mine_waiting = state[ti] == CS_WAITING;
+    int from = -1, n = 0, lo = -1, hi = -1, at = board_insert_at(&geom, &cols, first, c, y);
     for (int k = 0; k < cl->n; k++) {
-      ids[k] = tasks[cl->idx[k]].id;
-      if (ids[k] == press_id) from = k;
+      if ((state[cl->idx[k]] == CS_WAITING) != mine_waiting) continue;
+      if (lo < 0) lo = k;
+      hi = k;
+      ids[n] = tasks[cl->idx[k]].id;
+      if (ids[n] == press_id) from = n;
+      n++;
     }
     if (from >= 0) {
-      int at = board_insert_at(&geom, &cols, first, c, y);
-      reorder_n = board_reorder_args(ids, cl->n, from, at, reorder_args);
+      if (at < lo) at = lo; /* the gap, inside the group */
+      if (at > hi + 1) at = hi + 1;
+      int at_group = 0;
+      for (int k = 0; k < at; k++)
+        if ((state[cl->idx[k]] == CS_WAITING) == mine_waiting) at_group++;
+      reorder_n = board_reorder_args(ids, n, from, at_group, reorder_args);
       if (reorder_n) {
         drag_insert = at;
         drag_ok = true;
