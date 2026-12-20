@@ -1,0 +1,229 @@
+/* boardcols.c - see boardcols.h. */
+#include "boardcols.h"
+
+#include <stdio.h>
+#include <string.h>
+#include <wchar.h>
+
+#define QUIET_SECS (30 * 60) /* a claim whose pane has been silent this long shows as idle */
+
+BoardCol board_col_of(CardState s) {
+  switch (s) {
+    case CS_IDEA: return COL_IDEAS;
+    case CS_CAN: case CS_WAITING: return COL_CAN;
+    case CS_HERE: case CS_ELSEWHERE: case CS_IDLE: return COL_DOING;
+    default: return COL_DONE;
+  }
+}
+
+CardState board_state(const BoardTask *t, const char *my_session, bool pane_here, int64_t now) {
+  if (!strcmp(t->status, "done")) return CS_DONE;
+  if (!strcmp(t->status, "proposed")) return CS_IDEA;
+  if (!strcmp(t->status, "ready")) return t->blockers ? CS_WAITING : CS_CAN;
+  if (t->last_seen && now - t->last_seen >= QUIET_SECS) return CS_IDLE;
+  return !strcmp(t->session, my_session) && pane_here ? CS_HERE : CS_ELSEWHERE;
+}
+
+static wchar_t lower(wchar_t c) { return c >= L'A' && c <= L'Z' ? (wchar_t)(c + 32) : c; }
+
+static bool holds(const wchar_t *hay, const wchar_t *needle) {
+  if (!*needle) return true;
+  for (; *hay; hay++) {
+    const wchar_t *h = hay, *n = needle;
+    while (*h && *n && lower(*h) == lower(*n)) h++, n++;
+    if (!*n) return true;
+  }
+  return false;
+}
+
+void board_title(const BoardTask *t, wchar_t *out, int cap) {
+  char name[260];
+  snprintf(name, sizeof name, "#%lld %s", (long long)t->id, t->title);
+  int n = 0;
+  for (const unsigned char *p = (const unsigned char *)name; *p && n < cap - 1;) { /* UTF-8 to UTF-16 */
+    uint32_t cp = *p < 0x80 ? *p : (*p >> 5) == 6 ? *p & 31 : (*p >> 4) == 14 ? *p & 15 : *p & 7;
+    int more = *p < 0x80 ? 0 : (*p >> 5) == 6 ? 1 : (*p >> 4) == 14 ? 2 : 3;
+    p++;
+    for (int i = 0; i < more && (*p & 0xC0) == 0x80; i++, p++) cp = cp << 6 | (*p & 63);
+    if (cp >= 0x10000) {
+      if (n + 2 >= cap) break;
+      cp -= 0x10000;
+      out[n++] = (wchar_t)(0xD800 + (cp >> 10));
+      out[n++] = (wchar_t)(0xDC00 + (cp & 1023));
+    } else {
+      out[n++] = (wchar_t)cp;
+    }
+  }
+  out[n] = 0;
+}
+
+void board_split(const BoardTask *t, const CardState *state, int n, const wchar_t *filter, Columns *out) {
+  memset(out, 0, sizeof *out);
+  for (int i = 0; i < n && i < BOARD_MAX; i++) {
+    if (filter && *filter) {
+      wchar_t title[240];
+      board_title(&t[i], title, 240);
+      if (!holds(title, filter)) continue;
+    }
+    ColList *c = &out->col[board_col_of(state[i])];
+    c->idx[c->n++] = i;
+  }
+}
+
+static void ago(int64_t secs, wchar_t *out, int cap) {
+  if (secs < 3600) _snwprintf(out, (size_t)cap, L"%dm", (int)(secs / 60));
+  else if (secs < 86400) _snwprintf(out, (size_t)cap, L"%dh", (int)(secs / 3600));
+  else _snwprintf(out, (size_t)cap, L"%dd", (int)(secs / 86400));
+  out[cap - 1] = 0;
+}
+
+void board_sub(const BoardTask *t, CardState s, int64_t now, wchar_t *out, int cap) {
+  wchar_t a[12] = L"";
+  if (t->last_seen) ago(now - t->last_seen, a, 12);
+  switch (s) {
+    case CS_IDEA: wcsncpy(out, L"an idea", (size_t)cap); break;
+    case CS_CAN: wcsncpy(out, L"ready to start", (size_t)cap); break;
+    case CS_WAITING: _snwprintf(out, (size_t)cap, L"waits for %d other task%ls", t->blockers, t->blockers == 1 ? L"" : L"s"); break;
+    case CS_HERE: _snwprintf(out, (size_t)cap, L"pane %d", t->claim_pane); break;
+    case CS_IDLE: _snwprintf(out, (size_t)cap, L"pane %d \x00B7 quiet for %ls", t->claim_pane, a); break;
+    case CS_ELSEWHERE: _snwprintf(out, (size_t)cap, L"window %hs, pane %d", t->session[0] ? t->session : "?", t->claim_pane); break;
+    default: wcsncpy(out, L"finished", (size_t)cap); break;
+  }
+  out[cap - 1] = 0;
+}
+
+/* ------------------------------------------------------------------ moving */
+BoardOp board_move(CardState s, BoardCol to, const wchar_t **why) {
+  *why = NULL;
+  BoardCol from = board_col_of(s);
+  if (from == to) return OP_NONE;
+  switch (s) {
+    case CS_IDEA:
+      if (to == COL_CAN) return OP_READY;
+      break;
+    case CS_CAN:
+      if (to == COL_IDEAS) return OP_PROPOSE;
+      break;
+    case CS_WAITING:
+      if (to == COL_IDEAS) return OP_PROPOSE;
+      break;
+    case CS_HERE: case CS_ELSEWHERE: case CS_IDLE:
+      if (to == COL_CAN) return OP_RELEASE;
+      if (to == COL_IDEAS) *why = L"Give it back first, then it can become an idea";
+      else if (to == COL_DONE) *why = L"Finishing needs a result: the agent runs lb done";
+      return OP_NONE;
+    case CS_DONE:
+      if (to == COL_CAN) return OP_REOPEN;
+      *why = L"A finished task can only be reopened";
+      return OP_NONE;
+  }
+  if (to == COL_DOING) *why = L"Start it in a pane: drop it on a tab";
+  else if (to == COL_DONE) *why = L"Finishing needs a result: the agent runs lb done";
+  return OP_NONE;
+}
+
+int board_op_args(BoardOp op, int64_t id, char args[4][24]) {
+  static const char *const verb[] = { "", "ready", "propose", "release", "reopen" };
+  if (op == OP_NONE) return 0;
+  snprintf(args[0], 24, "%s", verb[op]);
+  snprintf(args[1], 24, "%lld", (long long)id);
+  if (op == OP_RELEASE) { snprintf(args[2], 24, "--force"); return 3; }
+  return 2;
+}
+
+bool board_can_start_on_tab(CardState s) { return s == CS_CAN; }
+
+/* ------------------------------------------------------------------ keys */
+void board_step(const Columns *c, int *col, int *k, int dx, int dy) {
+  if (dx) {
+    for (int step = 1; step < COL_N; step++) {
+      int to = *col + dx * step;
+      if (to < 0 || to >= COL_N) return;
+      if (c->col[to].n) {
+        *col = to;
+        if (*k >= c->col[to].n) *k = c->col[to].n - 1;
+        return;
+      }
+    }
+    return;
+  }
+  int n = c->col[*col].n;
+  if (!n) { *k = 0; return; }
+  *k += dy;
+  if (*k < 0) *k = 0;
+  if (*k >= n) *k = n - 1;
+}
+
+void board_reselect(const Columns *c, const BoardTask *t, int64_t id, int *col, int *k) {
+  for (int cc = 0; cc < COL_N; cc++)
+    for (int i = 0; i < c->col[cc].n; i++)
+      if (t[c->col[cc].idx[i]].id == id) { *col = cc; *k = i; return; }
+  if (*col < 0 || *col >= COL_N) *col = COL_CAN;
+  if (!c->col[*col].n) { /* the nearest column with cards */
+    for (int d = 1; d < COL_N; d++) {
+      int a = *col - d, b = *col + d;
+      if (a >= 0 && c->col[a].n) { *col = a; break; }
+      if (b < COL_N && c->col[b].n) { *col = b; break; }
+    }
+  }
+  int n = c->col[*col].n;
+  if (*k >= n) *k = n ? n - 1 : 0;
+  if (*k < 0) *k = 0;
+}
+
+/* ------------------------------------------------------------------ where */
+static int px(int v, int dpi) { return (v * dpi + 48) / 96; }
+
+void board_geom(BoardGeom *g, Box area, int dpi, bool drawer) {
+  memset(g, 0, sizeof *g);
+  g->area = area;
+  g->pad = px(16, dpi);
+  g->gap = px(8, dpi);
+  g->card_h = px(54, dpi);
+  g->head_h = px(34, dpi);
+  g->header = (Box){ area.x + g->pad, area.y + g->pad / 2, area.w - 2 * g->pad, px(34, dpi) };
+  g->footer = (Box){ area.x + g->pad, area.y + area.h - px(30, dpi), area.w - 2 * g->pad, px(26, dpi) };
+  int top = g->header.y + g->header.h + g->pad / 2;
+  int bottom = g->footer.y - g->pad / 2;
+  int right = area.x + area.w - g->pad;
+  if (drawer) {
+    int w = px(300, dpi);
+    if (w > area.w / 2) w = area.w / 2;
+    g->drawer = (Box){ right - w, top, w, bottom - top };
+    right = g->drawer.x - g->pad / 2;
+  }
+  int cw = (right - (area.x + g->pad) - (COL_N - 1) * g->gap) / COL_N;
+  if (cw < 1) cw = 1;
+  for (int i = 0; i < COL_N; i++) g->col[i] = (Box){ area.x + g->pad + i * (cw + g->gap), top, cw, bottom - top > 1 ? bottom - top : 1 };
+  g->visible = (g->col[0].h - g->head_h - g->gap) / (g->card_h + g->gap);
+  if (g->visible < 1) g->visible = 1;
+}
+
+Box board_card_box(const BoardGeom *g, int col, int k, int first) {
+  const Box *c = &g->col[col];
+  int inset = g->gap;
+  return (Box){ c->x + inset, c->y + g->head_h + (k - first) * (g->card_h + g->gap), c->w - 2 * inset, g->card_h };
+}
+
+int board_col_at(const BoardGeom *g, int x) {
+  for (int i = 0; i < COL_N; i++)
+    if (x >= g->col[i].x && x < g->col[i].x + g->col[i].w) return i;
+  return -1;
+}
+
+int board_card_at(const BoardGeom *g, const Columns *c, const int first[COL_N], int x, int y, int *col) {
+  *col = board_col_at(g, x);
+  if (*col < 0 || y < g->col[*col].y || y >= g->col[*col].y + g->col[*col].h) { *col = -1; return -1; }
+  for (int k = first[*col]; k < c->col[*col].n && k < first[*col] + g->visible; k++) {
+    Box b = board_card_box(g, *col, k, first[*col]);
+    if (y >= b.y && y < b.y + b.h) return k;
+  }
+  return -1;
+}
+
+void board_scroll_to(const BoardGeom *g, int k, int n, int *first) {
+  if (k < *first) *first = k;
+  if (k >= *first + g->visible) *first = k - g->visible + 1;
+  if (*first > n - g->visible) *first = n - g->visible;
+  if (*first < 0) *first = 0;
+}

@@ -12,7 +12,7 @@ built and why it differs from those notes.
 | `lb.exe` | this PR | the task log: tasks, claims tied to panes, findings, compact reads. Own SQLite file |
 | Tab status and task number | this PR | `lb start/done/release/status` send OSC 7501 with `#57 Title`; the tab row shows it with no change to Berth's code |
 | Hooks and the CLAUDE.md text | this PR | `lb hooks [--wsl]` prints the Claude Code hooks (heartbeat + tab); `lb skill` the CLAUDE.md text |
-| Task board (Ctrl+Shift+K) | this PR | the palette panel in a tasks mode: reads the log read-only (`board.c`), Enter jumps to the pane or starts the task in a new tab |
+| Task board (Ctrl+Shift+K) | #16, this PR | columns and cards over the panes, keyboard and drag; reads the log read-only (`board.c`), moves through `lb.exe` |
 
 ## Rules (kept by `src/lb.c`, tested in `tests/test_lb.c`)
 
@@ -73,17 +73,31 @@ berth could set that in the pane environment itself, a follow-up that needs a Wi
 
 ## The board
 
-It is the command palette's panel with the task log as its rows, not a third surface: same place, same keys, same
-filter box. Each row is `group · #N title · value`; the group is colored (doing accent, can start green).
-The panel reads the log itself, read-only, at most every 1.5 s, so `lb` is not needed to look. A claim is shown as
-a jump target only if its session is this window's and the pane is one of its panes.
-"Start" opens a tab and types `lb start N`, so the claim is the pane's and you see it happen; start your agent in
-that tab. The board writes nothing, so a claim on a dead pane is only released when `lb` runs: while the panel is open it starts
-`lb.exe ls` in the background (at most every 5 s) to sweep, and a jump needs the claim's session to be this window's
-and the pane to exist. The window does not know its host's id, so in the seconds after a host restart a stale claim
-could still point at a new pane with the same number (the sweep clears it); passing the id to the window would close
-that, at the price of a window protocol change.
-Not verified here: how it looks (no Windows), and that `lb` is on the shell's PATH in a new pane.
+A view over the panes (Ctrl+Shift+K), drawn by `frame.c`; the state is in `boardwin.c`, the rules in `boardcols.c` (pure, tested).
+Four columns: Ideas, Can start (tasks waiting for others sit here, dimmed), Doing, Done this week (the latest ten). A card
+has seven looks: idea, can start, waiting, doing here, doing elsewhere, quiet for 30 minutes or more, done.
+The view reads the log itself, read-only, at most every 1.5 s, so `lb` is not needed to look. The window never writes to the
+log: a move is `lb.exe ready|propose|release --force|reopen N`, started on its own with an environment without `BERTH_PANE`
+(`--force` is only honoured without a pane, so an agent cannot use it), and the log is read again when it finishes. One at a
+time; a refusal's first line shows as a toast.
+
+| From | To | Result |
+| --- | --- | --- |
+| Idea | Can start | `lb ready N` (key R) |
+| Can start, waiting | Ideas | `lb propose N` (key P) |
+| Doing | Can start | asks first, then `lb release N --force`; the agent in the pane keeps running |
+| Done | Can start | `lb reopen N`: back to ready, its findings kept |
+| Can start | an idle tab, or + | `lb start N` typed in that tab's pane (a pane that is working or blocked refuses) |
+| anything else | | refused, and the footer says why. Finishing needs a result, so it is never a drop |
+
+Enter on Doing jumps to the pane if the claim's session is this window's and the pane exists; Enter on Can start opens a tab
+and types `lb start N`, so the claim is the pane's and you see it happen. A claim on a dead pane is released only when `lb`
+runs, so while the board is open `lb.exe ls` runs in the background (at most every 5 s). The window does not know its host's id,
+so in the seconds after a host restart a stale claim could still point at a new pane with the same number (the sweep clears it);
+passing the id to the window would close that, at the price of a window protocol change.
+No insertion line while dragging: the order inside a column is `lb`'s (priority, then number), not the user's.
+The details drawer shows the card and the command that picks the task up again; it does not show the findings (`lb show N`).
+Not verified here: how it looks and drags (no Windows), the build.bat link lines, and that `lb` is on the shell's PATH in a new pane.
 
 ## Not done yet
 

@@ -41,8 +41,8 @@ set CFLAGS=/nologo /std:c11 /W4 /WX /sdl /utf-8 /MD %OPT% /D_CRT_SECURE_NO_WARNI
 
 rem SQLite (the task log and the board) is compiled on its own, once, without /WX (its code is not ours to fix)
 if not exist %OUT%\sqlite3.obj cl /nologo /std:c11 /W3 /O2 /MD /DSQLITE_THREADSAFE=0 /DSQLITE_OMIT_LOAD_EXTENSION /c vendor\sqlite\sqlite3.c /Fo%OUT%\sqlite3.obj /Fd%OUT%\sqlite3.pdb || exit /b 1
-cl %CFLAGS% src\main.c src\pane.c src\client.c src\host.c src\link.c src\pty.c src\queue.c src\session.c src\mirror.c src\term.c src\wire.c src\workspace.c src\text.c src\frame.c src\keymap.c src\search.c src\copymode.c src\pointer.c src\urls.c src\modes.c src\input.c src\mouse.c src\render.c src\glyph.c src\gpu.c src\palette.c src\script.c ^
-   src\settings.c src\theme.c src\layout.c src\status.c src\focushist.c src\envblock.c src\undoclose.c src\board.c %OUT%\sqlite3.obj %OUT%\berth.res ^
+cl %CFLAGS% src\main.c src\pane.c src\client.c src\host.c src\link.c src\pty.c src\queue.c src\session.c src\mirror.c src\term.c src\wire.c src\workspace.c src\text.c src\frame.c src\keymap.c src\search.c src\copymode.c src\pointer.c src\urls.c src\modes.c src\input.c src\mouse.c src\render.c src\glyph.c src\gpu.c src\palette.c src\boardwin.c src\script.c ^
+   src\settings.c src\theme.c src\layout.c src\status.c src\focushist.c src\envblock.c src\undoclose.c src\board.c src\boardcols.c %OUT%\sqlite3.obj %OUT%\berth.res ^
    /Fe%OUT%\berth.exe /link /DEBUG /OPT:REF /OPT:ICF /SUBSYSTEM:WINDOWS user32.lib gdi32.lib usp10.lib dwmapi.lib shell32.lib advapi32.lib d3d11.lib dxguid.lib ^
    vendor\ghostty-vt\lib\ghostty-vt.lib || exit /b 1
 cl %CFLAGS% src\demo_agent.c /Fe%OUT%\demo-agent.exe /link /INCREMENTAL:NO || exit /b 1
@@ -73,7 +73,7 @@ rem berthctl's arguments, requests and answers, without a pipe.
 cl %CFLAGS% tests\test_ctl.c src\ctl.c src\envblock.c src\wire.c src\status.c /Fe%OUT%\test_ctl.exe /link /INCREMENTAL:NO || exit /b 1
 %OUT%\test_ctl.exe || exit /b 1
 rem What a window looks like, without one.
-cl %CFLAGS% tests\test_frame.c src\frame.c src\settings.c src\theme.c src\layout.c src\status.c src\text.c /Fe%OUT%\test_frame.exe /link /INCREMENTAL:NO || exit /b 1
+cl %CFLAGS% tests\test_frame.c src\frame.c src\boardcols.c src\settings.c src\theme.c src\layout.c src\status.c src\text.c /Fe%OUT%\test_frame.exe /link /INCREMENTAL:NO || exit /b 1
 %OUT%\test_frame.exe || exit /b 1
 rem Keys, copy mode, search, mouse and links, on real terminals without a window.
 cl %CFLAGS% tests\test_modes.c src\keymap.c src\copymode.c src\search.c src\pointer.c src\urls.c src\term.c src\text.c src\settings.c src\theme.c src\status.c /Fe%OUT%\test_modes.exe /link /INCREMENTAL:NO vendor\ghostty-vt\lib\ghostty-vt.lib || exit /b 1
@@ -85,7 +85,7 @@ rem What a control connection may ask of the session host, on real terminals wit
 cl %CFLAGS% tests\test_control.c src\session.c src\mirror.c src\term.c src\wire.c src\status.c src\settings.c src\theme.c src\text.c /Fe%OUT%\test_control.exe /link /INCREMENTAL:NO vendor\ghostty-vt\lib\ghostty-vt.lib || exit /b 1
 %OUT%\test_control.exe || exit /b 1
 rem The conformance tables: this build against the portable spec in tests\conformance.
-cl %CFLAGS% tests\test_board.c src\board.c src\lb.c src\text.c %OUT%\sqlite3.obj /Fe%OUT%\test_board.exe /link /INCREMENTAL:NO || exit /b 1
+cl %CFLAGS% tests\test_board.c src\board.c src\boardcols.c src\lb.c %OUT%\sqlite3.obj /Fe%OUT%\test_board.exe /link /INCREMENTAL:NO || exit /b 1
 %OUT%\test_board.exe || exit /b 1
 
 cl %CFLAGS% tests\test_lb.c src\lb.c src\lb_live.c %OUT%\sqlite3.obj /Fe%OUT%\test_lb.exe /link /INCREMENTAL:NO || exit /b 1

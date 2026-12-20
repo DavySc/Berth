@@ -299,7 +299,81 @@ static void test_palette_layout(void) {
   }
 }
 
+/* the task board over the panes */
+static void test_board(void) {
+  static Window w;
+  FrameHits hits;
+  window(&w);
+  BoardTask t[3] = { 0 };
+  t[0] = (BoardTask){ .id = 1, .title = "Fix the exporter", .status = "ready" };
+  t[1] = (BoardTask){ .id = 2, .title = "Idea for later", .status = "proposed" };
+  t[2] = (BoardTask){ .id = 3, .title = "Write docs", .status = "doing", .session = "2", .claim_pane = 4, .last_seen = 1000 };
+  CardState st[3] = { CS_CAN, CS_IDEA, CS_HERE };
+  Columns cols;
+  board_split(t, st, 3, L"", &cols);
+  BoardView v = { .tasks = t, .state = st, .cols = &cols, .ntasks = 3, .sel_col = COL_CAN, .sel_k = 0, .filter = L"", .now = 1100,
+                  .drag_col = -1, .drag_tab = -1 };
+  FrameBoxes f = frame_boxes(&w.set, 800, 400, 96, 1);
+  board_geom(&v.g, f.area, 96, false);
+  w.in.board = &v;
+  draw(&w, &hits);
+  CHECK(wrote("Can start") && wrote("Doing") && wrote("Ideas") && wrote("Done this week"));
+  CHECK(wrote("#1 Fix the exporter") && wrote("#2 Idea for later") && wrote("#3 Write docs"));
+  CHECK(wrote("ready to start") && wrote("an idea") && wrote("pane 4"));
+  CHECK(wrote("Enter jump or start"));
+  CHECK(!wrote("abcdefghij")); /* the panes are under it */
+  CHECK(hits.ntabs == 2); /* the tabs stay clickable: they are where a card is dropped */
+
+  /* the filter shows in the header, a note replaces the keys */
+  v.filter = L"exp";
+  v.filtering = true;
+  v.note = L"Take #3 back from pane 4?";
+  draw(&w, &hits);
+  CHECK(wrote("/exp") && wrote("Take #3 back") && !wrote("Enter jump or start"));
+
+  /* a drag: the card follows the pointer, a refusal says why */
+  v.filter = L"";
+  v.filtering = false;
+  v.note = NULL;
+  v.dragging = true;
+  v.drag_task = 0;
+  v.drag_x = v.g.col[COL_DOING].x + 20;
+  v.drag_y = v.g.col[COL_DOING].y + 100;
+  v.drag_col = COL_DOING;
+  v.drag_why = L"Start it in a pane: drop it on a tab";
+  draw(&w, &hits);
+  CHECK(wrote("Start it in a pane"));
+  v.drag_why = NULL;
+  v.drag_ok = true;
+  draw(&w, &hits);
+  CHECK(wrote("Drop to move it"));
+  v.drag_col = -1;
+  v.drag_tab = 0;
+  draw(&w, &hits);
+  CHECK(wrote("#1 Fix the exporter"));
+
+  /* no log yet, then the details drawer */
+  Columns empty = { 0 };
+  v.dragging = false;
+  v.cols = &empty;
+  v.ntasks = -1;
+  draw(&w, &hits);
+  CHECK(wrote("No log yet"));
+  v.cols = &cols;
+  v.ntasks = 3;
+  board_geom(&v.g, f.area, 96, true);
+  v.drawer = true;
+  draw(&w, &hits);
+  CHECK(wrote("lb show 1") && wrote("380 tokens"));
+
+  /* the picture without the board is what it was */
+  w.in.board = NULL;
+  draw(&w, &hits);
+  CHECK(wrote("abcdefghij") && !wrote("Can start"));
+}
+
 int main(void) {
+  test_board();
   test_dividers();
   test_grid();
   test_chrome();

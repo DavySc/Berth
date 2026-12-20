@@ -46,6 +46,7 @@ typedef struct {
   Buf out;
   FILE *err;
   bool tokens; /* --tokens: say what the answer costs */
+  bool force;  /* --force: a person, not a pane, gives a claim back (the board's release) */
   bool print;  /* status --print: the tab bytes go to stdout, for a hook in WSL to send to its own tty */
 } Run;
 
@@ -545,7 +546,7 @@ static int cmd_act(Run *r, Act act, int argc, const char *const *argv) {
   bool is_done = !strcmp((const char *)sqlite3_column_text(st, 0), "done");
   int64_t other_pane = sqlite3_column_int64(st, 2);
   sqlite3_finalize(st);
-  if (claimed && !is_mine && act != ACT_NOTE) {
+  if (claimed && !is_mine && act != ACT_NOTE && !(act == ACT_RELEASE && r->force)) {
     end_txn(r, false);
     return fail(r, LB_REFUSED, "#%lld belongs to pane %lld, not to this one. If it is stuck: lb start %lld --takeover", (long long)id,
                 (long long)other_pane, (long long)id);
@@ -609,6 +610,25 @@ static int cmd_set(Run *r, int argc, const char *const *argv, const char *status
     exec(r, "UPDATE tasks SET status=?, updated=? WHERE id=?", "sii", status, now_s(r), id);
     event(r, id, status, "");
     put(&r->out, "#%lld %s\n", (long long)id, status);
+  }
+  end_txn(r, rc == LB_OK);
+  return rc;
+}
+
+/* A finished task comes back as ready. What it found stays in its findings, so the next one starts from them. */
+static int cmd_reopen(Run *r, int argc, const char *const *argv) {
+  int64_t id;
+  if (argc != 1 || !parse_id(argv[0], &id)) return fail(r, LB_USAGE, "usage: lb reopen N");
+  if (!begin(r)) return busy(r);
+  sqlite3_stmt *st = prep(r, "SELECT status FROM tasks WHERE id=?", "i", id);
+  int rc = LB_OK;
+  if (!st || sqlite3_step(st) != SQLITE_ROW) rc = fail(r, LB_NO_TASK, "no task #%lld", (long long)id);
+  else if (strcmp((const char *)sqlite3_column_text(st, 0), "done")) rc = fail(r, LB_REFUSED, "#%lld is not done", (long long)id);
+  sqlite3_finalize(st);
+  if (rc == LB_OK) {
+    exec(r, "UPDATE tasks SET status='ready', updated=? WHERE id=?", "ii", now_s(r), id);
+    event(r, id, "reopened", "");
+    put(&r->out, "#%lld ready (reopened)\n", (long long)id);
   }
   end_txn(r, rc == LB_OK);
   return rc;
@@ -744,9 +764,10 @@ static const char help_text[] =
     "  lb note [N] TEXT               append a finding\n"
     "  lb checkpoint [N] SUMMARY      replace the findings in the short read by a summary\n"
     "  lb done [N] RESULT             finish and release\n"
-    "  lb release [N]                 give it back without finishing\n"
+    "  lb release [N]                 give it back without finishing (a person adds --force for another pane's)\n"
     "  lb add TITLE [--brief T] [--accept T] [--after N] [--prio N] [--ready]\n"
     "  lb ready N | lb propose N      move a task that nobody has claimed\n"
+    "  lb reopen N                    a finished task comes back as ready\n"
     "  lb edit N --title|--brief|--accept T | --prio N\n"
     "  lb skill                       text for an agent's CLAUDE.md\n"
     "  lb hooks [--wsl]               the Claude Code hooks that keep the tab and the heartbeat up to date\n"
@@ -760,6 +781,7 @@ int lb_run(int argc, const char *const *argv, const LbEnv *env, FILE *out, FILE 
   int n = 0;
   for (int i = 0; i < argc && n < 64; i++) {
     if (!strcmp(argv[i], "--tokens")) r.tokens = true;
+    else if (!strcmp(argv[i], "--force") && !env->who_pane) r.force = true; /* an agent has a pane, so it cannot */
     else args[n++] = argv[i];
   }
   int rc;
@@ -800,6 +822,7 @@ int lb_run(int argc, const char *const *argv, const LbEnv *env, FILE *out, FILE 
   } else if (!strcmp(cmd, "status")) rc = cmd_status(&r, ac, av);
   else if (!strcmp(cmd, "ready")) rc = cmd_set(&r, ac, av, "ready");
   else if (!strcmp(cmd, "propose")) rc = cmd_set(&r, ac, av, "proposed");
+  else if (!strcmp(cmd, "reopen")) rc = cmd_reopen(&r, ac, av);
   else if (!strcmp(cmd, "edit")) rc = cmd_edit(&r, ac, av);
   else rc = fail(&r, LB_USAGE, "lb: no command \"%s\". `lb help` lists them", cmd);
   if (r.out.n) {

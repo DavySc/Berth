@@ -1,5 +1,6 @@
 /* main.c - the window, tabs and splits, commands, and the settings file. */
 #include "app.h"
+#include "boardwin.h"
 #include "client.h"
 #include "events.h"
 #include "modes.h"
@@ -560,6 +561,33 @@ void app_start_task(int64_t id) {
   if (p && n > 0) pane_write(p, text, (size_t)n);
 }
 
+void app_start_task_in(int tab, int64_t id) {
+  if (tab == app.ntabs) { app_start_task(id); return; }
+  if (tab < 0 || tab >= app.ntabs) return;
+  Pane *p = pane_by_id(app.tab[tab].focus);
+  bool idle = p && !p->exited;
+  if (idle) {
+    pane_lock(p);
+    const StatusRecord *r = status_top(&p->meta.status);
+    idle = !r || (r->state != ST_WORKING && r->state != ST_BLOCKED);
+    pane_unlock(p);
+  }
+  if (!idle) { app_toast(L"That pane is busy. Pick an idle tab, or drop it on +"); return; }
+  app.cur = tab;
+  app.tab[tab].zoomed = false;
+  focus_changed();
+  char text[40];
+  int n = snprintf(text, sizeof text, "lb start %lld\r", (long long)id);
+  if (n > 0) pane_write(p, text, (size_t)n);
+}
+
+void app_new_task_tab(void) {
+  if (!new_tab(NULL, NULL)) return;
+  Pane *p = focused_pane();
+  static const char text[] = "lb add \"\"\x1b[D"; /* the cursor goes between the quotes */
+  if (p) pane_write(p, text, sizeof text - 1);
+}
+
 /* Blocked panes first, then finished ones you have not looked at. */
 static void jump_to_attention(void) {
   for (int want_blocked = 1; want_blocked >= 0; want_blocked--) {
@@ -667,7 +695,7 @@ void action_run(Action a) {
   Pane *p = focused_pane();
   switch (a) {
     case ACT_PALETTE: if (app.palette.open) palette_close(); else palette_open(); break;
-    case ACT_TASKS: if (app.palette.open && app.palette.tasks) palette_close(); else palette_open_tasks(); break;
+    case ACT_TASKS: if (app.palette.open && app.palette.tasks) palette_close(); else tasks_open(); break;
     case ACT_NEW_TAB: new_tab(NULL, NULL); break;
     case ACT_RENAME_TAB: palette_rename(cur_tab()->focus, cur_tab()->name); break;
     case ACT_CLOSE_PANE: if (p) close_pane_ex(p->id, true); break;
@@ -984,7 +1012,7 @@ static LRESULT CALLBACK wndproc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
       return 0;
     case WM_APP_LOST: host_lost(); return 0;
     case WM_TIMER:
-      if (wp == TIMER_UI) ui_tick();
+      if (wp == TIMER_UI) { ui_tick(); if (tasks_tick()) app_redraw(); }
       else if (wp == TIMER_SCRIPT && !script_tick()) KillTimer(h, TIMER_SCRIPT);
       return 0;
     case WM_CLOSE: {

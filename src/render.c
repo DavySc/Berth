@@ -4,6 +4,7 @@
  * Collecting is the only step that reads a terminal, and it locks each pane
  * once. Whatever a frame is about to change (the settings panel's scroll
  * position, the view following the copy cursor) happens before it is read. */
+#include "boardwin.h"
 #include "render.h"
 #include "app.h"
 #include "modes.h"
@@ -32,6 +33,7 @@ static Span spans[LAYOUT_MAX_PANES * PANE_SPANS];
 static uint32_t graphemes[GRAPHEME_POOL];
 static int ngraphemes;
 static PaletteView palette_shown;
+static BoardView board_shown;
 static FrameHits hits; /* what the last frame put where */
 
 static uint32_t from_rgb(GhosttyColorRgb c) { return RGB(c.r, c.g, c.b); }
@@ -215,7 +217,10 @@ static void collect(FrameInput *in, int width, int height) {
                       .ntabs = app.ntabs, .cur = app.cur, .tabs = tabs, .panes = views,
                       .leader = app.keys.leader_pending || app.keys.window_pending };
   if (app.toast[0] && GetTickCount64() < app.toast_until) in->toast = app.toast;
-  if (app.palette.open) {
+  if (app.palette.open && app.palette.tasks) {
+    tasks_view(&board_shown, width, height);
+    in->board = &board_shown;
+  } else if (app.palette.open) {
     palette_view(&palette_shown, width, height);
     in->palette = &palette_shown;
   }

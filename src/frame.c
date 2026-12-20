@@ -823,7 +823,7 @@ static void palette(Canvas *c, const PaletteView *v) {
   _snwprintf_s(query, 96, _TRUNCATE, L"%ls\x2502", v->query);
   label(c, (Box){ x + pad, y + pad / 2, width - 2 * pad, row_h }, query, false, fg, ALIGN_LEFT);
   if (!v->query[0])
-    label(c, (Box){ x + pad * 2, y + pad / 2, width - 3 * pad, row_h }, v->renaming ? L"name for this tab" : v->tasks ? L"filter tasks" : L"type to filter",
+    label(c, (Box){ x + pad * 2, y + pad / 2, width - 3 * pad, row_h }, v->renaming ? L"name for this tab" : L"type to filter",
           false, muted, ALIGN_LEFT);
   fill(c, x, y + at->header - 1, width, 1, mix(bg, fg, soft ? 14 : 20));
 
@@ -844,8 +844,7 @@ static void palette(Canvas *c, const PaletteView *v) {
     if (it->setting && selected) _snwprintf_s(value, 140, _TRUNCATE, L"\x25C2  %ls  \x25B8", it->value);
     else wcsncpy_s(value, 140, it->value, _TRUNCATE);
 
-    uint32_t tone = it->tone == 1 ? accent : it->tone == 2 ? state_color(c->th, ST_DONE) : muted;
-    label(c, (Box){ x + pad, ry, scale(c, 66), row_h }, it->group, false, tone, ALIGN_LEFT);
+    label(c, (Box){ x + pad, ry, scale(c, 66), row_h }, it->group, false, muted, ALIGN_LEFT);
     int name_x = x + pad + scale(c, 72);
     label(c, (Box){ name_x, ry, width - (name_x - x) - (value[0] ? scale(c, 140) : pad), row_h }, it->name, false,
           fg, ALIGN_LEFT);
@@ -857,10 +856,130 @@ static void palette(Canvas *c, const PaletteView *v) {
   }
   label(c, (Box){ x + pad, y + at->height - at->footer, width - 2 * pad, at->footer },
         v->renaming ? L"Enter rename    Esc cancel"
-        : v->tasks  ? L"\x2191\x2193 pick    Enter jump to the pane or start    Ctrl+Shift+K close    Esc close"
                     : L"\x2191\x2193 pick    \x2190\x2192 change    Ctrl+Shift+B flip    Ctrl+Shift+S save    Esc close",
         false,
         muted, ALIGN_LEFT);
+}
+
+/* ------------------------------------------------------------------ the task board */
+static uint32_t card_color(const Canvas *c, CardState st) {
+  const Theme *th = c->th;
+  switch (st) {
+    case CS_CAN: return cref(th->ansi[2]);
+    case CS_HERE: case CS_ELSEWHERE: return cref(th->accent);
+    case CS_IDLE: return cref(th->ansi[3]);
+    default: return mix(cref(th->fg), cref(th->bg), 45);
+  }
+}
+
+static void card(Canvas *c, const BoardView *v, int ti, Box b, bool selected, bool lifted, uint32_t surface) {
+  uint32_t bg = cref(c->th->bg), fg = cref(c->th->fg), accent = cref(c->th->accent);
+  CardState st = v->state[ti];
+  bool dim = st == CS_WAITING || st == CS_DONE || st == CS_IDEA;
+  uint32_t body = mix(surface, fg, lifted ? 14 : 7);
+  uint32_t edge = selected ? accent : mix(surface, fg, 14);
+  if (lifted) shadow(c, b, scale(c, 8), scale(c, 18), bg);
+  panel(c, b, scale(c, 8), body, edge);
+  if (selected) outline(c, (Box){ b.x - 1, b.y - 1, b.w + 2, b.h + 2 }, 1, mix(bg, accent, 40));
+  int pad = scale(c, 10);
+  rounded(c, (Box){ b.x + scale(c, 4), b.y + scale(c, 10), scale(c, 3), b.h - scale(c, 20) }, scale(c, 2), card_color(c, st));
+  wchar_t title[240], sub[96];
+  board_title(&v->tasks[ti], title, 240);
+  board_sub(&v->tasks[ti], st, v->now, sub, 96);
+  int line = b.h / 2;
+  label(c, (Box){ b.x + pad + scale(c, 6), b.y + scale(c, 3), b.w - 2 * pad - scale(c, 6), line }, title, false,
+        dim ? mix(fg, body, 30) : fg, ALIGN_LEFT);
+  label(c, (Box){ b.x + pad + scale(c, 6), b.y + line - scale(c, 1), b.w - 2 * pad - scale(c, 6), line - scale(c, 3) }, sub,
+        false, st == CS_IDLE ? card_color(c, st) : mix(fg, body, 50), ALIGN_LEFT);
+}
+
+static void drawer(Canvas *c, const BoardView *v, uint32_t surface) {
+  const BoardGeom *g = &v->g;
+  if (!g->drawer.w || v->sel_col < 0) return;
+  const ColList *cl = &v->cols->col[v->sel_col];
+  if (v->sel_k >= cl->n) return;
+  int ti = cl->idx[v->sel_k];
+  const BoardTask *t = &v->tasks[ti];
+  uint32_t bg = cref(c->th->bg), fg = cref(c->th->fg), muted = mix(fg, bg, 45);
+  panel(c, g->drawer, scale(c, 12), surface, mix(bg, fg, 16));
+  int pad = scale(c, 14), row = scale(c, 24), y = g->drawer.y + pad / 2, w = g->drawer.w - 2 * pad;
+  wchar_t title[240], sub[96], line[160];
+  board_title(t, title, 240);
+  board_sub(t, v->state[ti], v->now, sub, 96);
+  label(c, (Box){ g->drawer.x + pad, y, w, row }, title, true, fg, ALIGN_LEFT);
+  y += row;
+  label(c, (Box){ g->drawer.x + pad, y, w, row }, sub, false, card_color(c, v->state[ti]), ALIGN_LEFT);
+  y += row + scale(c, 8);
+  fill(c, g->drawer.x + pad, y, w, 1, mix(bg, fg, 14));
+  y += scale(c, 8);
+  _snwprintf_s(line, 160, _TRUNCATE, L"Pick it up again with:  lb show %lld", (long long)t->id);
+  label(c, (Box){ g->drawer.x + pad, y, w, row }, line, false, muted, ALIGN_LEFT);
+  y += row;
+  label(c, (Box){ g->drawer.x + pad, y, w, row }, L"An agent reads about 380 tokens, not the history", false, muted, ALIGN_LEFT);
+}
+
+static void board(Canvas *c, const BoardView *v) {
+  const BoardGeom *g = &v->g;
+  uint32_t bg = cref(c->th->bg), fg = cref(c->th->fg), accent = cref(c->th->accent);
+  uint32_t surface = mix(bg, fg, 5), muted = mix(fg, bg, 40), warn = cref(c->th->ansi[3]);
+  fill(c, g->area.x, g->area.y, g->area.w, g->area.h, bg);
+
+  wchar_t head[160];
+  if (v->filtering || v->filter[0]) _snwprintf_s(head, 160, _TRUNCATE, L"Tasks   /%ls%ls", v->filter, v->filtering ? L"\x2502" : L"");
+  else wcscpy_s(head, 160, L"Tasks");
+  label(c, g->header, head, true, fg, ALIGN_LEFT);
+  if (v->ntasks > 0) {
+    wchar_t n[64];
+    _snwprintf_s(n, 64, _TRUNCATE, L"%d in the log", v->ntasks);
+    label(c, g->header, n, false, muted, ALIGN_RIGHT);
+  }
+
+  static const wchar_t *const names[COL_N] = { L"Ideas", L"Can start", L"Doing", L"Done this week" };
+  for (int col = 0; col < COL_N; col++) {
+    const ColList *cl = &v->cols->col[col];
+    bool target = v->dragging && v->drag_col == col;
+    uint32_t edge = target ? (v->drag_ok ? accent : warn) : mix(bg, fg, 10);
+    panel(c, g->col[col], scale(c, 12), target && v->drag_ok ? mix(surface, accent, 10) : surface, edge);
+    wchar_t t[48];
+    _snwprintf_s(t, 48, _TRUNCATE, L"%ls   %d", names[col], cl->n);
+    label(c, (Box){ g->col[col].x + scale(c, 12), g->col[col].y, g->col[col].w - scale(c, 24), g->head_h }, t, true,
+          col == COL_DOING ? accent : muted, ALIGN_LEFT);
+    for (int k = v->first[col]; k < cl->n && k < v->first[col] + g->visible; k++) {
+      int ti = cl->idx[k];
+      bool lifted = v->dragging && v->drag_task == ti;
+      Box b = board_card_box(g, col, k, v->first[col]);
+      if (lifted) { /* its place stays, empty, until it is dropped */
+        panel(c, b, scale(c, 8), surface, mix(surface, fg, 16));
+        continue;
+      }
+      card(c, v, ti, b, col == v->sel_col && k == v->sel_k && !v->dragging, false, surface);
+    }
+    if (v->first[col] > 0) label(c, (Box){ g->col[col].x, g->col[col].y, g->col[col].w - scale(c, 12), g->head_h }, L"\x25B2", false, muted, ALIGN_RIGHT);
+    if (v->first[col] + g->visible < cl->n)
+      label(c, (Box){ g->col[col].x, g->col[col].y + g->col[col].h - scale(c, 22), g->col[col].w, scale(c, 20) }, L"\x25BC", false, muted, ALIGN_CENTER);
+    if (!cl->n) {
+      const wchar_t *empty = v->ntasks < 0 ? (col == COL_IDEAS ? L"No log yet" : L"")
+                             : col == COL_IDEAS ? L"Nothing proposed"
+                             : col == COL_CAN ? L"Nothing is ready"
+                             : col == COL_DOING ? L"Nobody is working" : L"Nothing finished";
+      label(c, (Box){ g->col[col].x, g->col[col].y + g->head_h, g->col[col].w, scale(c, 24) }, empty, false, muted, ALIGN_CENTER);
+    }
+  }
+  drawer(c, v, surface);
+
+  if (v->dragging) {
+    if (v->drag_tab >= 0 && v->drag_tab < c->hits->ntabs) {
+      Box t = c->hits->tab[v->drag_tab];
+      outline(c, t, scale(c, 2), v->drag_ok ? accent : warn);
+    }
+    Box ghost = { v->drag_x - g->col[0].w / 2 + g->gap, v->drag_y - g->card_h / 2, g->col[0].w - 2 * g->gap, g->card_h };
+    card(c, v, v->drag_task, ghost, true, true, surface);
+  }
+  const wchar_t *foot = v->note ? v->note
+      : v->dragging ? (v->drag_why ? v->drag_why : v->drag_ok ? L"Drop to move it    Esc keeps it where it was" : L"Esc keeps it where it was")
+      : v->filtering ? L"Type to filter    Enter keep    Esc clear"
+      : L"\x2190\x2192\x2191\x2193 pick    Enter jump or start    Space details    R ready    P idea    / filter    Esc close";
+  label(c, g->footer, foot, false, v->dragging && v->drag_why ? warn : muted, ALIGN_LEFT);
 }
 
 /* ------------------------------------------------------------------ frame */
@@ -870,10 +989,11 @@ void frame_build(const FrameInput *in, const Painter *paint, FrameHits *hits) {
   memset(hits, 0, sizeof *hits);
   fill(&c, 0, 0, in->width, in->height, cref(c.th->bg));
   if (c.at.card.w) panel(&c, c.at.card, scale(&c, 10), cref(c.th->bg), line_color(&c));
-  for (int i = 0; i < in->npanes; i++)
+  for (int i = 0; i < in->npanes && !in->board; i++) /* the board covers them: nothing to paint */
     if (in->panes[i].drawn) pane(&c, &in->panes[i], in->npanes > 1);
-  dividers(&c);
+  if (!in->board) dividers(&c);
   tabbar(&c);
   statusbar(&c);
+  if (in->board) board(&c, in->board);
   if (in->palette) palette(&c, in->palette);
 }

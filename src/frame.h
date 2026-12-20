@@ -18,6 +18,7 @@
 #include <stddef.h> /* wchar_t */
 #include <stdint.h>
 
+#include "boardcols.h"
 #include "layout.h"
 #include "settings.h"
 #include "spans.h"
@@ -117,7 +118,7 @@ typedef struct {
 } PaletteLayout;
 PaletteLayout frame_palette_layout(const Settings *s, int width, int height, int dpi, int nitems);
 
-typedef struct { wchar_t group[16], name[96], value[128]; bool setting; uint8_t tone; /* group color: 0 muted, 1 accent, 2 good */ } PaletteRow;
+typedef struct { wchar_t group[16], name[96], value[128]; bool setting; } PaletteRow;
 
 typedef struct {
   PaletteLayout at;
@@ -125,8 +126,30 @@ typedef struct {
   const PaletteRow *rows; /* the ones in view */
   int nrows, selected;    /* selected: which of those, or -1 */
   bool renaming;          /* the query is a tab's new name */
-  bool tasks;             /* the rows are the task board */
 } PaletteView;
+
+/* The task board over the panes (boardcols.h): the window decides, the frame draws. */
+typedef struct {
+  BoardGeom g;
+  const BoardTask *tasks;
+  const CardState *state; /* one per task */
+  const Columns *cols;
+  int ntasks;             /* -1: there is no log yet */
+  int first[COL_N];       /* the card at the top of each column */
+  int sel_col, sel_k;
+  bool drawer;            /* details of the selected card */
+  const wchar_t *filter;  /* "" when none; typing it is on */
+  bool filtering;
+  int64_t now;
+  const wchar_t *note;    /* a line for the footer, or NULL: the keys */
+  bool dragging;
+  int drag_task, drag_x, drag_y; /* the card, and where the pointer is */
+  int drag_col;           /* the column under the pointer, or -1 */
+  int drag_tab;           /* the tab under the pointer, or -1 */
+  BoardOp drag_op;
+  const wchar_t *drag_why; /* why dropping here is refused, or NULL */
+  bool drag_ok;           /* dropping here does something */
+} BoardView;
 
 typedef struct {
   const Settings *set;
@@ -147,6 +170,7 @@ typedef struct {
   bool leader;            /* the leader key was pressed */
   const wchar_t *toast;   /* NULL: none */
   const PaletteView *palette; /* NULL: closed */
+  const BoardView *board;     /* NULL: closed */
 } FrameInput;
 
 /* ------------------------------------------------------------------ out: what can be clicked */

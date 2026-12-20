@@ -3,6 +3,7 @@
  * terminal is in pointer.h and urls.h. */
 #include "mouse.h"
 #include "app.h"
+#include "boardwin.h"
 #include "input.h"
 #include "modes.h"
 #include "pointer.h"
@@ -247,7 +248,9 @@ static void button_down(HWND h, GhosttyMouseButton button, int x, int y) {
     if (p) report(p, GHOSTTY_MOUSE_ACTION_PRESS, button, x, y, true);
     return;
   }
-  if (app.palette.open) {
+  if (app.palette.open && app.palette.tasks) {
+    if (tasks_down(x, y, button != GHOSTTY_MOUSE_BUTTON_LEFT)) return;
+  } else if (app.palette.open) {
     palette_click(x, y, button == GHOSTTY_MOUSE_BUTTON_RIGHT);
     return;
   }
@@ -330,6 +333,10 @@ static void button_up(GhosttyMouseButton button, int x, int y) {
   Drag d = drag;
   last_pos.x = x;
   last_pos.y = y;
+  if (app.palette.open && app.palette.tasks) {
+    if (button == GHOSTTY_MOUSE_BUTTON_LEFT) tasks_up(x, y);
+    return;
+  }
   if (d == DRAG_NONE) return;
   Pane *p = pane_by_id(drag_pane);
   if (d == DRAG_REPORT) {
@@ -351,6 +358,7 @@ static void capture_lost(void) {
     report(p, GHOSTTY_MOUSE_ACTION_RELEASE, button, last_pos.x, last_pos.y, down.held != 0);
   down = (Buttons){ 0 };
   drag = DRAG_NONE;
+  if (app.palette.open && app.palette.tasks) tasks_cancel_drag();
 }
 
 /* Redraws when the mouse moves onto or off something that lights up. */
@@ -368,6 +376,12 @@ static void hover(int x, int y) {
 static void moved(int x, int y) {
   last_pos.x = x;
   last_pos.y = y;
+  if (app.palette.open && app.palette.tasks) {
+    app.hover.x = x;
+    app.hover.y = y;
+    tasks_move(x, y);
+    return;
+  }
   if (app.palette.open) return;
   hover(x, y);
   if (drag == DRAG_DIVIDER) {
@@ -399,6 +413,7 @@ static void wheel(HWND h, WPARAM wp, LPARAM lp) {
   int notches = wheel_acc / WHEEL_DELTA;
   wheel_acc -= notches * WHEEL_DELTA;
   if (!notches) return;
+  if (app.palette.open && app.palette.tasks) { tasks_wheel(notches > 0 ? -1 : 1); return; }
   if (app.palette.open) { palette_wheel(notches > 0 ? -1 : 1); return; }
   if (GetKeyState(VK_CONTROL) < 0) {
     action_run(notches > 0 ? ACT_FONT_BIGGER : ACT_FONT_SMALLER);
