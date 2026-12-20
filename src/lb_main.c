@@ -154,7 +154,9 @@ typedef struct { wchar_t app[MAX_PATH], line[8192]; } Command;
 static bool has_sep(const wchar_t *s) { return wcspbrk(s, L"\\/:") != NULL; }
 
 static bool build_command(const char *const *argv, int argc, Command *c) {
-  wchar_t prog[1024], found[MAX_PATH], rest[8192] = L"";
+  static wchar_t rest[8192]; /* static: the stack frame would pass 16 KB (analyzer C6262); lb is one thread */
+  wchar_t prog[1024], found[MAX_PATH];
+  rest[0] = 0;
   if (!MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, argv[0], -1, prog, 1024)) {
     fprintf(stderr, "lb: the agent's program is not valid text\n");
     return false;

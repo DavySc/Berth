@@ -9,8 +9,9 @@ static int checks, failures;
 #define CHECK(x) do { checks++; if (!(x)) { failures++; printf("FAIL %s:%d  %s\n", __FILE__, __LINE__, #x); } } while (0)
 
 static void test_parse(void) {
-  Agents a;
-  char err[160], store[AGENT_ARGS][AGENT_EXPANDED];
+  static Agents a; /* static: the frame would pass 32 KB (analyzer C6262) */
+  static char store[AGENT_ARGS][AGENT_EXPANDED];
+  char err[160];
   const char *argv[AGENT_ARGS];
   agents_defaults(&a);
   CHECK(a.n == 1 && agents_find(&a, "")->n == 2 && !strcmp(agents_find(&a, NULL)->name, "claude"));

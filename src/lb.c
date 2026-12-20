@@ -666,10 +666,11 @@ static int load_agents(Run *r, Agents *out) {
   if (!r->env->agents) return LB_OK;
   FILE *f = fopen(r->env->agents, "rb");
   if (!f) return LB_OK; /* no file: claude */
-  static char text[AGENTS_FILE_MAX + 1];
-  size_t n = fread(text, 1, sizeof text - 1, f);
+  static char text[AGENTS_FILE_MAX + 2];
+  size_t n = fread(text, 1, AGENTS_FILE_MAX + 1, f); /* one more than allowed, to see that it is too big */
   bool big = n > AGENTS_FILE_MAX;
   fclose(f);
+  if (n > AGENTS_FILE_MAX) n = AGENTS_FILE_MAX;
   text[n] = 0;
   char why[160];
   int line = big ? 1 : agents_parse(text, out, why, sizeof why);
@@ -693,13 +694,13 @@ static int cmd_run(Run *r, int argc, const char *const *argv) {
   }
   int64_t id = 0;
   if (!idarg || !parse_id(idarg, &id)) return fail(r, LB_USAGE, "%s", usage);
-  Agents ag;
+  static Agents ag; /* static: both are big, and the stack frame would pass 31 KB (analyzer C6262) */
   int rc = load_agents(r, &ag);
   if (rc) return rc;
   const Agent *a = agents_find(&ag, name);
   if (!a) return fail(r, LB_USAGE, "no agent \"%s\". `lb agents` lists them", name);
   if (!r->env->launch) return fail(r, LB_FAILED, "this lb cannot start programs");
-  char store[AGENT_ARGS][AGENT_EXPANDED];
+  static char store[AGENT_ARGS][AGENT_EXPANDED];
   const char *words[AGENT_ARGS];
   int nw = agents_expand(a, id, store, words);
   if (nw < 0) return fail(r, LB_FAILED, "agent %s: an argument is too long once {prompt} is in it", a->name);
@@ -713,7 +714,7 @@ static int cmd_run(Run *r, int argc, const char *const *argv) {
 }
 
 static int cmd_agents(Run *r) {
-  Agents ag;
+  static Agents ag; /* static: both are big, and the stack frame would pass 31 KB (analyzer C6262) */
   int rc = load_agents(r, &ag);
   if (rc) return rc;
   for (int i = 0; i < ag.n; i++) {
