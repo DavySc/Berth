@@ -119,7 +119,7 @@ the details, **R** makes an idea ready (or reopens a finished task), **P** turns
 with `lb add ""` typed, **/** filters. Cards can be dragged: to another column to move them (Doing to Can start asks first, then
 gives the claim back), onto an idle tab to start the task there. Esc cancels a drag. The board reads the log and writes nothing
 itself; every move is `lb.exe` run on its own.
-**N** types a new idea into a box on the board. **A** picks which agent a start uses, and Enter on a Can start card (or dropping it on a tab) runs `lb run N --agent X` in that tab: it claims the task and starts the agent, which is told to run `lb show` and nothing else, so no task text ever lands on a command line. Agents are listed in `%LOCALAPPDATA%\Berth\agents.txt` (`LB_AGENTS` overrides), one per line, claude by default:
+**N** opens a box on the board: type a title, or paste a link to a GitHub issue or pull request or an Azure DevOps work item (Ctrl+V), and Enter adds it. A link is fetched with your own `gh` or `az` (so Berth holds no token and uses your sign-in), becomes a card, and the same link again updates that card instead of making another (`lb import URL [--ready]` does the same from a shell). What the issue says is stored as the brief, marked as text from outside. **A** picks which agent a start uses, and Enter on a Can start card (or dropping it on a tab) runs `lb run N --agent X` in that tab: it claims the task and starts the agent, which is told to run `lb show` and nothing else, so no task text ever lands on a command line. Agents are listed in `%LOCALAPPDATA%\Berth\agents.txt` (`LB_AGENTS` overrides), one per line, claude by default:
 
 ```
 claude = claude {prompt}
@@ -243,6 +243,7 @@ reverse; `tests/layering.py` holds the two lists and checks it.
 | `src/glyph.c` | fonts, rasterizing once, the atlas cache, box characters |
 | `src/gpu.c`, `src/cell.hlsl` | Direct3D 11: swap chain, one instanced draw, ClearType blending |
 | `src/keymap.c` | who gets a key: shortcuts, leader key, the palette, a mode, the program. Pure |
+| `src/importer.c` | what a link means, the gh or az command for it, reading its answer (pure; JSON and HTML as little as it needs) |
 | `src/agents.c` | the agents file: names, command lines, the prompt an agent starts with (pure) |
 | `src/board.c`, `src/boardcols.c`, `src/boardwin.c` | the task board: reading the log (SQLite, read-only); columns, card states, drop rules and geometry (pure); keys, mouse, drag and the `lb.exe` it runs |
 | `src/search.c`, `src/copymode.c` | scrollback search; selecting with the keyboard. Both pure: a terminal and a key in, what should happen out |

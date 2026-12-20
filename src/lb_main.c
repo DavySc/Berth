@@ -187,7 +187,7 @@ static bool build_command(const char *const *argv, int argc, Command *c) {
     }
   }
   if (!ok) {
-    fprintf(stderr, "lb: %s is not on the PATH. `lb agents` shows the command; edit agents.txt\n", argv[0]);
+    fprintf(stderr, "lb: %s is not on the PATH (for an agent, `lb agents` shows its command and agents.txt holds it)\n", argv[0]);
     return false;
   }
   size_t len = wcslen(found);
@@ -239,6 +239,86 @@ static int launch_agent(void *ctx, const char *const *argv, int argc) {
   return code > 255 ? 255 : (int)code;
 }
 
+/* Runs gh or az for `lb import` and collects what it prints: stdout apart from stderr (az warns on stderr, and the
+ * answer must stay JSON). It gets no window, no console input and 30 seconds. */
+static void drain(HANDLE h, char *buf, size_t cap, size_t *n) {
+  DWORD avail = 0;
+  while (h && PeekNamedPipe(h, NULL, 0, NULL, &avail, NULL) && avail) {
+    DWORD got = 0, want = avail;
+    char scratch[4096];
+    if (want > sizeof scratch) want = sizeof scratch;
+    if (!ReadFile(h, scratch, want, &got, NULL) || !got) break;
+    for (DWORD i = 0; i < got && *n + 1 < cap; i++) buf[(*n)++] = scratch[i]; /* more than cap is dropped */
+  }
+}
+
+static int fetch_remote(void *ctx, const char *const *argv, int argc, char *out, size_t cap) {
+  (void)ctx;
+  static Command c;
+  if (!build_command(argv, argc, &c)) return -1;
+  SetEnvironmentVariableW(L"GH_PROMPT_DISABLED", L"1"); /* ask nothing: nobody is there to answer */
+  SetEnvironmentVariableW(L"NO_COLOR", L"1");
+  SECURITY_ATTRIBUTES sa = { sizeof sa, NULL, TRUE };
+  HANDLE out_r = NULL, out_w = NULL, err_r = NULL, err_w = NULL;
+  if (!CreatePipe(&out_r, &out_w, &sa, 0) || !CreatePipe(&err_r, &err_w, &sa, 0)) return -1;
+  SetHandleInformation(out_r, HANDLE_FLAG_INHERIT, 0);
+  SetHandleInformation(err_r, HANDLE_FLAG_INHERIT, 0);
+  HANDLE nul = CreateFileW(L"NUL", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, &sa, OPEN_EXISTING, 0, NULL);
+  STARTUPINFOW si = { .cb = sizeof si, .dwFlags = STARTF_USESTDHANDLES, .hStdInput = nul, .hStdOutput = out_w, .hStdError = err_w };
+  PROCESS_INFORMATION pi;
+  /* a job, so that what az.cmd starts (python) goes with it when the time is up */
+  HANDLE job = CreateJobObjectW(NULL, NULL);
+  if (job) {
+    JOBOBJECT_EXTENDED_LIMIT_INFORMATION lim = { 0 };
+    lim.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+    SetInformationJobObject(job, JobObjectExtendedLimitInformation, &lim, sizeof lim);
+  }
+  BOOL ok = CreateProcessW(c.app, c.line, NULL, NULL, TRUE, CREATE_NO_WINDOW | CREATE_SUSPENDED, NULL, NULL, &si, &pi);
+  if (ok) {
+    if (job) AssignProcessToJobObject(job, pi.hProcess);
+    ResumeThread(pi.hThread);
+  }
+  CloseHandle(out_w);
+  CloseHandle(err_w);
+  if (nul != INVALID_HANDLE_VALUE) CloseHandle(nul);
+  int code = -1;
+  if (ok) {
+    char errtext[2048];
+    size_t nout = 0, nerr = 0;
+    ULONGLONG start = GetTickCount64();
+    for (;;) {
+      drain(out_r, out, cap, &nout);
+      drain(err_r, errtext, sizeof errtext, &nerr);
+      if (WaitForSingleObject(pi.hProcess, 20) == WAIT_OBJECT_0) break;
+      if (GetTickCount64() - start > 30000) {
+        if (job) TerminateJobObject(job, 1);
+        else TerminateProcess(pi.hProcess, 1);
+        snprintf(errtext, sizeof errtext, "no answer in 30 seconds");
+        nerr = strlen(errtext);
+        WaitForSingleObject(pi.hProcess, 2000);
+        break;
+      }
+    }
+    drain(out_r, out, cap, &nout);
+    drain(err_r, errtext, sizeof errtext, &nerr);
+    DWORD exit_code = 1;
+    GetExitCodeProcess(pi.hProcess, &exit_code);
+    code = (int)exit_code;
+    out[nout] = 0;
+    errtext[nerr] = 0;
+    if (!code && nerr && !nout) code = 1; /* it said something and gave no answer */
+    if (code && nerr) snprintf(out, cap, "%s", errtext); /* what it complained about */
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+  } else {
+    fprintf(stderr, "lb: could not start %s (error %lu)\n", argv[0], (unsigned long)GetLastError());
+  }
+  if (job) CloseHandle(job); /* anything of it still running ends here */
+  CloseHandle(out_r);
+  CloseHandle(err_r);
+  return code;
+}
+
 int wmain(int argc, wchar_t **wargv) {
   static char store[64][8192];
   const char *argv[64];
@@ -268,7 +348,7 @@ int wmain(int argc, wchar_t **wargv) {
     if (cut && (size_t)(cut - agents) + 12 < sizeof agents) strcpy(cut + 1, "agents.txt");
     else agents[0] = 0;
   }
-  LbEnv env = { .db = db, .live = ask_berth, .emit = emit_to_pane, .agents = agents[0] ? agents : NULL, .launch = launch_agent, .prepare = prepare_agent };
+  LbEnv env = { .db = db, .live = ask_berth, .emit = emit_to_pane, .agents = agents[0] ? agents : NULL, .launch = launch_agent, .prepare = prepare_agent, .fetch = fetch_remote };
   env_text(L"" ENV_HOST, env.who_host, sizeof env.who_host);
   env_text(L"" ENV_SESSION, env.who_session, sizeof env.who_session);
   char pane[16];

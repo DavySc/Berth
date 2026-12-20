@@ -1,6 +1,7 @@
 /* lb.c - the task log: see lb.h. One file: the schema, the claim rules, the reads. */
 #include "lb.h"
 #include "agents.h"
+#include "importer.h"
 
 #include <ctype.h>
 #include <stdarg.h>
@@ -133,14 +134,29 @@ static const char schema[] =
     "CREATE TABLE IF NOT EXISTS deps(task INTEGER NOT NULL, blocker INTEGER NOT NULL, PRIMARY KEY(task, blocker));"
     "CREATE TABLE IF NOT EXISTS findings(id INTEGER PRIMARY KEY, task INTEGER NOT NULL, at INTEGER NOT NULL, text TEXT NOT NULL);"
     "CREATE INDEX IF NOT EXISTS findings_by_task ON findings(task, id);"
-    "CREATE TABLE IF NOT EXISTS events(id INTEGER PRIMARY KEY, at INTEGER NOT NULL, task INTEGER, kind TEXT NOT NULL, detail TEXT NOT NULL DEFAULT '');"
-    "PRAGMA user_version = 1;";
+    "CREATE TABLE IF NOT EXISTS events(id INTEGER PRIMARY KEY, at INTEGER NOT NULL, task INTEGER, kind TEXT NOT NULL, detail TEXT NOT NULL DEFAULT '');";
+
+/* Version 2: where a task came from, so the same issue is one card. The board only reads columns it knows, so an
+ * older berth.exe keeps working on a newer log. */
+static bool migrate(Run *r) {
+  if (scalar(r, "PRAGMA user_version", "") >= 2) return true;
+  if (sqlite3_exec(r->db, "BEGIN IMMEDIATE", NULL, NULL, NULL) != SQLITE_OK) return false;
+  bool ok = true;
+  if (scalar(r, "PRAGMA user_version", "") < 2) {
+    ok = scalar(r, "SELECT COUNT(*) FROM pragma_table_info('tasks') WHERE name='source'", "") > 0 ||
+         sqlite3_exec(r->db, "ALTER TABLE tasks ADD COLUMN source TEXT", NULL, NULL, NULL) == SQLITE_OK;
+    ok = ok && sqlite3_exec(r->db, "CREATE UNIQUE INDEX IF NOT EXISTS one_task_per_source ON tasks(source) WHERE source IS NOT NULL;"
+                                   "PRAGMA user_version = 2", NULL, NULL, NULL) == SQLITE_OK;
+  }
+  sqlite3_exec(r->db, ok ? "COMMIT" : "ROLLBACK", NULL, NULL, NULL);
+  return ok;
+}
 
 static bool open_db(Run *r) {
   if (sqlite3_open(r->env->db, &r->db) != SQLITE_OK) return false;
   sqlite3_busy_timeout(r->db, 5000);
   sqlite3_exec(r->db, "PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;", NULL, NULL, NULL);
-  return sqlite3_exec(r->db, schema, NULL, NULL, NULL) == SQLITE_OK;
+  return sqlite3_exec(r->db, schema, NULL, NULL, NULL) == SQLITE_OK && migrate(r);
 }
 
 static void event(Run *r, int64_t task, const char *kind, const char *detail) {
@@ -660,6 +676,71 @@ static int cmd_edit(Run *r, int argc, const char *const *argv) {
   return LB_OK;
 }
 
+/* ------------------------------------------------------------------ import */
+/* lb import URL [--ready]: the issue or work item becomes a card (an idea, or ready). The same link again updates
+ * that card instead of making another, unless somebody is working on it. gh and az are the person's own, with their
+ * own sign-in. What the issue says is stored as the brief, marked as text from outside. */
+static int cmd_import(Run *r, int argc, const char *const *argv) {
+  const char *link = NULL;
+  bool ready = false;
+  for (int i = 0; i < argc; i++) {
+    if (!strcmp(argv[i], "--ready")) ready = true;
+    else if (!link) link = argv[i];
+    else return fail(r, LB_USAGE, "usage: lb import URL [--ready]");
+  }
+  if (!link) return fail(r, LB_USAGE, "usage: lb import URL [--ready]");
+  Source src;
+  const char *why;
+  if (!import_parse_url(link, &src, &why)) return fail(r, LB_USAGE, "import: expected %s", why);
+  if (!r->env->fetch) return fail(r, LB_FAILED, "this lb cannot fetch from GitHub or Azure DevOps");
+  char store[IMPORT_ARGS][320];
+  const char *words[IMPORT_ARGS];
+  int nw = import_command(&src, store, words);
+  static char answer[400000];
+  answer[0] = 0;
+  int code = r->env->fetch(r->env->ctx, words, nw, answer, sizeof answer);
+  if (code != 0) {
+    char tmp[240];
+    const char *tail = clip(answer, 200, tmp, sizeof tmp);
+    return fail(r, LB_FAILED, "%s failed%s%s", words[0], tail[0] ? ": " : " (is it installed, and are you signed in?)", tail);
+  }
+  static Imported im;
+  char problem[200];
+  if (!import_read(&src, answer, &im, problem, sizeof problem)) return fail(r, LB_FAILED, "import: %s", problem);
+  if (!begin(r)) return busy(r);
+  int rc = LB_OK;
+  int64_t t = now_s(r);
+  sqlite3_stmt *st = prep(r, "SELECT id, status FROM tasks WHERE source=?", "s", src.key);
+  int64_t id = 0;
+  bool exists = false;
+  if (st && sqlite3_step(st) == SQLITE_ROW) {
+    exists = true;
+    id = sqlite3_column_int64(st, 0);
+    if (!strcmp((const char *)sqlite3_column_text(st, 1), "doing"))
+      rc = fail(r, LB_REFUSED, "#%lld is being worked on; it is not changed. Import it again when it is released or done", (long long)id);
+  }
+  sqlite3_finalize(st);
+  if (rc == LB_OK) {
+    bool ok;
+    if (exists) {
+      ok = exec(r, "UPDATE tasks SET title=?, brief=?, accept=CASE WHEN ?<>'' THEN ? ELSE accept END,"
+                " status=CASE WHEN ?=1 AND status='proposed' THEN 'ready' ELSE status END, updated=? WHERE id=?",
+                "ssssiii", im.title, im.brief, im.accept, im.accept, (int64_t)ready, t, id);
+      if (ok) event(r, id, "imported", src.url);
+      if (ok) put(&r->out, "#%lld updated from %s\n", (long long)id, src.url);
+    } else {
+      ok = exec(r, "INSERT INTO tasks(title, brief, accept, status, source, created, updated) VALUES(?,?,?,?,?,?,?)", "sssssii", im.title, im.brief, im.accept,
+                ready ? "ready" : "proposed", src.key, t, t);
+      id = (int64_t)sqlite3_last_insert_rowid(r->db);
+      if (ok) event(r, id, "imported", src.url);
+      if (ok) put(&r->out, "#%lld %s\n", (long long)id, ready ? "ready" : "proposed");
+    }
+    if (!ok) rc = busy(r);
+  }
+  end_txn(r, rc == LB_OK);
+  return rc;
+}
+
 /* ------------------------------------------------------------------ agents */
 static int load_agents(Run *r, Agents *out) {
   agents_defaults(out);
@@ -835,6 +916,7 @@ static const char help_text[] =
     "  lb done [N] RESULT             finish and release\n"
     "  lb release [N]                 give it back without finishing (a person adds --force for another pane's)\n"
     "  lb add TITLE [--brief T] [--accept T] [--after N] [--prio N] [--ready]\n"
+    "  lb import URL [--ready]        a GitHub issue or pull request, or an Azure DevOps work item, as a card (uses gh / az)\n"
     "  lb run N [--agent NAME]        claim it and start the agent here (lb agents lists them)\n"
     "  lb ready N | lb propose N      move a task that nobody has claimed\n"
     "  lb reopen N                    a finished task comes back as ready\n"
@@ -876,6 +958,7 @@ int lb_run(int argc, const char *const *argv, const LbEnv *env, FILE *out, FILE 
   else if (!strcmp(cmd, "next")) rc = cmd_ls(&r, ac, av, true);
   else if (!strcmp(cmd, "show")) rc = cmd_show(&r, ac, av);
   else if (!strcmp(cmd, "start")) rc = cmd_start(&r, ac, av);
+  else if (!strcmp(cmd, "import")) rc = cmd_import(&r, ac, av);
   else if (!strcmp(cmd, "run")) rc = cmd_run(&r, ac, av);
   else if (!strcmp(cmd, "agents")) rc = cmd_agents(&r);
   else if (!strcmp(cmd, "note")) rc = cmd_act(&r, ACT_NOTE, ac, av);

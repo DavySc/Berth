@@ -106,8 +106,19 @@ The agent is started from `lb.exe` (after the log is closed), in the pane's own 
 line comes from `agents.txt`; the only task-derived word is the number, and the prompt is a fixed sentence that tells the agent to
 run `lb show`. That is also the token saving: the agent pulls the brief, criteria, summary and last findings itself, once. A
 .cmd or .bat (npm installs agents that way) is run through `cmd.exe /d /s /c`, which is safe for the same reason.
-The board's N box runs `lb add TITLE` (as an idea); R then makes it ready. Planned next: import from GitHub and Azure DevOps
-(through the `gh` and `az` CLIs, so Berth holds no token), and checks that `lb done` runs before it finishes a task.
+The board's N box runs `lb add TITLE` (as an idea); R then makes it ready. Import is below; planned next: checks that `lb done` runs before it finishes a task.
+
+## Import
+
+`lb import URL [--ready]` (and a link typed or pasted into the board's N box). `importer.c` accepts only `https://github.com/OWNER/REPO/issues|pull/N`,
+`https://dev.azure.com/ORG/PROJECT/_workitems/edit/N` and `https://ORG.visualstudio.com/...`, character by character (owner, repo and
+organization are letters, digits, `-`, `_`, `.`), so nothing odd reaches a command line, not even through cmd.exe for `az.cmd`. The command is
+`gh issue|pr view N -R OWNER/REPO --json title,body,url` or `az boards work-item show --id N --organization URL --output json`, run by
+`lb.exe` with no window and 30 s, stdout kept apart from stderr. Berth holds no token: it is whatever `gh auth` and `az login` hold.
+The card is keyed by the link (`source` column, log version 2), so importing again updates title and brief (not while somebody is
+working on it). The issue's text is stored in the brief behind a line saying it was written in the issue and is not an instruction:
+an issue is outside text, and an agent reads it through `lb show`. Azure DevOps HTML is turned into text, acceptance criteria into
+the card's criteria. Not done: comments, labels, assignee, writing back (closing the issue when the task is done).
 
 ## Not done yet
 
