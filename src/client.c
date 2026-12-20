@@ -14,10 +14,12 @@ static HWND window;
 static HANDLE reader, busy_answered;
 static volatile LONG busy_count, leaving;
 static int next_id = 1;
+static wchar_t attached_session[33];
 static char sent_layout[WORKSPACE_MAX_TEXT];
 static size_t sent_layout_len;
 
 int client_new_id(void) { return next_id++; }
+const wchar_t *client_session(void) { return link && attached_session[0] ? attached_session : NULL; }
 
 void client_send(const WireMsg *m, const void *data, size_t len) {
   if (link) link_send(link, m, data, len);
@@ -160,12 +162,14 @@ bool client_attach(const wchar_t *session, HWND hwnd, const Settings *s, Attache
         continue;
       }
       if (try_attach(pipe, hwnd, s, out) == WELCOME_WRONG_VERSION) out->old_host = true;
+      if (link) wcscpy_s(attached_session, 33, slot);
     }
     if (link || !spare[0] || !link_pipe_name(spare, name, 256) || !spawn_host(spare)) continue;
     for (int wait = 0; wait < 500 && !link; wait++) {
       HANDLE pipe = link_connect(name);
       if (pipe == INVALID_HANDLE_VALUE) { Sleep(10); continue; }
       try_attach(pipe, hwnd, s, out);
+      if (link) wcscpy_s(attached_session, 33, spare);
       break;
     }
   }

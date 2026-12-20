@@ -8,13 +8,14 @@ import pathlib, re, sys
 
 SRC = pathlib.Path(__file__).resolve().parent.parent / "src"
 
-PURE = {"actions", "check", "conformance", "copymode", "ctl", "envblock", "focushist", "frame", "keymap", "keys", "layout", "limits", "mirror", "pointer",
+PURE = {"actions", "board", "check", "conformance", "copymode", "ctl", "envblock", "focushist", "frame", "keymap", "keys", "lb", "lb_live", "layout", "limits", "mirror", "pointer",
         "search", "session", "settings", "spans", "status", "term", "text", "theme", "undoclose", "urls", "wire", "workspace"}
-THIN = {"app", "client", "ctl_main", "demo_agent", "events", "glyph", "gpu", "host", "input", "link", "main", "modes",
+THIN = {"app", "client", "ctl_main", "demo_agent", "events", "glyph", "gpu", "host", "input", "lb_main", "link", "main", "modes",
         "mouse", "palette", "pane", "pty", "queue", "render", "script", "win"}
 # what a pure module may take from outside src
 OUTSIDE = {"assert.h", "intrin.h", "stdbool.h", "stddef.h", "stdint.h", "stdio.h", "stdlib.h",
-           "string.h", "wchar.h", "ghostty/vt.h"}
+           "string.h", "wchar.h", "ghostty/vt.h",
+           "ctype.h", "stdarg.h", "time.h", "../vendor/sqlite/sqlite3.h"} # SQLite is the one library the task log needs
 
 INCLUDE = re.compile(r'^[ \t]*#[ \t]*include[ \t]+([<"])([^>"]+)[>"]', re.MULTILINE)
 
@@ -33,6 +34,8 @@ def problems():
         if name not in PURE:
             continue
         for kind, what in INCLUDE.findall(text):
+            if what in OUTSIDE:
+                continue
             if kind == "<" and what not in OUTSIDE:
                 yield f"{path.name} is pure and includes <{what}>"
             if kind == '"' and what.removesuffix(".h") not in PURE:

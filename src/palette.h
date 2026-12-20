@@ -18,9 +18,11 @@ typedef struct {
   int qlen;
   int sel, top;
   int renaming; /* not 0: the query names the tab holding this pane */
+  bool tasks;   /* the list is the task board (board.h) */
 } Palette;
 
 void palette_open(void);
+void palette_open_tasks(void); /* Ctrl+Shift+K: the same panel, listing the tasks */
 /* The panel as a one line editor for a tab's name. */
 void palette_rename(int pane, const wchar_t *now);
 void palette_close(void);

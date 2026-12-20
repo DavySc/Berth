@@ -27,6 +27,7 @@ static Action common(const KeyPress *k, bool ctrl, bool shift, bool alt) {
       case GHOSTTY_KEY_HOME: return ACT_SCROLL_TOP;
       case GHOSTTY_KEY_END: return ACT_SCROLL_BOTTOM;
       case GHOSTTY_KEY_U: return ACT_UNDO_CLOSE;
+      case GHOSTTY_KEY_K: return ACT_TASKS;
       case GHOSTTY_KEY_ARROW_UP: return ACT_PROMPT_PREV;
       case GHOSTTY_KEY_ARROW_DOWN: return ACT_PROMPT_NEXT;
       default: break;
@@ -135,6 +136,7 @@ static Action after_leader(const KeyPress *k) {
     case L',': return ACT_RENAME_TAB;
     case L'a': return ACT_ATTENTION;
     case L'u': return ACT_UNDO_CLOSE;
+    case L't': return ACT_TASKS;
     case L'{': return ACT_PROMPT_PREV;
     case L'}': return ACT_PROMPT_NEXT;
     case L'<': return ACT_FOCUS_BACK;

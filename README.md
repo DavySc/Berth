@@ -113,7 +113,9 @@ reads one short answer, not a file. `lb next` shows what may be started, `lb sta
 are in (a claim ends by itself when that pane goes away), `lb show` brings back brief, summary and the last findings,
 `lb note`, `lb checkpoint` and `lb done` write to it. `lb skill` prints the text for an agent's CLAUDE.md, `lb help`
 lists everything. The log is `%LOCALAPPDATA%\Berth\logbook.db`; agents in WSL run `lb.exe` and never open the file.
-How it works, and what was checked: [design/tasks.md](design/tasks.md).
+The task board (Ctrl+Shift+K) lists the tasks in the panel: doing (Enter jumps to the pane), can start (Enter opens a
+tab and types `lb start N` there; `lb` must be on the shell's PATH), waiting, ideas and the latest finished ones. It reads the
+log and writes nothing. How it works, and what was checked: [design/tasks.md](design/tasks.md).
 
 ### Limits
 
@@ -159,6 +161,7 @@ How it works, and what was checked: [design/tasks.md](design/tasks.md).
 | Switch tab | Ctrl+Tab, Alt+1..9 | leader n / p / 1..9 |
 | Zoom pane | Ctrl+Shift+Z | leader z |
 | Jump to the pane that needs you | Ctrl+Shift+J | leader a |
+| Task board: what runs where, what can start (Enter jumps to the pane, or opens a tab and starts the task) | Ctrl+Shift+K | leader t |
 | Scroll to the previous / next shell prompt (needs OSC 133 marks; not in full-screen programs) | Ctrl+Shift+Up / Down | leader { / } |
 | Undo closing a pane (the program keeps running for 10 seconds; not for a whole tab) | Ctrl+Shift+U | leader u |
 | Back / forward through panes you were in | Ctrl+Alt+Left / Right | leader < / > |

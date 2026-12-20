@@ -23,6 +23,7 @@ typedef struct {
  * everything it holds. session NULL: the first free numbered one. */
 bool client_attach(const wchar_t *session, HWND hwnd, const Settings *s, Attached *out);
 int client_new_id(void);
+const wchar_t *client_session(void); /* the session this window attached to, NULL before */
 void client_send(const WireMsg *m, const void *data, size_t len); /* never blocks */
 void client_config(const Settings *s);
 void client_layout(const char *text, size_t len); /* sent only when it changed */

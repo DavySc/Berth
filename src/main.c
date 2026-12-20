@@ -539,6 +539,27 @@ static void focus_history(int dir) {
   }
 }
 
+bool app_has_pane(int pane) { return pane > 0 && pane_in_tabs(pane, NULL, NULL); }
+
+void app_focus_pane(int pane) {
+  int t;
+  if (!pane_in_tabs(pane, NULL, &t)) { app_toast(L"That pane is not in this window"); return; }
+  app.cur = t;
+  app.tab[t].focus = pane;
+  app.tab[t].zoomed = false;
+  focus_changed();
+}
+
+/* A shell of its own for the task: `lb start N` is typed, so what happens is in front of you, and the
+ * claim is the pane's. Start your agent there; it reads the task with `lb show`. */
+void app_start_task(int64_t id) {
+  if (!new_tab(NULL, NULL)) return;
+  Pane *p = focused_pane();
+  char text[40];
+  int n = snprintf(text, sizeof text, "lb start %lld\r", (long long)id);
+  if (p && n > 0) pane_write(p, text, (size_t)n);
+}
+
 /* Blocked panes first, then finished ones you have not looked at. */
 static void jump_to_attention(void) {
   for (int want_blocked = 1; want_blocked >= 0; want_blocked--) {
@@ -646,6 +667,7 @@ void action_run(Action a) {
   Pane *p = focused_pane();
   switch (a) {
     case ACT_PALETTE: if (app.palette.open) palette_close(); else palette_open(); break;
+    case ACT_TASKS: if (app.palette.open && app.palette.tasks) palette_close(); else palette_open_tasks(); break;
     case ACT_NEW_TAB: new_tab(NULL, NULL); break;
     case ACT_RENAME_TAB: palette_rename(cur_tab()->focus, cur_tab()->name); break;
     case ACT_CLOSE_PANE: if (p) close_pane_ex(p->id, true); break;
