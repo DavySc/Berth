@@ -62,3 +62,36 @@ int board_load(const char *db, BoardTask *out, int cap) {
   sqlite3_close(h);
   return n;
 }
+
+int board_detail(const char *db, int64_t id, char *out, int cap) {
+  if (cap <= 0) return 0;
+  out[0] = 0;
+  sqlite3 *h = NULL;
+  if (sqlite3_open_v2(db, &h, SQLITE_OPEN_READONLY, NULL) != SQLITE_OK) {
+    sqlite3_close(h);
+    return 0;
+  }
+  sqlite3_busy_timeout(h, BOARD_WAIT_MS);
+  sqlite3_stmt *st = NULL;
+  int n = 0;
+  if (sqlite3_prepare_v2(h, "SELECT text FROM findings WHERE task=? AND (text LIKE 'check %' OR text LIKE 'checks passed%') "
+                            "ORDER BY id DESC LIMIT 1", -1, &st, NULL) == SQLITE_OK) {
+    sqlite3_bind_int64(st, 1, id);
+    if (sqlite3_step(st) == SQLITE_ROW) {
+      const unsigned char *s = sqlite3_column_text(st, 0);
+      for (; s && *s && n < cap - 1; s++) {
+        if (*s == '\r') continue;
+        if (*s < 32 && *s != '\n') continue;
+        out[n++] = (char)*s;
+      }
+      if (s && *s) { /* cut: not in the middle of a character */
+        while (n > 0 && ((unsigned char)out[n - 1] & 0xC0) == 0x80) n--;
+        if (n > 0 && (unsigned char)out[n - 1] >= 0xC0) n--;
+      }
+      out[n] = 0;
+    }
+  }
+  sqlite3_finalize(st);
+  sqlite3_close(h);
+  return n;
+}

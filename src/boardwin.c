@@ -27,6 +27,9 @@ static int64_t now_s;
 static int first[COL_N];
 static int sel_col = COL_CAN, sel_k;
 static int64_t sel_id;
+static wchar_t detail[600]; /* what the selected card's last checks said, shown in the drawer */
+static int64_t detail_id;
+static ULONGLONG detail_at = (ULONGLONG)-1;
 static bool drawer_open, filtering;
 static wchar_t filter[64];
 static int nfilter;
@@ -632,6 +635,15 @@ void tasks_view(BoardView *v, int width, int height) {
     int most = cols.col[c].n - geom.visible;
     if (first[c] > most) first[c] = most > 0 ? most : 0;
   }
+  if (!drawer_open || sel_col < 0 || sel_k >= cols.col[sel_col].n) detail[0] = 0, detail_at = (ULONGLONG)-1;
+  else if (detail_id != sel_id || detail_at != read_at) { /* read again only for another card or a new reload */
+    char db[1024], text[560];
+    detail_id = sel_id;
+    detail_at = read_at;
+    detail[0] = 0;
+    if (log_path(db, sizeof db) && board_detail(db, sel_id, text, sizeof text))
+      MultiByteToWideChar(CP_UTF8, 0, text, -1, detail, (int)(sizeof detail / sizeof *detail));
+  }
   int dt = dragging ? index_of(press_id) : -1;
   wchar_t agent[AGENT_NAME];
   MultiByteToWideChar(CP_UTF8, 0, agents.a[agent_i].name, -1, agent, AGENT_NAME);
@@ -639,7 +651,7 @@ void tasks_view(BoardView *v, int width, int height) {
                     .sel_k = sel_k, .drawer = drawer_open, .filter = filter, .filtering = filtering, .now = now_s,
                     .note = note[0] ? note : NULL, .dragging = dt >= 0, .drag_task = dt, .drag_x = drag_x,
                     .drag_y = drag_y, .drag_col = drag_col, .drag_tab = drag_tab, .drag_op = drag_op,
-                    .drag_why = drag_why, .drag_ok = drag_ok, .adding = adding, .title = title };
+                    .drag_why = drag_why, .drag_ok = drag_ok, .adding = adding, .title = title, .detail = detail };
   wcscpy_s(v->agent, AGENT_NAME, agent);
   memcpy(v->first, first, sizeof first);
 }

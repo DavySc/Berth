@@ -29,4 +29,8 @@ typedef struct {
  * what waits, then ideas. Returns how many; -1 if there is no log yet or it cannot be read. */
 int board_load(const char *db, BoardTask *out, int cap);
 
+/* What its last checks said (lb writes it as a finding): "checks passed: build, tests" or "check build failed (exit 3): ...".
+ * Up to cap-1 bytes, lines kept, control characters but newline dropped. 0: nothing yet or no log. */
+int board_detail(const char *db, int64_t id, char *out, int cap);
+
 #endif

@@ -138,6 +138,7 @@ typedef struct {
   int first[COL_N];       /* the card at the top of each column */
   int sel_col, sel_k;
   bool drawer;            /* details of the selected card */
+  const wchar_t *detail;  /* what its last checks said, lines split by \n, or "" */
   const wchar_t *filter;  /* "" when none; typing it is on */
   bool filtering;
   int64_t now;
