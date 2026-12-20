@@ -64,9 +64,8 @@ void app_settings_changed(void);  /* re-apply everything */
 void app_change_setting(int i, int dir);
 bool app_has_pane(int pane);       /* is it one of this window's? */
 void app_focus_pane(int pane);    /* switch to its tab and focus it */
-void app_start_task(int64_t id);  /* a new tab, and `lb start N` typed into it */
-void app_start_task_in(int tab, int64_t id); /* the tab's focused pane, if it is idle; tab == ntabs: a new tab */
-void app_new_task_tab(void);      /* a new tab with `lb add ""` typed and the cursor between the quotes */
+void app_start_task(int64_t id, const char *agent);  /* a new tab, and `lb run N --agent X` typed into it */
+void app_start_task_in(int tab, int64_t id, const char *agent); /* the tab's focused pane, if it is idle; tab == ntabs: a new tab */
 Box app_pane_area(void);
 Box app_tabbar_box(void);         /* w == 0 when hidden */
 Box app_statusbar_box(void);

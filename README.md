@@ -118,7 +118,17 @@ card, Enter jumps to the pane (Doing) or starts the task in a new tab (Can start
 the details, **R** makes an idea ready (or reopens a finished task), **P** turns a ready task back into an idea, **N** opens a tab
 with `lb add ""` typed, **/** filters. Cards can be dragged: to another column to move them (Doing to Can start asks first, then
 gives the claim back), onto an idle tab to start the task there. Esc cancels a drag. The board reads the log and writes nothing
-itself; every move is `lb.exe` run on its own. How it works, and what was checked: [design/tasks.md](design/tasks.md).
+itself; every move is `lb.exe` run on its own.
+**N** types a new idea into a box on the board. **A** picks which agent a start uses, and Enter on a Can start card (or dropping it on a tab) runs `lb run N --agent X` in that tab: it claims the task and starts the agent, which is told to run `lb show` and nothing else, so no task text ever lands on a command line. Agents are listed in `%LOCALAPPDATA%\Berth\agents.txt` (`LB_AGENTS` overrides), one per line, claude by default:
+
+```
+claude = claude {prompt}
+codex = codex {prompt}
+zcode = "C:\Program Files\Z\zcode.exe" {prompt}
+wsl-claude = wsl.exe -e claude {prompt}
+default = claude
+```
+`{prompt}` and `{task}` are replaced; `lb agents` shows what is known. How it works, and what was checked: [design/tasks.md](design/tasks.md).
 
 ### Limits
 
@@ -233,6 +243,7 @@ reverse; `tests/layering.py` holds the two lists and checks it.
 | `src/glyph.c` | fonts, rasterizing once, the atlas cache, box characters |
 | `src/gpu.c`, `src/cell.hlsl` | Direct3D 11: swap chain, one instanced draw, ClearType blending |
 | `src/keymap.c` | who gets a key: shortcuts, leader key, the palette, a mode, the program. Pure |
+| `src/agents.c` | the agents file: names, command lines, the prompt an agent starts with (pure) |
 | `src/board.c`, `src/boardcols.c`, `src/boardwin.c` | the task board: reading the log (SQLite, read-only); columns, card states, drop rules and geometry (pure); keys, mouse, drag and the `lb.exe` it runs |
 | `src/search.c`, `src/copymode.c` | scrollback search; selecting with the keyboard. Both pure: a terminal and a key in, what should happen out |
 | `src/pointer.c`, `src/urls.c` | what the mouse does to a terminal; which addresses may be opened. Pure |

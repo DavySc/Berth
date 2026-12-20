@@ -142,6 +142,9 @@ typedef struct {
   bool filtering;
   int64_t now;
   const wchar_t *note;    /* a line for the footer, or NULL: the keys */
+  bool adding;            /* the box for a new idea is open */
+  const wchar_t *title;   /* what is typed in it */
+  wchar_t agent[24];      /* which agent a start uses */
   bool dragging;
   int drag_task, drag_x, drag_y; /* the card, and where the pointer is */
   int drag_col;           /* the column under the pointer, or -1 */
