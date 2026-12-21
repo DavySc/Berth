@@ -734,7 +734,7 @@ bool tasks_tick(void) {
       MultiByteToWideChar(CP_UTF8, 0, out, -1, w, 256);
       if (code) app_toast(L"%ls", w[0] ? w : L"The task was not saved (lb said nothing)");
       else if (w[0]) app_toast(L"%ls", w);
-      if (open) reload();
+      if (open && !guessed) reload(); /* a move waiting for lb is not undone on the screen; the next tick reads it */
       redraw = true;
     }
   }

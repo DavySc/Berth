@@ -388,17 +388,26 @@ static int edit_doc_here(void *ctx, const char *start, char *out, size_t cap) {
   wchar_t editor[512] = L"";
   n = GetEnvironmentVariableW(L"VISUAL", editor, _countof(editor));
   if (!n || n >= _countof(editor)) n = GetEnvironmentVariableW(L"EDITOR", editor, _countof(editor));
-  if (!n || n >= _countof(editor)) wcscpy_s(editor, _countof(editor), L"notepad.exe");
-  /* cmd.exe runs it, so `code --wait` (a .cmd) and `"C:\Program Files\...\editor.exe" -w` work as typed in the variable */
+  bool own_editor = n && n < _countof(editor);
   wchar_t sys[MAX_PATH], exe[MAX_PATH + 16], cmd[1500];
   n = GetSystemDirectoryW(sys, MAX_PATH);
   if (!n || n >= MAX_PATH) { DeleteFileW(path); return -1; }
-  _snwprintf_s(exe, _countof(exe), _TRUNCATE, L"%ls\\cmd.exe", sys);
-  _snwprintf_s(cmd, _countof(cmd), _TRUNCATE, L"cmd.exe /d /s /c \"%ls \"%ls\"\"", editor, path);
+  DWORD flags = 0;
+  if (own_editor) {
+    /* cmd.exe runs it, so `code --wait` (a .cmd) and `"C:\Program Files\...\editor.exe" -w` work as typed in the variable. A terminal editor
+     * (vim, nano) needs a console you can see: when lb has none (the board started it), it gets one of its own. */
+    _snwprintf_s(exe, _countof(exe), _TRUNCATE, L"%ls\\cmd.exe", sys);
+    _snwprintf_s(cmd, _countof(cmd), _TRUNCATE, L"cmd.exe /d /s /c \"%ls \"%ls\"\"", editor, path);
+    if (!GetConsoleWindow()) flags = CREATE_NEW_CONSOLE;
+  } else { /* Notepad, directly: no console window for a GUI program */
+    _snwprintf_s(exe, _countof(exe), _TRUNCATE, L"%ls\\notepad.exe", sys);
+    _snwprintf_s(cmd, _countof(cmd), _TRUNCATE, L"notepad.exe \"%ls\"", path);
+  }
   STARTUPINFOW si = { .cb = sizeof si };
   PROCESS_INFORMATION pi;
   int rc = -1;
-  if (CreateProcessW(exe, cmd, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi)) {
+  ULONGLONG began = GetTickCount64();
+  if (CreateProcessW(exe, cmd, NULL, NULL, FALSE, flags, NULL, NULL, &si, &pi)) {
     CloseHandle(pi.hThread);
     if (WaitForSingleObject(pi.hProcess, 4 * 60 * 60 * 1000) == WAIT_OBJECT_0) rc = 0;
     CloseHandle(pi.hProcess);
@@ -414,9 +423,31 @@ static int edit_doc_here(void *ctx, const char *start, char *out, size_t cap) {
       if (got >= 3 && !memcmp(out, "\xEF\xBB\xBF", 3)) memmove(out, out + 3, got - 2); /* a BOM: Notepad's old way */
     }
     if (f != INVALID_HANDLE_VALUE) CloseHandle(f);
+    /* an editor that hands the file to a window that is already open returns at once: what it printed is not what was written */
+    if (rc == 0 && GetTickCount64() - began < 3000 && !strcmp(out, start)) rc = -2;
   }
   DeleteFileW(path);
   return rc;
+}
+
+/* The text of a rejected `--open` is kept in a file of its own, so that an hour in the editor is never lost. */
+static int rescue_text(void *ctx, const char *text, char *path_out, size_t cap) {
+  (void)ctx;
+  wchar_t dir[MAX_PATH], wp[MAX_PATH + 48];
+  DWORD n = GetEnvironmentVariableW(L"LOCALAPPDATA", dir, MAX_PATH);
+  if (n && n < MAX_PATH) _snwprintf_s(wp, _countof(wp), _TRUNCATE, L"%ls\\Berth\\rejected-task-%lu.md", dir, GetCurrentProcessId());
+  else {
+    n = GetTempPathW(MAX_PATH, dir);
+    if (!n || n >= MAX_PATH) return -1;
+    _snwprintf_s(wp, _countof(wp), _TRUNCATE, L"%lsberth-rejected-task-%lu.md", dir, GetCurrentProcessId());
+  }
+  HANDLE f = CreateFileW(wp, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+  if (f == INVALID_HANDLE_VALUE) return -1;
+  DWORD wrote = 0;
+  BOOL ok = WriteFile(f, text, (DWORD)strlen(text), &wrote, NULL);
+  CloseHandle(f);
+  if (!ok || !WideCharToMultiByte(CP_UTF8, 0, wp, -1, path_out, (int)cap, NULL, NULL)) return -1;
+  return 0;
 }
 
 /* A check runs where lb was run, in the pane's folder, with the pane's environment. */
@@ -475,7 +506,7 @@ int wmain(int argc, wchar_t **wargv) {
     if (cut && (size_t)(cut - hooks) + 12 < sizeof hooks) strcpy(cut + 1, "hooks.txt");
     else hooks[0] = 0;
   }
-  LbEnv env = { .db = db, .live = ask_berth, .emit = emit_to_pane, .agents = agents[0] ? agents : NULL, .launch = launch_agent, .prepare = prepare_agent, .fetch = fetch_remote, .run_check = run_check_here, .run_quiet = run_quiet_here, .edit_doc = edit_doc_here, .checks = checks[0] ? checks : NULL, .hooks = hooks[0] ? hooks : NULL };
+  LbEnv env = { .db = db, .live = ask_berth, .emit = emit_to_pane, .agents = agents[0] ? agents : NULL, .launch = launch_agent, .prepare = prepare_agent, .fetch = fetch_remote, .run_check = run_check_here, .run_quiet = run_quiet_here, .edit_doc = edit_doc_here, .rescue = rescue_text, .checks = checks[0] ? checks : NULL, .hooks = hooks[0] ? hooks : NULL };
   env_text(L"" ENV_HOST, env.who_host, sizeof env.who_host);
   env_text(L"" ENV_SESSION, env.who_session, sizeof env.who_session);
   char pane[16];

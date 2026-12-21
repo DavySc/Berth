@@ -64,6 +64,7 @@ typedef struct {
   int (*prepare)(void *ctx, const char *const *argv, int argc); /* before the claim: can this be started? <0: no, and it said why; NULL: skip */
   int (*launch)(void *ctx, const char *const *argv, int argc); /* runs the agent here, waits, gives its exit code; NULL: `lb run` cannot */
   int (*edit_doc)(void *ctx, const char *start, char *out, size_t cap); /* a person edits the text in their editor, waits, gives what is saved; <0: it did not finish; NULL: `--open` cannot */
+  int (*rescue)(void *ctx, const char *text, char *path_out, size_t cap); /* keeps a rejected --open text in a file, gives its path; <0: could not; NULL: only stderr has it */
   void *ctx;
 } LbEnv;
 

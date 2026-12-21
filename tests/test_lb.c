@@ -100,9 +100,16 @@ static void wipe(void) {
 static char out[1 << 16], err[1 << 12];
 static const char *edited; /* what the "editor" saves; NULL: it fails */
 static char started[8000]; /* what the editor was given */
+static int edit_result;
+static int fake_rescue(void *ctx, const char *text, char *path, size_t cap) {
+  (void)ctx; (void)text;
+  snprintf(path, cap, "kept-task.md");
+  return 0;
+}
 static int fake_edit(void *ctx, const char *start, char *o, size_t cap) {
   (void)ctx;
   snprintf(started, sizeof started, "%s", start);
+  if (edit_result) return edit_result;
   if (!edited) return -1;
   snprintf(o, cap, "%s", edited);
   return 0;
@@ -127,7 +134,7 @@ static int lbx(const char *session, const char *host, int pane, const char *line
     }
     if (*p) *p++ = 0;
   }
-  LbEnv env = { .db = db, .who_pane = pane, .now = clock_now, .live = live, .emit = emit, .run_check = fake_run, .run_quiet = fake_run, .hooks = hooks_file, .edit_doc = fake_edit };
+  LbEnv env = { .db = db, .who_pane = pane, .now = clock_now, .live = live, .emit = emit, .run_check = fake_run, .run_quiet = fake_run, .hooks = hooks_file, .edit_doc = fake_edit, .rescue = fake_rescue };
   tabbed[0] = 0;
   snprintf(env.who_host, sizeof env.who_host, "%s", host);
   snprintf(env.who_session, sizeof env.who_session, "%s", session);
@@ -776,7 +783,10 @@ static void test_documents(void) {
   CHECK(PERSON("edit 6 --open") == LB_OK && strstr(started, "status: doing") && PERSON("show 6") == LB_OK && has("Mine, better"));
   /* a text that cannot be applied is shown back, not lost */
   edited = "title: Lost?\ncolour: red\n";
-  CHECK(PERSON("edit 6 --open") == LB_USAGE && said("not lost") && said("title: Lost?"));
+  CHECK(PERSON("edit 6 --open") == LB_USAGE && said("not lost") && said("title: Lost?") && said("is in kept-task.md"));
+  edit_result = -2;
+  CHECK(PERSON("edit 6 --open") == LB_FAILED && said("returned at once"));
+  edit_result = 0;
   /* a BOM and 4000 bytes */
   put_file("doc_in.txt", "\xEF\xBB\xBFtitle: With a mark\n");
   CHECK(PERSON("add --from doc_in.txt") == LB_OK);
