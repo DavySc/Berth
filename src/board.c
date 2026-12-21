@@ -8,7 +8,7 @@
 
 #define BLOCKERS "(SELECT COUNT(*) FROM deps d JOIN tasks b ON b.id=d.blocker WHERE d.task=t.id AND b.status<>'done')"
 /* check_state exists from log version 3; a log lb has not touched yet since then reads as "no checks run" */
-#define COLUMNS_WITH(check, posx, seen) "t.id, t.title, t.status, COALESCE(t.claim_session,''), COALESCE(t.claim_pane,0), COALESCE(t.last_seen,0), " BLOCKERS ", " check ", t.prio, " posx ", " seen
+#define COLUMNS_WITH(check, posx, seen) "t.id, t.title, t.status, COALESCE(t.claim_session,''), COALESCE(t.claim_pane,0), COALESCE(t.last_seen,0), " BLOCKERS ", " check ", t.prio, " posx ", " seen ", substr(COALESCE(t.result,''),1,160)"
 
 static int collect(sqlite3_stmt *st, BoardTask *out, int at, int cap) {
   while (at < cap && sqlite3_step(st) == SQLITE_ROW) {
@@ -25,6 +25,16 @@ static int collect(sqlite3_stmt *st, BoardTask *out, int at, int cap) {
     t->prio = sqlite3_column_int64(st, 8);
     t->pos = sqlite3_column_double(st, 9);
     t->unseen = sqlite3_column_int(st, 10) == 0;
+    snprintf(t->result, sizeof t->result, "%s", (const char *)sqlite3_column_text(st, 11));
+    for (char *c = t->result; *c; c++)
+      if ((unsigned char)*c < 0x20) *c = ' '; /* one line */
+    size_t rn = strlen(t->result), lead = rn; /* a cut character is dropped, a whole one stays */
+    while (lead && ((unsigned char)t->result[lead - 1] & 0xC0) == 0x80) lead--;
+    if (lead) {
+      unsigned char c0 = (unsigned char)t->result[lead - 1];
+      size_t need = c0 >= 0xF0 ? 4 : c0 >= 0xE0 ? 3 : c0 >= 0xC0 ? 2 : 1;
+      if (need > rn - (lead - 1)) t->result[lead - 1] = 0;
+    }
   }
   return at;
 }

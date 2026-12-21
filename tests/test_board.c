@@ -186,6 +186,20 @@ int main(void) {
   CHECK(done == BOARD_DONE_SHOWN);
   CHECK(board_load(db, t, 3) == 3); /* a small room is respected */
 
+  /* a finished card carries what it said it did, on one line */
+  {
+    LB("", 0, "add", "Talker", "--ready");
+    LB(H, 9, "start", "22");
+    LB(H, 9, "done", "fixed it\nsecond line");
+    n = board_load(db, t, BOARD_MAX);
+    wchar_t s[96];
+    bool seen_res = false;
+    for (int i = 0; i < n; i++)
+      if (t[i].id == 22) { board_sub(&t[i], CS_DONE, 0, s, 96); seen_res = !wcsncmp(s, L"fixed it second", 15) && !strchr(t[i].result, 10); }
+    CHECK(seen_res);
+  }
+
+
   wipe();
   /* the manual order shows: a task moved to the top of the column comes first; a log from before the order existed still loads */
   wipe();

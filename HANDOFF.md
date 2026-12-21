@@ -37,7 +37,7 @@ Known gaps from the review: `--open` can overwrite a change made meanwhile (no c
 
 ## Improvement proposals from Davy (2026-12-21), built
 - PR A (lb): `lb start N` prints the short read and marks it read (`lb run`/`lb do` keep the one-line answer); the follow-up event is named in the changes feed (`#1 follow-up #4 added`; it does not force a full re-read); `lb next` says why it is empty (waiting on which tasks, how many ideas); `lb triage` groups what agents proposed under their parent.
-- PR B (board): see below once merged.
+- PR B (board): tabs started from the board are named "#N title" (app_start_task_dir takes a label); a finished card shows its Result on the second line and in the drawer ("Result: ..."), read as the first 160 bytes on one line. Dead claims: `lb ls` (run by the board every 5 s open, 30 s closed with auto on) already releases claims whose pane berthctl answers as gone, so no new code. Blind (window code): the tab label and the drawer look, Windows pass items 11-13.
 
 ## Open work
 - No open PRs from this thread. Windows thread: owns real-machine testing (`build.bat check`).

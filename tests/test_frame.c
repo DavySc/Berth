@@ -341,6 +341,10 @@ static void test_board(void) {
   v.detail = L"";
   draw(&w, &hits);
   CHECK(!wrote("error C2065"));
+  snprintf(t[0].result, sizeof t[0].result, "shipped it");
+  draw(&w, &hits);
+  CHECK(wrote("Result: shipped it"));
+  t[0].result[0] = 0;
   v.drawer = false;
   v.detail = NULL;
   board_geom(&v.g, f.area, 96, false);
