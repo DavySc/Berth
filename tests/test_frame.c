@@ -323,7 +323,12 @@ static void test_board(void) {
   CHECK(wrote("Enter jump or start"));
   CHECK(!wrote("abcdefghij")); /* the panes are under it */
   CHECK(hits.ntabs == 2); /* the tabs stay clickable: they are where a card is dropped */
-  CHECK(wrote("1 can start"));
+  CHECK(wrote("1 can start") && !wrote("at once"));
+  v.auto_n = 3;
+  draw(&w, &hits);
+  CHECK(wrote("auto 3 at once"));
+  v.auto_n = 0;
+  draw(&w, &hits);
   /* the drawer shows what the last checks said */
   v.drawer = true;
   board_geom(&v.g, f.area, 96, true);

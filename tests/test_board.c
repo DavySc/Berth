@@ -266,6 +266,36 @@ int main(void) {
     board_apply_reorder(h, 4, a, 4);
     CHECK(h[0].id == 13 && h[3].id == 12);
   }
+  /* starting by themselves: ready, nothing it waits for, looked at, not tried; as many as the room says, in the board's order */
+  {
+    BoardTask a[5];
+    CardState s[5];
+    memset(a, 0, sizeof a);
+    for (int i = 0; i < 5; i++) { a[i].id = 10 + i; strcpy(a[i].status, "ready"); s[i] = CS_CAN; }
+    a[1].blockers = 1; s[1] = CS_WAITING;
+    a[2].unseen = true;                      /* an import nobody has looked at */
+    a[3].status[0] = 0; s[3] = CS_HERE;      /* somebody is on it */
+    int pick[5];
+    CHECK(board_autopick(a, s, 5, NULL, 0, 5, pick) == 2 && pick[0] == 0 && pick[1] == 4);
+    int64_t tried[1] = { 10 };
+    CHECK(board_autopick(a, s, 5, tried, 1, 1, pick) == 1 && pick[0] == 4);
+    CHECK(board_autopick(a, s, 5, tried, 1, 0, pick) == 0);
+    CHECK(board_working(s, 5) == 1);
+    s[0] = CS_IDLE; s[4] = CS_ELSEWHERE;
+    CHECK(board_working(s, 5) == 3 && board_auto_limit(0) == 0 && board_auto_limit(1) == 1 && board_auto_limit(6) == 8 && board_auto_limit(7) == 0 && board_auto_limit(-1) == 0);
+  }
+  /* what a task says about how to start it */
+  {
+    char ag[24], dir[300];
+    LB("", 0, "add", "Startable", "--ready", "--agent", "codex", "--dir", "C:\\src\\app");
+    int64_t id = 0;
+    CHECK(!board_launch_info("none.db", 1, ag, sizeof ag, dir, sizeof dir));
+    n = board_load(db, t, BOARD_MAX);
+    for (int i = 0; i < n; i++)
+      if (!strcmp(t[i].title, "Startable")) id = t[i].id;
+    CHECK(id > 0 && board_launch_info(db, id, ag, sizeof ag, dir, sizeof dir) && !strcmp(ag, "codex") && !strcmp(dir, "C:\\src\\app"));
+    CHECK(!board_launch_info(db, 999, ag, sizeof ag, dir, sizeof dir));
+  }
   printf("%d checks, %d failures\n", checks, failures);
   return failures != 0;
 }

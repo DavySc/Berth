@@ -27,7 +27,7 @@ typedef struct {
   /* shell */
   int shell, on_exit, on_close, scrollback, conpty, new_dir, plain_links;
   /* agents and notifications */
-  int status_style, status_where, flash, bell, clipboard_write, control;
+  int status_style, status_where, flash, bell, clipboard_write, control, auto_pickup;
 } Settings;
 
 /* Indexes into the choice lists; keep in step with settings.c. */

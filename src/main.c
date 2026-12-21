@@ -562,6 +562,28 @@ void app_start_task(int64_t id, const char *agent) {
   if (p && n > 0 && n < (int)sizeof text) pane_write(p, text, (size_t)n);
 }
 
+void app_start_task_dir(int64_t id, const char *agent, const char *dir, bool background) {
+  int before = app.cur, had = app.ntabs;
+  if (background && dir && *dir) { /* a folder that is gone: say so quietly, not with a box over what you are doing */
+    wchar_t wd[300];
+    DWORD attr = MultiByteToWideChar(CP_UTF8, 0, dir, -1, wd, 300) > 0 ? GetFileAttributesW(wd) : INVALID_FILE_ATTRIBUTES;
+    if (attr == INVALID_FILE_ATTRIBUTES || !(attr & FILE_ATTRIBUTE_DIRECTORY)) {
+      app_toast(L"#%lld has a folder that is not there: %ls", (long long)id, wd);
+      return;
+    }
+  }
+  if (!new_tab(NULL, dir && *dir ? dir : NULL)) return;
+  Pane *p = focused_pane();
+  char text[80];
+  int n = agent ? snprintf(text, sizeof text, "lb run %lld --agent %s\r", (long long)id, agent) : snprintf(text, sizeof text, "lb run %lld\r", (long long)id);
+  if (p && n > 0 && n < (int)sizeof text) pane_write(p, text, (size_t)n);
+  if (background && had > 0) { /* what you are typing in stays where it is; the tab appears in the row, and its status says what it does */
+    app.cur = before;
+    app_relayout();
+    focus_changed();
+  }
+}
+
 void app_start_task_in(int tab, int64_t id, const char *agent) {
   if (tab == app.ntabs) { app_start_task(id, agent); return; }
   if (tab < 0 || tab >= app.ntabs) return;

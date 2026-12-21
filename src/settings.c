@@ -36,6 +36,7 @@ LIST(c_flash, "on-blocked", "on-blocked+done", "off");
 LIST(c_bell, "visual", "sound", "taskbar", "off");
 LIST(c_clip, "deny", "allow");
 LIST(c_control, "on", "off");
+LIST(c_auto, "off", "1", "2", "3", "4", "6", "8"); /* agents at once; index = position, see auto_limit() */
 
 #define MAX_FONTS 64
 static const char *c_fonts[MAX_FONTS] = { "Consolas" };
@@ -100,6 +101,7 @@ static SettingDef defs[] = {
   CH(bell, "Agents", "Terminal bell", c_bell, BELL_VISUAL),
   CH(clipboard_write, "Agents", "Programs may set clipboard", c_clip, 0),
   CH(control, "Agents", "Other programs may read and drive panes (berthctl)", c_control, 0),
+  CH(auto_pickup, "Agents", "Start ready tasks by themselves, agents at once", c_auto, 0),
 };
 
 int settings_count(void) { return COUNT(defs); }

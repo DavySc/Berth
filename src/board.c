@@ -101,3 +101,28 @@ int board_detail(const char *db, int64_t id, char *out, int cap) {
   sqlite3_close(h);
   return n;
 }
+
+bool board_launch_info(const char *db, int64_t id, char *agent, size_t agent_cap, char *dir, size_t dir_cap) {
+  if (agent_cap) agent[0] = 0;
+  if (dir_cap) dir[0] = 0;
+  sqlite3 *h = NULL;
+  if (sqlite3_open_v2(db, &h, SQLITE_OPEN_READONLY, NULL) != SQLITE_OK) {
+    sqlite3_close(h);
+    return false;
+  }
+  sqlite3_busy_timeout(h, BOARD_WAIT_MS);
+  bool found = false;
+  sqlite3_stmt *st = NULL;
+  if (sqlite3_prepare_v2(h, "SELECT agent, dir FROM tasks WHERE id=?", -1, &st, NULL) == SQLITE_OK ||
+      sqlite3_prepare_v2(h, "SELECT '', '' FROM tasks WHERE id=?", -1, &st, NULL) == SQLITE_OK) { /* a log from before version 6 */
+    sqlite3_bind_int64(st, 1, id);
+    if (sqlite3_step(st) == SQLITE_ROW) {
+      found = true;
+      if (agent_cap) snprintf(agent, agent_cap, "%s", (const char *)sqlite3_column_text(st, 0));
+      if (dir_cap) snprintf(dir, dir_cap, "%s", (const char *)sqlite3_column_text(st, 1));
+    }
+  }
+  sqlite3_finalize(st);
+  sqlite3_close(h);
+  return found;
+}

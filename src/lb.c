@@ -1544,6 +1544,7 @@ static int cmd_import(Run *r, int argc, const char *const *argv) {
     else return fail(r, LB_USAGE, "usage: lb import URL [--ready]");
   }
   if (!link) return fail(r, LB_USAGE, "usage: lb import URL [--ready]");
+  if (ready && !person_here(r)) return fail(r, LB_REFUSED, "only a person makes a task ready: import it without --ready and a person decides");
   Source src;
   const char *why;
   if (!import_parse_url(link, &src, &why)) return fail(r, LB_USAGE, "import: expected %s", why);
@@ -1579,8 +1580,9 @@ static int cmd_import(Run *r, int argc, const char *const *argv) {
     bool ok;
     if (exists) {
       ok = exec(r, "UPDATE tasks SET title=?, brief=?, accept=CASE WHEN ?<>'' THEN ? ELSE accept END,"
-                " status=CASE WHEN ?=1 AND status='proposed' THEN 'ready' ELSE status END, updated=? WHERE id=?",
-                "ssssiii", im.title, im.brief, im.accept, im.accept, (int64_t)ready, t, id);
+                " status=CASE WHEN ?=1 AND status='proposed' THEN 'ready' ELSE status END, updated=?,"
+                " seen=CASE WHEN ? THEN seen ELSE 0 END, unvetted=CASE WHEN ? THEN unvetted ELSE 1 END WHERE id=?", /* a changed text needs a person's look */
+                "ssssiiiii", im.title, im.brief, im.accept, im.accept, (int64_t)ready, t, (int64_t)person_here(r), (int64_t)person_here(r), id);
       if (ok) event(r, id, "imported", src.url);
       if (ok) put(&r->out, "#%lld updated from %s\n", (long long)id, src.url);
     } else {
