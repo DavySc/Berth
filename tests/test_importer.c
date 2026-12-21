@@ -173,6 +173,12 @@ static void test_lb_import(void) {
   lb_run(2, st, &env, fo, fe);
   fclose(fo); fclose(fe);
   CHECK(lbx("import https://github.com/DavySc/SQLDiff/issues/12", true) == LB_REFUSED && strstr(err, "being worked on"));
+  { /* an agent cannot make an import ready */
+    FILE *ao = tmpfile(), *ae = tmpfile();
+    const char *imp[] = { "import", "https://github.com/a/b/issues/9", "--ready" };
+    CHECK(lb_run(3, imp, &env, ao, ae) == LB_REFUSED);
+    fclose(ao); fclose(ae);
+  }
   /* what goes wrong says so */
   CHECK(lbx("import https://example.com/x", true) == LB_USAGE && strstr(err, "GitHub"));
   CHECK(lbx("import", true) == LB_USAGE);

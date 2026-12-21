@@ -564,6 +564,14 @@ void app_start_task(int64_t id, const char *agent) {
 
 void app_start_task_dir(int64_t id, const char *agent, const char *dir, bool background) {
   int before = app.cur, had = app.ntabs;
+  if (background && dir && *dir) { /* a folder that is gone: say so quietly, not with a box over what you are doing */
+    wchar_t wd[300];
+    DWORD attr = MultiByteToWideChar(CP_UTF8, 0, dir, -1, wd, 300) > 0 ? GetFileAttributesW(wd) : INVALID_FILE_ATTRIBUTES;
+    if (attr == INVALID_FILE_ATTRIBUTES || !(attr & FILE_ATTRIBUTE_DIRECTORY)) {
+      app_toast(L"#%lld has a folder that is not there: %ls", (long long)id, wd);
+      return;
+    }
+  }
   if (!new_tab(NULL, dir && *dir ? dir : NULL)) return;
   Pane *p = focused_pane();
   char text[80];

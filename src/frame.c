@@ -964,14 +964,14 @@ static void board(Canvas *c, const BoardView *v) {
   else wcscpy_s(head, 160, L"Tasks");
   label(c, g->header, head, true, fg, ALIGN_LEFT);
   if (v->ntasks >= 0 && !v->adding) {
-    wchar_t n[96];
+    wchar_t n[160];
     int fresh = 0; /* imported and not looked at yet */
     for (int i = 0; i < v->ntasks; i++) fresh += v->tasks[i].unseen && strcmp(v->tasks[i].status, "done");
     wchar_t autop[32] = L"";
     if (v->auto_n) _snwprintf_s(autop, 32, _TRUNCATE, L"auto %d at once   \x00B7   ", v->auto_n);
-    if (fresh) _snwprintf_s(n, 96, _TRUNCATE, L"%lsstarts with %ls   \x00B7   %d new   \x00B7   %d can start   \x00B7   %d in the log", autop, v->agent, fresh,
+    if (fresh) _snwprintf_s(n, 160, _TRUNCATE, L"%lsstarts with %ls   \x00B7   %d new   \x00B7   %d can start   \x00B7   %d in the log", autop, v->agent, fresh,
                             v->cols->col[COL_CAN].n, v->ntasks);
-    else _snwprintf_s(n, 96, _TRUNCATE, L"%lsstarts with %ls   \x00B7   %d can start   \x00B7   %d in the log", autop, v->agent,
+    else _snwprintf_s(n, 160, _TRUNCATE, L"%lsstarts with %ls   \x00B7   %d can start   \x00B7   %d in the log", autop, v->agent,
                     v->cols->col[COL_CAN].n, v->ntasks);
     label(c, g->header, n, false, muted, ALIGN_RIGHT);
   }
