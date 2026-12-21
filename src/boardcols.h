@@ -51,6 +51,15 @@ bool board_reorderable(BoardCol col); /* the finished column is ordered by when 
  * is taken out): `move ID --top|--bottom|--before M`. Returns how many (0: it would stay where it is). */
 int board_reorder_args(const int64_t *ids, int n, int from, int at, char args[4][24]);
 
+/* ---- starting by themselves (the setting "Start ready tasks by themselves") */
+/* How many agents are at work: claimed cards, in this window, elsewhere, or quiet. */
+int board_working(const CardState *state, int n);
+/* The cards to start now, in the order the board shows them: ready, nothing it waits for, nobody on it, looked at by a person (not
+ * a new import), not in `tried`. At most `max`. Returns the indexes in out. */
+int board_autopick(const BoardTask *t, const CardState *state, int n, const int64_t *tried, int ntried, int max, int *out);
+/* The agents-at-once the setting's choice index means (0 off). */
+int board_auto_limit(int choice);
+
 /* ---- the keys */
 /* Moves the selection one step (dx columns, dy cards). Empty columns are stepped over. */
 void board_step(const Columns *c, int *col, int *k, int dx, int dy);

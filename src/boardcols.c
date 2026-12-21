@@ -345,3 +345,28 @@ void board_scroll_to(const BoardGeom *g, int k, int n, int *first) {
   if (*first > n - g->visible) *first = n - g->visible;
   if (*first < 0) *first = 0;
 }
+
+/* ------------------------------------------------------------------ starting by themselves */
+int board_working(const CardState *state, int n) {
+  int w = 0;
+  for (int i = 0; i < n; i++)
+    if (state[i] == CS_HERE || state[i] == CS_ELSEWHERE || state[i] == CS_IDLE) w++;
+  return w;
+}
+
+int board_autopick(const BoardTask *t, const CardState *state, int n, const int64_t *tried, int ntried, int max, int *out) {
+  int got = 0;
+  for (int i = 0; i < n && got < max; i++) {
+    if (state[i] != CS_CAN || t[i].blockers || t[i].unseen || t[i].claim_pane) continue;
+    bool seen_before = false;
+    for (int k = 0; k < ntried; k++)
+      if (tried[k] == t[i].id) seen_before = true;
+    if (!seen_before) out[got++] = i;
+  }
+  return got;
+}
+
+int board_auto_limit(int choice) {
+  static const int limits[] = { 0, 1, 2, 3, 4, 6, 8 };
+  return choice > 0 && choice < (int)(sizeof limits / sizeof limits[0]) ? limits[choice] : 0;
+}

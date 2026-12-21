@@ -65,6 +65,18 @@ static int64_t pending_id;
 static int pending_pane; /* the claim the question was about */
 static wchar_t note[160];
 
+/* starting by themselves: a task is tried once per run of Berth (a crashing agent is not started again in a loop; a person pressing R
+ * on it, or starting it, makes it a new decision), one at a time until the last one has claimed its task */
+static int64_t tried[64];
+static int ntried;
+static int64_t pending_id;
+static ULONGLONG pending_at;
+
+static void forget_tried(int64_t id) {
+  for (int i = 0; i < ntried; i++)
+    if (tried[i] == id) tried[i] = tried[--ntried];
+}
+
 static HANDLE ed_proc, ed_out; /* `lb edit N --open` / `lb add --open`: an editor can stay open for hours, so it is not the lb above, which gives way after seconds */
 static ULONGLONG ed_started;
 static char ed_text[256];
@@ -372,7 +384,18 @@ static void try_move(int ti, BoardCol to) {
   BoardOp op = board_move(state[ti], to, &why);
   if (why) app_toast(L"%ls", why);
   if (op == OP_RELEASE) ask_release(&tasks[ti]);
-  else if (op != OP_NONE) do_move(op, tasks[ti].id);
+  else if (op != OP_NONE) {
+    if (op == OP_READY) forget_tried(tasks[ti].id); /* a new decision */
+    do_move(op, tasks[ti].id);
+  }
+}
+
+/* A new tab in the task's own folder, with the task's own agent if it names one that agents.txt has. */
+static void start_task(int64_t id, bool background) {
+  char db[1024], ag[AGENT_NAME] = "", dir[300] = "";
+  if (log_path(db, sizeof db)) board_launch_info(db, id, ag, sizeof ag, dir, sizeof dir);
+  const char *name = ag[0] && agents_find(&agents, ag) ? ag : agents.a[agent_i].name;
+  app_start_task_dir(id, name, dir, background);
 }
 
 static void act_on(const BoardTask *t, CardState st) {
@@ -383,7 +406,8 @@ static void act_on(const BoardTask *t, CardState st) {
       break;
     case CS_CAN:
       tasks_close();
-      app_start_task(t->id, agents.a[agent_i].name);
+      forget_tried(t->id);
+      start_task(t->id, false);
       break;
     case CS_ELSEWHERE: case CS_IDLE: app_toast(L"That task runs in window %hs, pane %d", t->session[0] ? t->session : "?", t->claim_pane); break;
     case CS_IDEA: app_toast(L"R makes it ready to start"); break;
@@ -694,6 +718,31 @@ void tasks_wheel(int dir) {
   app_redraw();
 }
 
+/* ------------------------------------------------------------------ starting by themselves */
+/* After a read of the log: if the setting is on and there is room, the first ready task that nothing waits for starts in a tab of its own,
+ * in the background. One at a time: the next waits until this one has claimed its task (or 20 s have passed). */
+static void autopick(void) {
+  int limit = board_auto_limit(app.set.auto_pickup);
+  if (!limit || ntasks <= 0) return;
+  ULONGLONG now = GetTickCount64();
+  if (pending_id) {
+    int i = index_of(pending_id);
+    if (i >= 0 && state[i] == CS_CAN && now - pending_at < 20000) return; /* it has not claimed yet */
+    pending_id = 0;
+  }
+  if (board_working(state, ntasks) >= limit) return;
+  int pick;
+  if (!board_autopick(tasks, state, ntasks, tried, ntried, 1, &pick)) return;
+  int64_t id = tasks[pick].id;
+  if (ntried == (int)(sizeof tried / sizeof tried[0])) memmove(tried, tried + 1, (sizeof tried - sizeof tried[0]));
+  else ntried++;
+  tried[ntried - 1] = id;
+  pending_id = id;
+  pending_at = now;
+  start_task(id, true);
+  app_toast(L"Started #%lld on its own. Auto pickup is in the settings", (long long)id);
+}
+
 /* ------------------------------------------------------------------ time */
 bool tasks_tick(void) {
   bool open = app.palette.open && app.palette.tasks;
@@ -765,7 +814,9 @@ bool tasks_tick(void) {
   }
   /* the log file changing (an agent's `lb start`, a note, a move from another window) is seen within a tick; the clock still moves
    * the cards on (quiet claims turn idle) every few seconds */
-  if (open && !guessed && (log_signature() != log_sig || GetTickCount64() - read_at >= 5000)) redraw |= reload();
+  bool auto_on = board_auto_limit(app.set.auto_pickup) > 0; /* starting by themselves needs the log read even with the board closed */
+  if ((open || auto_on) && !guessed && (log_signature() != log_sig || GetTickCount64() - read_at >= 5000)) redraw |= reload() && open;
+  if (auto_on && !guessed) autopick();
   return redraw;
 }
 
@@ -795,7 +846,7 @@ void tasks_view(BoardView *v, int width, int height) {
                     .sel_k = sel_k, .drawer = drawer_open, .filter = filter, .filtering = filtering, .now = now_s,
                     .note = note[0] ? note : NULL, .dragging = dt >= 0, .drag_task = dt, .drag_insert = drag_insert, .drag_x = drag_x,
                     .drag_y = drag_y, .drag_col = drag_col, .drag_tab = drag_tab, .drag_op = drag_op,
-                    .drag_why = drag_why, .drag_ok = drag_ok, .adding = adding, .title = title, .detail = detail };
+                    .drag_why = drag_why, .drag_ok = drag_ok, .adding = adding, .title = title, .detail = detail, .auto_n = board_auto_limit(app.set.auto_pickup) };
   wcscpy_s(v->agent, AGENT_NAME, agent);
   memcpy(v->first, first, sizeof first);
 }

@@ -32,6 +32,10 @@ typedef struct {
  * what waits, then ideas. Returns how many; -1 if there is no log yet or it cannot be read. */
 int board_load(const char *db, BoardTask *out, int cap);
 
+/* What a task says about how to start it: its agent (a name from agents.txt, "" for the default) and the folder, "" for the usual one.
+ * False if the log or the task is not there. Older logs have neither. */
+bool board_launch_info(const char *db, int64_t id, char *agent, size_t agent_cap, char *dir, size_t dir_cap);
+
 /* What its last checks said (lb writes it as a finding): "checks passed: build, tests" or "check build failed (exit 3): ...".
  * Up to cap-1 bytes, lines kept, control characters but newline dropped. 0: nothing yet or no log. */
 int board_detail(const char *db, int64_t id, char *out, int cap);

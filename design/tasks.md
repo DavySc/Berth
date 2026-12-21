@@ -194,3 +194,7 @@ A task is one text document: `title`, `status` (idea or ready), `prio`, `agent`,
 - `agent` is a name from agents.txt; `lb run N` uses it when no `--agent` is given. `dir` is where the agent's tab opens (only a person sets it, like checks).
 - `after` in a document replaces the list; `--after M` adds one. A task cannot wait for itself or for something that waits for it.
 - Follow-ups: an agent's `lb add` is always an idea, linked to the task its pane has claimed (`parent`), with a finding "follow-up #N: title" on the parent. It is new (unseen) until a person looks. The same open title is refused, at most 5 per task. Only a person makes a task ready (`lb ready`, `status: ready`); `lb do` is the exception, since that task is the pane's own.
+
+## Starting by themselves
+
+The setting "Start ready tasks by themselves, agents at once" (off by default) lets Berth start the next ready task itself. A task qualifies when it is ready, nothing it waits for is open, nobody holds it, and a person has looked at it (an import that is still new never starts). Berth counts the claimed cards (any window) and starts at most one task per read of the log, in the board's order, while fewer than N are at work. The task opens in a background tab in its own folder (`dir`) with its own agent (`agent`, else the default) and runs `lb run N`. Each task is tried once per run of Berth, so an agent that fails does not start in a loop; pressing R or Enter on the card makes it a new decision. Agents cannot make tasks ready, so only what a person has readied is ever picked up.

@@ -562,6 +562,20 @@ void app_start_task(int64_t id, const char *agent) {
   if (p && n > 0 && n < (int)sizeof text) pane_write(p, text, (size_t)n);
 }
 
+void app_start_task_dir(int64_t id, const char *agent, const char *dir, bool background) {
+  int before = app.cur, had = app.ntabs;
+  if (!new_tab(NULL, dir && *dir ? dir : NULL)) return;
+  Pane *p = focused_pane();
+  char text[80];
+  int n = agent ? snprintf(text, sizeof text, "lb run %lld --agent %s\r", (long long)id, agent) : snprintf(text, sizeof text, "lb run %lld\r", (long long)id);
+  if (p && n > 0 && n < (int)sizeof text) pane_write(p, text, (size_t)n);
+  if (background && had > 0) { /* what you are typing in stays where it is; the tab appears in the row, and its status says what it does */
+    app.cur = before;
+    app_relayout();
+    focus_changed();
+  }
+}
+
 void app_start_task_in(int tab, int64_t id, const char *agent) {
   if (tab == app.ntabs) { app_start_task(id, agent); return; }
   if (tab < 0 || tab >= app.ntabs) return;
