@@ -51,6 +51,7 @@ typedef struct {
   FILE *err;
   bool tokens; /* --tokens: say what the answer costs */
   int64_t added; /* the task cmd_add made last */
+  bool self;   /* `lb do`: the task is the pane's own, claimed at once, so it is not a follow-up */
   bool force;  /* --force: a person, not a pane, gives a claim back (the board's release) */
   bool no_check; /* --no-check: a person finishes a task without its checks */
   char launch_store[AGENT_ARGS][AGENT_EXPANDED];
@@ -156,7 +157,7 @@ static bool has_column(Run *r, const char *name) {
 }
 
 static bool migrate(Run *r) {
-  if (scalar(r, "PRAGMA user_version", "") >= 5) return true;
+  if (scalar(r, "PRAGMA user_version", "") >= 6) return true;
   if (sqlite3_exec(r->db, "BEGIN IMMEDIATE", NULL, NULL, NULL) != SQLITE_OK) return false;
   bool ok = true;
   int64_t v = scalar(r, "PRAGMA user_version", "");
@@ -177,7 +178,12 @@ static bool migrate(Run *r) {
   }
   if (ok && v < 5) /* triage: an imported task nobody has looked at yet is unseen (0); every older task counts as seen */
     ok = has_column(r, "seen") || sqlite3_exec(r->db, "ALTER TABLE tasks ADD COLUMN seen INTEGER NOT NULL DEFAULT 1", NULL, NULL, NULL) == SQLITE_OK;
-  ok = ok && sqlite3_exec(r->db, "PRAGMA user_version = 5", NULL, NULL, NULL) == SQLITE_OK;
+  if (ok && v < 6) { /* which agent and which folder a task starts with, and the task a follow-up came from */
+    ok = (has_column(r, "agent") || sqlite3_exec(r->db, "ALTER TABLE tasks ADD COLUMN agent TEXT NOT NULL DEFAULT ''", NULL, NULL, NULL) == SQLITE_OK) &&
+         (has_column(r, "dir") || sqlite3_exec(r->db, "ALTER TABLE tasks ADD COLUMN dir TEXT NOT NULL DEFAULT ''", NULL, NULL, NULL) == SQLITE_OK) &&
+         (has_column(r, "parent") || sqlite3_exec(r->db, "ALTER TABLE tasks ADD COLUMN parent INTEGER NOT NULL DEFAULT 0", NULL, NULL, NULL) == SQLITE_OK);
+  }
+  ok = ok && sqlite3_exec(r->db, "PRAGMA user_version = 6", NULL, NULL, NULL) == SQLITE_OK;
   sqlite3_exec(r->db, ok ? "COMMIT" : "ROLLBACK", NULL, NULL, NULL);
   return ok;
 }
@@ -546,49 +552,327 @@ static int cmd_check(Run *r, int argc, const char *const *argv) {
   return rc;
 }
 
-static int cmd_add(Run *r, int argc, const char *const *argv) {
-  const char *title = NULL, *brief = "", *accept = "", *checks = "";
-  bool ready = false;
-  int64_t prio = 0, after[16];
-  int nafter = 0;
-  for (int i = 0; i < argc; i++) {
-    const char *a = argv[i];
-    bool more = i + 1 < argc;
-    if (!strcmp(a, "--brief") && more) brief = argv[++i];
-    else if (!strcmp(a, "--accept") && more) accept = argv[++i];
-    else if (!strcmp(a, "--check") && more) checks = argv[++i];
-    else if (!strcmp(a, "--ready")) ready = true;
-    else if (!strcmp(a, "--prio") && more) prio = atoi(argv[++i]);
-    else if (!strcmp(a, "--after") && more) {
-      int64_t id;
-      if (nafter == 16 || !parse_id(argv[++i], &id)) return fail(r, LB_USAGE, "--after takes a task number (at most 16)");
-      after[nafter++] = id;
-    } else if (!strcmp(a, "--title") && more && !title) title = argv[++i]; /* a title that starts with - */
-    else if (!title && a[0] != '-') title = a;
-    else return fail(r, LB_USAGE, "add: what is \"%s\"? usage: lb add TITLE|--title T [--brief T] [--accept T] [--after N] [--prio N] [--ready]", a);
+/* ------------------------------------------------------------------ the task document */
+/* One task is one text document, the same for a person in an editor and an agent writing it in one call:
+ *   title: Fix the exporter      status: idea|ready   prio: 0   agent: codex   dir: C:\src\app
+ *   checks: build, tests         after: 3, 4          brief: (text until accept:)   accept: (text)
+ * A key that is not there stays as it is; a key with nothing after it clears the field. `lb add`, `lb edit` and their flags all
+ * end here, so there is one set of rules. */
+#define DOC_MAX 20000
+#define DIR_MAX 259
+#define FOLLOWUPS_MAX 5 /* what an agent may add to one task: more than that is a sign it is running away */
+typedef struct {
+  char title[TITLE_MAX + 1], agent[AGENT_NAME], dir[DIR_MAX + 1], checks[201];
+  char brief[TEXT_MAX + 1], accept[TEXT_MAX + 1];
+  bool has_title, has_brief, has_accept, has_agent, has_dir, has_checks, has_prio, has_status, has_after;
+  bool ready, after_replace;
+  int64_t prio, parent, after[16];
+  int nafter;
+} TaskDoc;
+
+static bool valid_agent_name(const char *s) {
+  size_t n = strlen(s);
+  if (!n || n >= AGENT_NAME || !((s[0] >= 'a' && s[0] <= 'z') || (s[0] >= '0' && s[0] <= '9'))) return false;
+  for (size_t i = 0; i < n; i++)
+    if (!((s[i] >= 'a' && s[i] <= 'z') || (s[i] >= '0' && s[i] <= '9') || s[i] == '-' || s[i] == '_')) return false;
+  return true;
+}
+
+static bool set_text(Run *r, char *dst, size_t max, const char *what, const char *s) {
+  if (!fits(r, what, s, max)) return false;
+  snprintf(dst, max + 1, "%s", s);
+  return true;
+}
+
+static bool add_after(Run *r, TaskDoc *d, const char *s) { /* "3, 4" or "#3 #4" */
+  d->nafter = 0;
+  for (const char *p = s; *p; ) {
+    while (*p == ' ' || *p == ',' || *p == '#' || *p == '\t') p++;
+    if (!*p) break;
+    char *end;
+    long long v = strtoll(p, &end, 10);
+    if (end == p || v <= 0 || d->nafter == 16) {
+      fprintf(r->err, "after: task numbers (at most 16), like \"3, 4\"\n");
+      return false;
+    }
+    d->after[d->nafter++] = v;
+    p = end;
   }
-  if (!title || !*title) return fail(r, LB_USAGE, "add: a title is needed");
-  if (!fits(r, "the title", title, TITLE_MAX) || !fits(r, "the brief", brief, TEXT_MAX) || !fits(r, "the acceptance criteria", accept, TEXT_MAX))
-    return LB_USAGE;
-  if (*checks) {
-    int crc = 0; /* fits() fails before valid_checks() sets it */
-    if (!fits(r, "the checks", checks, 200) || !valid_checks(r, checks, &crc)) return crc ? crc : LB_USAGE;
+  return true;
+}
+
+static bool set_field(Run *r, TaskDoc *d, const char *key, const char *val) {
+  if (!strcmp(key, "title")) return (d->has_title = true), set_text(r, d->title, TITLE_MAX, "the title", val);
+  if (!strcmp(key, "prio")) { d->has_prio = true; d->prio = atoi(val); return true; }
+  if (!strcmp(key, "agent")) {
+    d->has_agent = true;
+    if (*val && !valid_agent_name(val)) { fprintf(r->err, "agent \"%s\": lower case letters, digits, - and _ (a name from agents.txt)\n", val); return false; }
+    snprintf(d->agent, sizeof d->agent, "%s", val);
+    return true;
   }
-  for (int k = 0; k < nafter; k++)
-    if (scalar(r, "SELECT id FROM tasks WHERE id=?", "i", after[k]) != after[k]) return fail(r, LB_NO_TASK, "--after: no task #%lld", (long long)after[k]);
+  if (!strcmp(key, "dir")) {
+    d->has_dir = true;
+    for (const char *c = val; *c; c++)
+      if ((unsigned char)*c < 32) { fprintf(r->err, "dir: no control characters\n"); return false; }
+    return set_text(r, d->dir, DIR_MAX, "the folder", val);
+  }
+  if (!strcmp(key, "checks")) return (d->has_checks = true), set_text(r, d->checks, 200, "the checks", val);
+  if (!strcmp(key, "after")) { d->has_after = d->after_replace = true; return add_after(r, d, val); }
+  if (!strcmp(key, "status")) {
+    d->has_status = true;
+    if (!strcmp(val, "ready")) d->ready = true;
+    else if (!strcmp(val, "idea") || !strcmp(val, "proposed")) d->ready = false;
+    else { fprintf(r->err, "status: idea or ready\n"); return false; }
+    return true;
+  }
+  fprintf(r->err, "\"%s\" is not a field of a task (title, status, prio, agent, dir, checks, after, brief, accept)\n", key);
+  return false;
+}
+
+/* Text in, fields out. Lines before `brief:` and `accept:` are `key: value`; # lines up there are comments. */
+static bool parse_doc(Run *r, const char *text, TaskDoc *d) {
+  char *sect = NULL;
+  size_t used = 0, cap = 0;
+  int line = 0;
+  for (const char *p = text; *p; ) {
+    const char *e = strchr(p, '\n');
+    size_t n = e ? (size_t)(e - p) : strlen(p);
+    size_t m = n;
+    if (m && p[m - 1] == '\r') m--;
+    line++;
+    char buf[TEXT_MAX + 200];
+    if (m >= sizeof buf) { fprintf(r->err, "line %d is too long\n", line); return false; }
+    memcpy(buf, p, m);
+    buf[m] = 0;
+    p = e ? e + 1 : p + n;
+    char *colon = strchr(buf, ':');
+    bool head = colon && colon > buf && !strchr(" \t", buf[0]);
+    char key[24] = "";
+    if (head && (size_t)(colon - buf) < sizeof key) { memcpy(key, buf, (size_t)(colon - buf)); key[colon - buf] = 0; }
+    else head = false;
+    bool is_brief = head && !strcmp(key, "brief"), is_accept = head && !strcmp(key, "accept");
+    if (is_brief || is_accept) {
+      sect = is_brief ? d->brief : d->accept;
+      (is_brief ? &d->has_brief : &d->has_accept)[0] = true;
+      sect[0] = 0;
+      used = 0;
+      cap = TEXT_MAX;
+      char *rest = colon + 1;
+      while (*rest == ' ') rest++;
+      if (!*rest) continue;
+      memmove(buf, rest, strlen(rest) + 1); /* text on the key's own line */
+    } else if (sect) {
+      /* a line of the section */
+    } else {
+      if (!buf[0] || buf[0] == '#') continue;
+      if (!head) { fprintf(r->err, "line %d: what is \"%s\"? write key: value\n", line, buf); return false; }
+      char *val = colon + 1;
+      while (*val == ' ' || *val == '\t') val++;
+      size_t vl = strlen(val);
+      while (vl && (val[vl - 1] == ' ' || val[vl - 1] == '\t')) val[--vl] = 0;
+      if (!set_field(r, d, key, val)) { fprintf(r->err, "(line %d)\n", line); return false; }
+      continue;
+    }
+    size_t l = strlen(buf);
+    if (used + l + 2 > cap) { fprintf(r->err, "the text is more than %d bytes; say it shorter\n", TEXT_MAX); return false; }
+    memcpy(sect + used, buf, l);
+    used += l;
+    sect[used++] = '\n';
+    sect[used] = 0;
+  }
+  for (int k = 0; k < 2; k++) { /* blank lines around a section are the layout, not the text */
+    char *s = k ? d->accept : d->brief;
+    size_t n = strlen(s);
+    while (n && (s[n - 1] == '\n' || s[n - 1] == ' ')) s[--n] = 0;
+    size_t lead = 0;
+    while (s[lead] == '\n') lead++;
+    if (lead) memmove(s, s + lead, strlen(s + lead) + 1);
+  }
+  return true;
+}
+
+/* The document of a task, as an editor shows it; id 0: an empty one with the hints. */
+static bool dump_doc(Run *r, int64_t id, char *out, size_t cap) {
+  char after[96] = "";
+  if (id) {
+    sqlite3_stmt *st = prep(r, "SELECT title, status, prio, agent, dir, checks, brief, accept FROM tasks WHERE id=?", "i", id);
+    if (!st || sqlite3_step(st) != SQLITE_ROW) { sqlite3_finalize(st); return false; }
+    sqlite3_stmt *ds = prep(r, "SELECT blocker FROM deps WHERE task=? ORDER BY blocker", "i", id);
+    size_t an = 0;
+    while (ds && sqlite3_step(ds) == SQLITE_ROW && an + 12 < sizeof after) an += (size_t)snprintf(after + an, sizeof after - an, "%s%lld", an ? ", " : "", (long long)sqlite3_column_int64(ds, 0));
+    sqlite3_finalize(ds);
+    const char *status = (const char *)sqlite3_column_text(st, 1);
+    snprintf(out, cap, "# Edit, save and close. Leave a field empty to clear it. status: idea or ready.\n"
+                       "title: %s\nstatus: %s\nprio: %lld\nagent: %s\ndir: %s\nchecks: %s\nafter: %s\nbrief:\n%s\naccept:\n%s\n",
+             (const char *)sqlite3_column_text(st, 0), !strcmp(status, "proposed") ? "idea" : status, (long long)sqlite3_column_int64(st, 2),
+             (const char *)sqlite3_column_text(st, 3), (const char *)sqlite3_column_text(st, 4), (const char *)sqlite3_column_text(st, 5), after,
+             (const char *)sqlite3_column_text(st, 6), (const char *)sqlite3_column_text(st, 7));
+    sqlite3_finalize(st);
+    return true;
+  }
+  snprintf(out, cap, "# A new task. Save and close to add it; an empty title adds nothing. status: idea or ready.\n"
+                     "# agent: a name from agents.txt (empty: the default). dir: where the agent starts. checks: names from checks.txt.\n"
+                     "# after: tasks that must be done first, like 3, 4.\n"
+                     "title: \nstatus: idea\nprio: 0\nagent: \ndir: \nchecks: \nafter: \nbrief:\n\naccept:\n\n");
+  return true;
+}
+
+/* Cycles: would id wait, in the end, for itself? */
+static bool would_cycle(Run *r, int64_t id, int64_t blocker) {
+  return scalar(r, "WITH RECURSIVE up(t) AS (SELECT ? UNION SELECT d.blocker FROM deps d JOIN up ON d.task = up.t) SELECT COUNT(*) FROM up WHERE t = ?", "ii", blocker, id) > 0;
+}
+
+/* Makes the task (id 0) or changes it. The rules live here; every way of saying them ends up in this one place. */
+static int save_doc(Run *r, TaskDoc *d, int64_t id) {
+  bool adding = id == 0, person = person_here(r);
+  if (adding && !d->title[0]) return fail(r, LB_USAGE, "add: a title is needed");
+  if (d->has_title && !d->title[0]) return fail(r, LB_USAGE, "a task needs a title");
+  char old_checks[201] = "", old_dir[DIR_MAX + 1] = "", old_status[16] = "proposed";
+  bool claimed = false;
+  if (!adding) {
+    sqlite3_stmt *st = prep(r, "SELECT checks, dir, status, claim_host IS NOT NULL FROM tasks WHERE id=?", "i", id);
+    if (!st || sqlite3_step(st) != SQLITE_ROW) { sqlite3_finalize(st); return fail(r, LB_NO_TASK, "no task #%lld", (long long)id); }
+    snprintf(old_checks, sizeof old_checks, "%s", (const char *)sqlite3_column_text(st, 0));
+    snprintf(old_dir, sizeof old_dir, "%s", (const char *)sqlite3_column_text(st, 1));
+    snprintf(old_status, sizeof old_status, "%s", (const char *)sqlite3_column_text(st, 2));
+    claimed = sqlite3_column_int(st, 3) != 0;
+    sqlite3_finalize(st);
+  }
+  /* what only a person decides: what is run (checks), where (folder), and that a task is ready to be taken */
+  if (d->has_checks && strcmp(d->checks, old_checks)) {
+    int crc = LB_OK;
+    if (d->checks[0]) { if (!valid_checks(r, d->checks, &crc)) return crc ? crc : LB_USAGE; }
+    else if (!person) return fail(r, LB_REFUSED, "only a person changes a task's checks");
+  }
+  if (d->has_dir && strcmp(d->dir, old_dir) && !person) return fail(r, LB_REFUSED, "only a person sets the folder a task starts in");
+  bool want_ready = d->has_status && d->ready;
+  if (want_ready && !person && !r->self && (adding || strcmp(old_status, "ready"))) {
+    if (!adding) return fail(r, LB_REFUSED, "only a person makes a task ready (it stays an idea until you look at it)");
+    want_ready = false; /* an agent's new task is an idea */
+  }
+  if (d->has_status && !adding && !claimed && strcmp(old_status, "done") && (d->ready ? !strcmp(old_status, "ready") : !strcmp(old_status, "proposed"))) d->has_status = false; /* no change */
+  for (int k = 0; k < d->nafter; k++) {
+    if (d->after[k] == id) return fail(r, LB_USAGE, "#%lld cannot wait for itself", (long long)id);
+    if (scalar(r, "SELECT id FROM tasks WHERE id=?", "i", d->after[k]) != d->after[k]) return fail(r, LB_NO_TASK, "--after: no task #%lld", (long long)d->after[k]);
+    if (!adding && would_cycle(r, id, d->after[k])) return fail(r, LB_REFUSED, "#%lld already waits for #%lld, so it cannot wait for it", (long long)d->after[k], (long long)id);
+  }
+  int64_t parent = d->parent;
+  if (adding && !person && !r->self) { /* an agent's follow-up: linked to the task it is working on, once, and not too many */
+    if (!parent && have_who(r)) parent = scalar_text(r, "SELECT id FROM tasks WHERE claim_host=? AND claim_pane=?", "si", r->env->who_host, (int64_t)r->env->who_pane);
+    int64_t same = scalar_text(r, "SELECT id FROM tasks WHERE status<>'done' AND lower(title)=lower(?)", "s", d->title, 0);
+    if (same > 0) return fail(r, LB_REFUSED, "#%lld already has that title; add what is new to it with `lb note %lld`", (long long)same, (long long)same);
+    if (parent && scalar(r, "SELECT COUNT(*) FROM tasks WHERE parent=?", "i", parent) >= FOLLOWUPS_MAX)
+      return fail(r, LB_REFUSED, "#%lld already has %d follow-ups; put the rest in a note on it, a person will sort them", (long long)parent, FOLLOWUPS_MAX);
+  }
+  if (parent && scalar(r, "SELECT id FROM tasks WHERE id=?", "i", parent) != parent) return fail(r, LB_NO_TASK, "--parent: no task #%lld", (long long)parent);
   if (!begin(r)) return busy(r);
   int64_t t = now_s(r);
-  bool ok = exec(r, "INSERT INTO tasks(title, brief, accept, status, prio, created, updated, checks) VALUES(?,?,?,?,?,?,?,?)", "ssssiiis", title, brief,
-                 accept, ready ? "ready" : "proposed", prio, t, t, checks);
-  int64_t id = (int64_t)sqlite3_last_insert_rowid(r->db);
-  r->added = id;
-  for (int k = 0; ok && k < nafter; k++) ok = exec(r, "INSERT OR IGNORE INTO deps(task, blocker) VALUES(?,?)", "ii", id, after[k]);
-  if (ok) event(r, id, "added", title);
+  bool ok = true;
+  const char *status = want_ready ? "ready" : "proposed";
+  if (adding) {
+    ok = exec(r, "INSERT INTO tasks(title, brief, accept, status, prio, created, updated, checks, agent, dir, parent) VALUES(?,?,?,?,?,?,?,?,?,?,?)", "ssssiiisssi",
+              d->title, d->brief, d->accept, status, d->prio, t, t, d->checks, d->agent, d->dir, parent);
+    id = (int64_t)sqlite3_last_insert_rowid(r->db);
+    r->added = id;
+    if (ok && !person && !r->self) ok = exec(r, "UPDATE tasks SET seen=0 WHERE id=?", "i", id); /* a person has not looked at it yet: the header counts it as new */
+  } else {
+    if (ok && d->has_title) ok = exec(r, "UPDATE tasks SET title=? WHERE id=?", "si", d->title, id);
+    if (ok && d->has_brief) ok = exec(r, "UPDATE tasks SET brief=? WHERE id=?", "si", d->brief, id);
+    if (ok && d->has_accept) ok = exec(r, "UPDATE tasks SET accept=? WHERE id=?", "si", d->accept, id);
+    if (ok && d->has_prio) ok = exec(r, "UPDATE tasks SET prio=? WHERE id=?", "ii", d->prio, id);
+    if (ok && d->has_agent) ok = exec(r, "UPDATE tasks SET agent=? WHERE id=?", "si", d->agent, id);
+    if (ok && d->has_dir) ok = exec(r, "UPDATE tasks SET dir=? WHERE id=?", "si", d->dir, id);
+    if (ok && d->has_checks && strcmp(d->checks, old_checks)) ok = exec(r, "UPDATE tasks SET checks=?, check_state=0 WHERE id=?", "si", d->checks, id);
+    if (ok && d->has_status && !claimed && strcmp(old_status, "done")) ok = exec(r, "UPDATE tasks SET status=? WHERE id=?", "si", status, id);
+    if (ok) ok = exec(r, "UPDATE tasks SET updated=?, seen=CASE WHEN ? THEN 1 ELSE seen END WHERE id=?", "iii", t, (int64_t)person, id);
+    if (ok && d->after_replace) ok = exec(r, "DELETE FROM deps WHERE task=?", "i", id);
+  }
+  for (int k = 0; ok && k < d->nafter; k++) ok = exec(r, "INSERT OR IGNORE INTO deps(task, blocker) VALUES(?,?)", "ii", id, d->after[k]);
+  if (ok && adding && parent) {
+    char note[TITLE_MAX + 40];
+    snprintf(note, sizeof note, "follow-up #%lld: %s", (long long)id, d->title);
+    ok = exec(r, "INSERT INTO findings(task, at, text) VALUES(?,?,?)", "iis", parent, t, note);
+    if (ok) event(r, parent, "note", "");
+  }
+  if (ok) event(r, id, adding ? "added" : "edited", adding ? d->title : "");
   end_txn(r, ok);
   if (!ok) return busy(r);
-  put(&r->out, "#%lld %s\n", (long long)id, ready ? "ready" : "proposed");
+  if (adding) put(&r->out, "#%lld %s%s\n", (long long)id, status, want_ready || !d->ready ? "" : " (a person makes it ready)");
+  else put(&r->out, "#%lld edited\n", (long long)id);
   return LB_OK;
 }
+
+/* The text a --from names: a file, or - for what is piped in. */
+static bool read_doc(Run *r, const char *path, char *buf, size_t cap) {
+  FILE *f = !strcmp(path, "-") ? stdin : fopen(path, "rb");
+  if (!f) { fprintf(r->err, "cannot read %s\n", path); return false; }
+  size_t n = fread(buf, 1, cap - 1, f);
+  bool big = n == cap - 1 && fgetc(f) != EOF;
+  if (f != stdin) fclose(f);
+  buf[n] = 0;
+  if (big) { fprintf(r->err, "the document is more than %d bytes; say it shorter\n", DOC_MAX); return false; }
+  return true;
+}
+
+/* lb add TITLE [flags] | lb add --from FILE|- | lb add --open;  lb edit N [flags] | --from FILE|- | --open. */
+static int cmd_task(Run *r, int argc, const char *const *argv, bool adding) {
+  static TaskDoc d;
+  static char text[DOC_MAX + 1];
+  memset(&d, 0, sizeof d);
+  int64_t id = 0;
+  int i = 0;
+  if (!adding) {
+    if (argc < 2 || !parse_id(argv[0], &id)) return fail(r, LB_USAGE, "usage: lb edit N [--title T] [--brief T] [--accept T] [--prio N] [--check A,B] [--agent X] [--dir D] [--after M] | --from FILE | --open");
+    if (scalar(r, "SELECT id FROM tasks WHERE id=?", "i", id) != id) return fail(r, LB_NO_TASK, "no task #%lld", (long long)id);
+    i = 1;
+  }
+  const char *from = NULL;
+  bool open_it = false, title_flag = false;
+  for (; i < argc; i++) {
+    const char *a = argv[i];
+    bool more = i + 1 < argc;
+    if (!strcmp(a, "--from") && more && !from) from = argv[++i];
+    else if (!strcmp(a, "--open")) open_it = true;
+    else if (!strcmp(a, "--brief") && more) { d.has_brief = true; if (!set_text(r, d.brief, TEXT_MAX, "the brief", argv[++i])) return LB_USAGE; }
+    else if (!strcmp(a, "--accept") && more) { d.has_accept = true; if (!set_text(r, d.accept, TEXT_MAX, "the acceptance criteria", argv[++i])) return LB_USAGE; }
+    else if (!strcmp(a, "--check") && more) { if (!set_field(r, &d, "checks", argv[++i])) return LB_USAGE; }
+    else if (!strcmp(a, "--agent") && more) { if (!set_field(r, &d, "agent", argv[++i])) return LB_USAGE; }
+    else if (!strcmp(a, "--dir") && more) { if (!set_field(r, &d, "dir", argv[++i])) return LB_USAGE; }
+    else if (!strcmp(a, "--prio") && more) { d.has_prio = true; d.prio = atoi(argv[++i]); }
+    else if (!strcmp(a, "--ready") && adding) { d.has_status = d.ready = true; }
+    else if (!strcmp(a, "--parent") && more && adding) {
+      if (!parse_id(argv[++i], &d.parent)) return fail(r, LB_USAGE, "--parent takes a task number");
+    } else if (!strcmp(a, "--after") && more) {
+      int64_t v;
+      if (d.nafter == 16 || !parse_id(argv[++i], &v)) return fail(r, LB_USAGE, "--after takes a task number (at most 16)");
+      d.after[d.nafter++] = v;
+      d.has_after = true; /* flags add; a document replaces the list */
+    } else if (!strcmp(a, "--title") && more && !title_flag) { title_flag = true; if (!set_field(r, &d, "title", argv[++i])) return LB_USAGE; }
+    else if (adding && !d.has_title && a[0] != '-') { if (!set_field(r, &d, "title", a)) return LB_USAGE; }
+    else return fail(r, LB_USAGE, "%s: what is \"%s\"? usage: lb %s %s[--brief T] [--accept T] [--after N] [--prio N] [--agent X] [--ready] | --from FILE | --open",
+                     adding ? "add" : "edit", a, adding ? "add" : "edit", adding ? "TITLE|--title T " : "N ");
+  }
+  if (from || open_it) {
+    if (from && open_it) return fail(r, LB_USAGE, "--from and --open are two ways to say the same thing");
+    if (d.has_title || d.has_brief || d.has_accept || d.has_checks || d.has_agent || d.has_dir || d.has_prio || d.has_after) return fail(r, LB_USAGE, "say it in the document or in flags, not both");
+    if (open_it) {
+      if (!r->env->edit_doc) return fail(r, LB_FAILED, "this lb cannot open an editor");
+      char start[DOC_MAX / 2];
+      if (!dump_doc(r, id, start, sizeof start)) return fail(r, LB_NO_TASK, "no task #%lld", (long long)id);
+      if (r->env->edit_doc(r->env->ctx, start, text, sizeof text) < 0) return fail(r, LB_FAILED, "the editor did not finish");
+      if (!strcmp(text, start)) { put(&r->out, "%s\n", adding ? "nothing was written, nothing added" : "nothing changed"); return LB_OK; }
+    } else if (!read_doc(r, from, text, sizeof text)) return LB_USAGE;
+    if (!parse_doc(r, text, &d)) return LB_USAGE;
+    if (adding && !d.title[0]) { put(&r->out, "no title: nothing added\n"); return LB_OK; }
+    d.after_replace = d.has_after;
+  }
+  if (!adding && !(d.has_title || d.has_brief || d.has_accept || d.has_checks || d.has_agent || d.has_dir || d.has_prio || d.has_after || d.has_status))
+    return fail(r, LB_USAGE, "edit: nothing to change");
+  return save_doc(r, &d, id);
+}
+
+static int cmd_add(Run *r, int argc, const char *const *argv) { return cmd_task(r, argc, argv, true); }
+static int cmd_edit(Run *r, int argc, const char *const *argv) { return cmd_task(r, argc, argv, false); }
 
 #define OPEN_BLOCKERS "(SELECT COUNT(*) FROM deps d JOIN tasks b ON b.id=d.blocker WHERE d.task=t.id AND b.status<>'done')"
 
@@ -886,7 +1170,9 @@ static int cmd_do(Run *r, int argc, const char *const *argv) {
   if (busy_on > 0) /* before anything is made, or a refused start would leave a task nobody asked for */
     return fail(r, LB_REFUSED, "this pane is still on #%lld: `lb done` or `lb release` it first", (long long)busy_on);
   r->added = 0;
+  r->self = true;
   int rc = cmd_add(r, n, args);
+  r->self = false;
   if (rc != LB_OK || !r->added) return rc ? rc : LB_FAILED;
   r->out.n = 0; /* the line of `add` says nothing `start` will not */
   char num[24];
@@ -1115,6 +1401,7 @@ static int cmd_touch(Run *r) {
 static int cmd_set(Run *r, int argc, const char *const *argv, const char *status) {
   int64_t id;
   if (argc != 1 || !parse_id(argv[0], &id)) return fail(r, LB_USAGE, "usage: lb %s N", status);
+  if (!strcmp(status, "ready") && !person_here(r)) return fail(r, LB_REFUSED, "only a person makes a task ready: it stays an idea until you look at it");
   if (!begin(r)) return busy(r);
   sqlite3_stmt *st = prep(r, "SELECT status, claim_host IS NOT NULL FROM tasks WHERE id=?", "i", id);
   int rc = LB_OK;
@@ -1148,35 +1435,6 @@ static int cmd_reopen(Run *r, int argc, const char *const *argv) {
   }
   end_txn(r, rc == LB_OK);
   return rc;
-}
-
-static int cmd_edit(Run *r, int argc, const char *const *argv) {
-  int64_t id;
-  if (argc < 3 || !parse_id(argv[0], &id)) return fail(r, LB_USAGE, "usage: lb edit N [--title T] [--brief T] [--accept T] [--prio N] [--check A,B]");
-  if (scalar(r, "SELECT id FROM tasks WHERE id=?", "i", id) != id) return fail(r, LB_NO_TASK, "no task #%lld", (long long)id);
-  for (int i = 1; i + 1 < argc; i += 2) {
-    const char *col = !strcmp(argv[i], "--title") ? "title" : !strcmp(argv[i], "--brief") ? "brief" : !strcmp(argv[i], "--accept") ? "accept" : NULL;
-    if (!strcmp(argv[i], "--check")) {
-      int crc = LB_OK;
-      if (argv[i + 1][0] && (!fits(r, "the checks", argv[i + 1], 200) || !valid_checks(r, argv[i + 1], &crc))) return crc ? crc : LB_USAGE;
-      if (!argv[i + 1][0] && !person_here(r)) return fail(r, LB_REFUSED, "only a person changes a task's checks");
-      exec(r, "UPDATE tasks SET checks=?, check_state=0, updated=? WHERE id=?", "sii", argv[i + 1], now_s(r), id);
-      continue;
-    }
-    if (!strcmp(argv[i], "--prio")) {
-      exec(r, "UPDATE tasks SET prio=?, updated=? WHERE id=?", "iii", (int64_t)atoi(argv[i + 1]), now_s(r), id);
-      continue;
-    }
-    if (!col) return fail(r, LB_USAGE, "edit: what is \"%s\"?", argv[i]);
-    if (!fits(r, col, argv[i + 1], !strcmp(col, "title") ? TITLE_MAX : TEXT_MAX)) return LB_USAGE;
-    char sql[96];
-    snprintf(sql, sizeof sql, "UPDATE tasks SET %s=?, updated=? WHERE id=?", col); /* col is one of three literals */
-    exec(r, sql, "sii", argv[i + 1], now_s(r), id);
-  }
-  exec(r, "UPDATE tasks SET seen=1 WHERE id=?", "i", id);
-  event(r, id, "edited", "");
-  put(&r->out, "#%lld edited\n", (long long)id);
-  return LB_OK;
 }
 
 /* ------------------------------------------------------------------ import */
@@ -1281,8 +1539,15 @@ static int cmd_run(Run *r, int argc, const char *const *argv) {
   static Agents ag; /* static: both are big, and the stack frame would pass 31 KB (analyzer C6262) */
   int rc = load_agents(r, &ag);
   if (rc) return rc;
+  char task_agent[AGENT_NAME] = "";
+  if (!name) { /* the task's own agent, if its document names one */
+    sqlite3_stmt *ts = prep(r, "SELECT agent FROM tasks WHERE id=?", "i", id);
+    if (ts && sqlite3_step(ts) == SQLITE_ROW) snprintf(task_agent, sizeof task_agent, "%s", (const char *)sqlite3_column_text(ts, 0));
+    sqlite3_finalize(ts);
+    if (task_agent[0]) name = task_agent;
+  }
   const Agent *a = agents_find(&ag, name);
-  if (!a) return fail(r, LB_USAGE, "no agent \"%s\". `lb agents` lists them", name);
+  if (!a) return fail(r, LB_USAGE, "no agent \"%s\". `lb agents` lists them", name ? name : "(default)");
   if (!r->env->launch) return fail(r, LB_FAILED, "this lb cannot start programs");
   static char store[AGENT_ARGS][AGENT_EXPANDED];
   const char *words[AGENT_ARGS];
@@ -1421,7 +1686,7 @@ static const char help_text[] =
     "  lb checkpoint [N] SUMMARY      replace the findings in the short read by a summary\n"
     "  lb done [N] RESULT             finish and release\n"
     "  lb release [N]                 give it back without finishing (a person adds --force for another pane's)\n"
-    "  lb add TITLE [--brief T] [--accept T] [--after N] [--prio N] [--ready]\n"
+    "  lb add TITLE [--brief T] [--accept T] [--after N] [--prio N] [--agent X] [--dir D] [--ready]   or: lb add --open | --from FILE|-\n"
     "  lb check [N]                   run the task's checks (checks.txt); lb done runs them too, and refuses if one fails\n"
     "  lb import URL [--ready]        a GitHub issue or pull request, or an Azure DevOps work item, as a card (uses gh / az)\n"
     "  lb run N [--agent NAME]        claim it and start the agent here (lb agents lists them)\n"
@@ -1431,7 +1696,7 @@ static const char help_text[] =
     "  lb do TITLE                    a short task in one go: make it ready, claim it, start; end it with lb done\n"
     "  (hooks.txt beside the log runs your command at start, done and release: `done = notify.cmd {task}`)\n"
     "  lb move N --before M | --after M | --top | --bottom   put a task where you want it inside its column\n"
-    "  lb edit N --title|--brief|--accept T | --prio N\n"
+    "  lb edit N --title|--brief|--accept T | --prio N | --agent X | --dir D | --check A,B | --after M   or: lb edit N --open | --from FILE|-\n"
     "  lb skill                       text for an agent's CLAUDE.md\n"
     "  lb hooks [--wsl]               the Claude Code hooks that keep the tab and the heartbeat up to date\n"
     "Add --tokens to ls, next or show to see what the answer costs.\n"
@@ -1522,6 +1787,7 @@ const char *lb_skill_text(void) {
     "- Learned something the next session needs? `lb note \"...\"`. Short, dated, one fact each.\n"
     "- Context getting long? `lb checkpoint \"what is done, what is next\"`, then /clear. `lb show` brings you back.\n"
     "- Finished? Check the acceptance criteria, then `lb done \"what changed, in a line or two\"`.\n"
+    "- Found work that does not belong in this task? `lb add \"title\" --brief \"why, and where to look\" --accept \"how to know it is done\"`: it becomes an idea linked to your task, and a person decides. At most 5 per task, and not what you can finish now.\n"
     "- Cannot continue? `lb release`, with a note saying why. Never leave a claim you are not working on.\n"
     "- In WSL, `lb.exe` only knows your pane if `export WSLENV=$WSLENV:BERTH_HOST:BERTH_PANE:BERTH_SESSION` is set (put it in ~/.bashrc).\n";
 }

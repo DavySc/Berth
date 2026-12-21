@@ -17,7 +17,7 @@ static int64_t now_fn(void *ctx) { (void)ctx; return clock_s; }
 static void lb(const char *host, int pane, int argc, const char *const *argv) {
   LbEnv env = { .db = db, .who_pane = pane, .now = now_fn };
   snprintf(env.who_host, sizeof env.who_host, "%s", host);
-  snprintf(env.who_session, sizeof env.who_session, "%s", "2");
+  if (host[0]) snprintf(env.who_session, sizeof env.who_session, "%s", "2"); /* a person has no BERTH_* at all */
   FILE *o = tmpfile(), *e = tmpfile();
   lb_run(argc, argv, &env, o, e);
   fclose(o);
