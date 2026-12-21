@@ -130,7 +130,9 @@ static void test_run(void) {
   lbx("test-agents.txt", "release", true, NULL);
   lbx(NULL, "edit 2 --agent ghost", false, NULL);
   nlaunched = -1;
-  CHECK(lbx("test-agents.txt", "run 2", true, launch) == LB_USAGE && strstr(err, "ghost") && nlaunched == -1);
+  CHECK(lbx("test-agents.txt", "run 2", true, launch) == LB_OK && nlaunched > 0); /* a name no longer in the file: the default */
+  lbx("test-agents.txt", "release", true, NULL);
+  CHECK(lbx("test-agents.txt", "run 2 --agent ghost", true, launch) == LB_USAGE && strstr(err, "ghost")); /* but asked for by name: an error */
   lbx(NULL, "edit 2 --agent claude", false, NULL);
   lbx("test-agents.txt", "release", true, NULL);
   CHECK(lbx("test-agents.txt", "run 2 --agent claude", true, NULL) == LB_FAILED && strstr(err, "cannot start")); /* no launcher */

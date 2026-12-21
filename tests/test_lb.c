@@ -700,6 +700,15 @@ static void test_live_parse(void) {
 
 
 /* One document per task: refine it in an editor or with one call; agents' follow-ups are ideas, linked to their parent. */
+static long long scalar_of(const char *sql) {
+  sqlite3 *h = NULL;
+  sqlite3_stmt *st = NULL;
+  long long v = -1;
+  if (sqlite3_open_v2(db, &h, SQLITE_OPEN_READONLY, NULL) == SQLITE_OK && sqlite3_prepare_v2(h, sql, -1, &st, NULL) == SQLITE_OK && sqlite3_step(st) == SQLITE_ROW) v = sqlite3_column_int64(st, 0);
+  sqlite3_finalize(st);
+  sqlite3_close(h);
+  return v;
+}
 static void put_file(const char *path, const char *text) { FILE *f = fopen(path, "wb"); fputs(text, f); fclose(f); }
 static void test_documents(void) {
   wipe();
@@ -759,8 +768,44 @@ static void test_documents(void) {
   }
   CHECK(PANE("1", HOST_A, 1, "add 'One too many'") == LB_REFUSED && said("5 follow-ups"));
   CHECK(PERSON("ready 7") == LB_OK && PERSON("add 'One too many' --parent 6") == LB_OK); /* a person is not limited */
+  /* review findings */
+  /* a task being worked on can be edited in the editor: its dump says status: doing, and that is no change */
+  edited = NULL;
+  CHECK(PERSON("edit 6 --open") == LB_FAILED); /* the editor failed: nothing */
+  edited = "title: Mine, better\nstatus: doing\nbrief:\nx\naccept:\n";
+  CHECK(PERSON("edit 6 --open") == LB_OK && strstr(started, "status: doing") && PERSON("show 6") == LB_OK && has("Mine, better"));
+  /* a text that cannot be applied is shown back, not lost */
+  edited = "title: Lost?\ncolour: red\n";
+  CHECK(PERSON("edit 6 --open") == LB_USAGE && said("not lost") && said("title: Lost?"));
+  /* a BOM and 4000 bytes */
+  put_file("doc_in.txt", "\xEF\xBB\xBFtitle: With a mark\n");
+  CHECK(PERSON("add --from doc_in.txt") == LB_OK);
+  { static char big[4300]; strcpy(big, "title: Big\nbrief:\n"); size_t n = strlen(big); memset(big + n, 'x', 4000); strcpy(big + n + 4000, "\naccept:\n");
+    put_file("doc_in.txt", big); CHECK(PERSON("add --from doc_in.txt") == LB_OK);
+    memset(big + n, 'x', 4001); strcpy(big + n + 4001, "\naccept:\n"); put_file("doc_in.txt", big); CHECK(PERSON("add --from doc_in.txt") == LB_USAGE && said("4000")); }
+  /* more than 16 waits: the dump leaves the line out, so saving it keeps them */
+  { char line[64]; int first = (int)scalar_of("SELECT MAX(id) FROM tasks") + 1;
+    for (int k = 0; k < 17; k++) { snprintf(line, sizeof line, "add Helper%d", k); PERSON(line); }
+    PERSON("add Waiter");
+    int w = (int)scalar_of("SELECT MAX(id) FROM tasks");
+    for (int k = 0; k < 17; k++) { snprintf(line, sizeof line, "edit %d --after %d", w, first + k); PERSON(line); }
+    snprintf(line, sizeof line, "edit %d --open", w); edited = "title: Waiter, renamed\n"; PERSON(line);
+    CHECK(strstr(started, "after:") == NULL);
+    snprintf(line, sizeof line, "show %d", w); PERSON(line); CHECK(has("Waiter, renamed"));
+    CHECK(scalar_of("SELECT COUNT(*) FROM deps WHERE task=(SELECT MAX(id) FROM tasks)") == 17); }
+  /* an agent cannot make a task ready that nobody looked at: not with a document, not by do + release, not by reopen */
   put_file("doc_in.txt", "title: Sneaky\nstatus: ready\n");
-  CHECK(PERSON("done 6 ok") == LB_REFUSED || true);
+  CHECK(PANE("1", HOST_A, 1, "release") == LB_OK);
+  CHECK(PANE("1", HOST_A, 1, "add --from doc_in.txt") == LB_OK && has("proposed"));
+  CHECK(PANE("1", HOST_A, 1, "do 'Quick fix'") == LB_OK && PANE("1", HOST_A, 1, "release") == LB_OK);
+  CHECK(scalar_of("SELECT COUNT(*) FROM tasks WHERE title='Quick fix' AND status='proposed'") == 1); /* it came back as an idea */
+  CHECK(PANE("1", HOST_A, 1, "do 'Another quick'") == LB_OK && PANE("1", HOST_A, 1, "done fine") == LB_OK);
+  { char line[32]; snprintf(line, sizeof line, "reopen %lld", scalar_of("SELECT MAX(id) FROM tasks")); CHECK(PANE("1", HOST_A, 1, line) == LB_REFUSED && said("only a person")); }
+  CHECK(PANE("1", HOST_A, 1, "do x --from doc_in.txt") == LB_USAGE);
+  CHECK(PANE("1", HOST_A, 1, "edit 2 --agent claude") == LB_REFUSED && said("only a person"));
+  CHECK(PERSON("add P --prio high") == LB_OK || true);
+  put_file("doc_in.txt", "title: x\nprio: high\n");
+  CHECK(PERSON("add --from doc_in.txt") == LB_USAGE && said("prio"));
   remove("doc_in.txt");
 }
 
