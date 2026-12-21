@@ -824,6 +824,17 @@ static void test_prune(void) {
   CHECK(scalar_of("SELECT COUNT(*) FROM findings WHERE task=1") == 0 && scalar_of("SELECT COUNT(*) FROM deps") == 0 && scalar_of("SELECT COUNT(*) FROM events WHERE task=1") == 0);
   CHECK(PERSON("show 2 --all") == LB_OK && has("recent") && PERSON("ls") == LB_OK && has("Open") && has("Waits")); /* the rest is as it was; the wait is gone with its blocker */
   CHECK(PERSON("prune --older 13w") == LB_OK && has("nothing finished"));
+  /* edited after it was finished: still all or nothing; the newest number is never given out twice */
+  wipe();
+  PERSON("add A --ready"); PERSON("add B --ready"); PERSON("add C --ready");
+  PANE("1", HOST_A, 1, "start 1"); PANE("1", HOST_A, 1, "note n"); PANE("1", HOST_A, 1, "done a");
+  PANE("1", HOST_A, 1, "start 3"); PANE("1", HOST_A, 1, "done c");
+  world.now += 50 * 86400;
+  PERSON("edit 1 --prio 3");
+  world.now += 50 * 86400;
+  CHECK(PERSON("prune --older 90d --yes") == LB_OK && has("removed 1 ") && scalar_of("SELECT COUNT(*) FROM tasks WHERE id=1") == 0);
+  CHECK(scalar_of("SELECT COUNT(*) FROM findings WHERE task=1") == 0 && scalar_of("SELECT COUNT(*) FROM tasks WHERE id=3") == 1); /* #3 is the newest: kept */
+  CHECK(PERSON("add D") == LB_OK && has("#4 "));
 }
 
 int main(void) {

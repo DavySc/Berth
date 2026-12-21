@@ -1182,29 +1182,29 @@ static int cmd_prune(Run *r, int argc, const char *const *argv) {
   if (!person_here(r)) return fail(r, LB_REFUSED, "only a person prunes the log");
   if (!begin(r)) return busy(r);
   int64_t cutoff = now_s(r) - days * 86400;
-  /* when it was finished: its last "done" event, else the last time it changed */
-  const char *old = "SELECT t.id FROM tasks t WHERE t.status='done' AND COALESCE((SELECT MAX(e.at) FROM events e WHERE e.task=t.id AND e.kind='done'), t.updated) < ?";
-  char sql[512];
-  int64_t n = scalar(r, "SELECT COUNT(*) FROM tasks t WHERE t.status='done' AND COALESCE((SELECT MAX(e.at) FROM events e WHERE e.task=t.id AND e.kind='done'), t.updated) < ?", "i", cutoff);
-  bool ok = true;
-  int64_t findings = 0;
-  if (n > 0) {
-    snprintf(sql, sizeof sql, "SELECT COUNT(*) FROM findings WHERE task IN (%s)", old);
-    findings = scalar(r, sql, "i", cutoff);
+  /* The set is fixed once, first: deleting the events would otherwise change when a task counts as finished. The newest task
+   * stays, so that a number is never given out twice (a follow-up's parent, a note, a commit message may still say it). */
+  bool ok = exec(r, "CREATE TEMP TABLE IF NOT EXISTS prune_ids(id INTEGER PRIMARY KEY)", "") && exec(r, "DELETE FROM temp.prune_ids", "") &&
+            exec(r, "INSERT INTO temp.prune_ids SELECT t.id FROM tasks t WHERE t.status='done' AND t.id < (SELECT MAX(id) FROM tasks)"
+                    " AND COALESCE((SELECT MAX(e.at) FROM events e WHERE e.task=t.id AND e.kind='done'), t.updated) < ?", "i", cutoff);
+  int64_t n = ok ? scalar(r, "SELECT COUNT(*) FROM temp.prune_ids", "") : -1;
+  int64_t findings = ok ? scalar(r, "SELECT COUNT(*) FROM findings WHERE task IN (SELECT id FROM temp.prune_ids)", "") : -1;
+  if (n < 0 || findings < 0) ok = false;
+  if (ok && yes && n > 0) {
+    static const char *const sql[] = {
+      "DELETE FROM findings WHERE task IN (SELECT id FROM temp.prune_ids)", "DELETE FROM events WHERE task IN (SELECT id FROM temp.prune_ids)",
+      "DELETE FROM deps WHERE task IN (SELECT id FROM temp.prune_ids) OR blocker IN (SELECT id FROM temp.prune_ids)",
+      "DELETE FROM reads WHERE task IN (SELECT id FROM temp.prune_ids)", "UPDATE tasks SET parent=0 WHERE parent IN (SELECT id FROM temp.prune_ids)",
+      "DELETE FROM tasks WHERE id IN (SELECT id FROM temp.prune_ids)" };
+    for (size_t k = 0; ok && k < sizeof sql / sizeof sql[0]; k++) ok = exec(r, sql[k], "");
   }
-  if (yes && n > 0) {
-    const char *tables[][2] = { { "findings", "task" }, { "events", "task" }, { "deps", "task" }, { "deps", "blocker" }, { "reads", "task" } };
-    for (size_t k = 0; ok && k < sizeof tables / sizeof tables[0]; k++) {
-      snprintf(sql, sizeof sql, "DELETE FROM %s WHERE %s IN (%s)", tables[k][0], tables[k][1], old);
-      ok = exec(r, sql, "i", cutoff);
-    }
-    if (ok) {
-      snprintf(sql, sizeof sql, "DELETE FROM tasks WHERE id IN (%s)", old);
-      ok = exec(r, sql, "i", cutoff);
-    }
+  if (ok) exec(r, "DROP TABLE IF EXISTS temp.prune_ids", "");
+  if (!ok) {
+    int rc = fail(r, LB_FAILED, "the task log is busy or cannot be written: %s", sqlite3_errmsg(r->db)); /* said before the rollback wipes the message */
+    end_txn(r, false);
+    return rc;
   }
-  end_txn(r, ok);
-  if (!ok) return busy(r);
+  end_txn(r, true);
   if (!n) put(&r->out, "nothing finished more than %lld days ago\n", (long long)days);
   else if (yes) put(&r->out, "removed %lld finished tasks and %lld findings older than %lld days\n", (long long)n, (long long)findings, (long long)days);
   else put(&r->out, "would remove %lld finished tasks and %lld findings older than %lld days; add --yes to do it\n", (long long)n, (long long)findings, (long long)days);
