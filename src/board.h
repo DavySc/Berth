@@ -10,6 +10,7 @@
 #define BERTH_BOARD_H
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 #define BOARD_MAX 100
