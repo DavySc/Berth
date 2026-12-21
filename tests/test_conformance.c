@@ -107,6 +107,11 @@ static void reader(void) {
     size_t m = conformance_format(&table, once_more, sizeof once_more);
     CHECK(m == n && !memcmp(again, once_more, n));
   }
+
+  { /* a \r before trailing blanks is trimmed with them (found by the fuzzer) */
+    CHECK(ok("case a\r\t\n  feed x\r\t\n  expect cursor 0 0\n"));
+    CHECK(table.cases[0].name_len == 1 && table.cases[0].steps[0].n == 1);
+  }
 }
 
 /* ------------------------------------------------------------------ the tables */

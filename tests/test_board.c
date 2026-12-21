@@ -216,37 +216,37 @@ int main(void) {
     CHECK(board_reorder_args(ids, 1, 0, 0, a) == 0 && board_reorder_args(ids, 4, 4, 0, a) == 0 && board_reorder_args(ids, 4, -1, 0, a) == 0);
     CHECK(board_reorder_args(ids, 4, 1, 99, a) == 3 && !strcmp(a[2], "--bottom") && board_reorder_args(ids, 4, 1, -5, a) == 3 && !strcmp(a[2], "--top"));
     CHECK(board_reorderable(COL_IDEAS) && board_reorderable(COL_CAN) && board_reorderable(COL_DOING) && !board_reorderable(COL_DONE));
-    BoardGeom g;
-    board_geom(&g, (Box){ 0, 0, 1200, 700 }, 96, false);
+    BoardGeom geo;
+    board_geom(&geo, (Box){ 0, 0, 1200, 700 }, 96, false);
     Columns c;
     memset(&c, 0, sizeof c);
     c.col[COL_CAN].n = 3;
     for (int i = 0; i < 3; i++) c.col[COL_CAN].idx[i] = i;
-    int first[COL_N] = { 0 };
-    Box b0 = board_card_box(&g, COL_CAN, 0, 0), b1 = board_card_box(&g, COL_CAN, 1, 0), b2 = board_card_box(&g, COL_CAN, 2, 0);
-    CHECK(board_insert_at(&g, &c, first, COL_CAN, b0.y) == 0);
-    CHECK(board_insert_at(&g, &c, first, COL_CAN, b0.y + b0.h) == 1);
-    CHECK(board_insert_at(&g, &c, first, COL_CAN, b1.y + b1.h / 2 + 1) == 2);
-    CHECK(board_insert_at(&g, &c, first, COL_CAN, b2.y + b2.h + 50) == 3);
-    first[COL_CAN] = 1; /* the first card is scrolled out above */
-    CHECK(board_insert_at(&g, &c, first, COL_CAN, b0.y) == 1);
+    int shown[COL_N] = { 0 };
+    Box b0 = board_card_box(&geo, COL_CAN, 0, 0), b1 = board_card_box(&geo, COL_CAN, 1, 0), b2 = board_card_box(&geo, COL_CAN, 2, 0);
+    CHECK(board_insert_at(&geo, &c, shown, COL_CAN, b0.y) == 0);
+    CHECK(board_insert_at(&geo, &c, shown, COL_CAN, b0.y + b0.h) == 1);
+    CHECK(board_insert_at(&geo, &c, shown, COL_CAN, b1.y + b1.h / 2 + 1) == 2);
+    CHECK(board_insert_at(&geo, &c, shown, COL_CAN, b2.y + b2.h + 50) == 3);
+    shown[COL_CAN] = 1; /* the first card is scrolled out above */
+    CHECK(board_insert_at(&geo, &c, shown, COL_CAN, b0.y) == 1);
   }
   /* the guess shown before lb answers */
   {
-    BoardTask g[6];
-    memset(g, 0, sizeof g);
-    const char *st[6] = { "doing", "ready", "ready", "proposed", "proposed", "done" };
-    for (int i = 0; i < 6; i++) { g[i].id = i + 1; g[i].pos = (i + 1) * 1024.0; snprintf(g[i].status, sizeof g[i].status, "%s", st[i]); }
-    g[2].blockers = 1; /* #3 waits */
+    BoardTask gs[6];
+    memset(gs, 0, sizeof gs);
+    const char *stv[6] = { "doing", "ready", "ready", "proposed", "proposed", "done" };
+    for (int i = 0; i < 6; i++) { gs[i].id = i + 1; gs[i].pos = (i + 1) * 1024.0; snprintf(gs[i].status, sizeof gs[i].status, "%s", stv[i]); }
+    gs[2].blockers = 1; /* #3 waits */
     char a[4][24];
-    board_apply_op(g, 6, 4, OP_READY); /* an idea becomes ready: by pos it follows #2 (it was made later) */
-    CHECK(!strcmp(g[3].status, "ready") && g[1].id == 2 && g[2].id == 4 && g[3].id == 3 && g[4].id == 5 && g[5].id == 6);
-    board_apply_op(g, 6, 1, OP_RELEASE); /* the claim goes: it is ready again, and (with nobody on it) can start */
-    CHECK(!strcmp(g[0].status, "ready") && g[0].claim_pane == 0 && g[0].id == 1 && g[1].id == 2 && g[2].id == 4 && g[3].id == 3); /* by pos, as lb sorts: #1 was made first */
-    board_apply_op(g, 6, 6, OP_REOPEN);
-    int found = 0;
-    for (int i = 0; i < 6; i++) if (g[i].id == 6) found = !strcmp(g[i].status, "ready") && i < 5;
-    CHECK(found); /* the reopened one left the finished end */
+    board_apply_op(gs, 6, 4, OP_READY); /* an idea becomes ready: by pos it follows #2 (it was made later) */
+    CHECK(!strcmp(gs[3].status, "ready") && gs[1].id == 2 && gs[2].id == 4 && gs[3].id == 3 && gs[4].id == 5 && gs[5].id == 6);
+    board_apply_op(gs, 6, 1, OP_RELEASE); /* the claim goes: it is ready again, and (with nobody on it) can start */
+    CHECK(!strcmp(gs[0].status, "ready") && gs[0].claim_pane == 0 && gs[0].id == 1 && gs[1].id == 2 && gs[2].id == 4 && gs[3].id == 3); /* by pos, as lb sorts: #1 was made first */
+    board_apply_op(gs, 6, 6, OP_REOPEN);
+    int reopened = 0;
+    for (int i = 0; i < 6; i++) if (gs[i].id == 6) reopened = !strcmp(gs[i].status, "ready") && i < 5;
+    CHECK(reopened); /* the reopened one left the finished end */
     BoardTask h[4];
     memset(h, 0, sizeof h);
     for (int i = 0; i < 4; i++) { h[i].id = 10 + i; snprintf(h[i].status, sizeof h[i].status, "ready"); }
