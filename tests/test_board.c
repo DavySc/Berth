@@ -228,7 +228,7 @@ int main(void) {
     CHECK(board_insert_at(&geo, &c, shown, COL_CAN, b0.y + b0.h) == 1);
     CHECK(board_insert_at(&geo, &c, shown, COL_CAN, b1.y + b1.h / 2 + 1) == 2);
     CHECK(board_insert_at(&geo, &c, shown, COL_CAN, b2.y + b2.h + 50) == 3);
-    shown[COL_CAN] = 1; /* the shown card is scrolled out above */
+    shown[COL_CAN] = 1; /* the first card is scrolled out above */
     CHECK(board_insert_at(&geo, &c, shown, COL_CAN, b0.y) == 1);
   }
   /* the guess shown before lb answers */
