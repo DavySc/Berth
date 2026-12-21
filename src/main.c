@@ -562,7 +562,7 @@ void app_start_task(int64_t id, const char *agent) {
   if (p && n > 0 && n < (int)sizeof text) pane_write(p, text, (size_t)n);
 }
 
-void app_start_task_dir(int64_t id, const char *agent, const char *dir, bool background) {
+void app_start_task_dir(int64_t id, const char *agent, const char *dir, const char *label, bool background) {
   int before = app.cur, had = app.ntabs;
   if (background && dir && *dir) { /* a folder that is gone: say so quietly, not with a box over what you are doing */
     wchar_t wd[300];
@@ -574,6 +574,8 @@ void app_start_task_dir(int64_t id, const char *agent, const char *dir, bool bac
   }
   if (!new_tab(NULL, dir && *dir ? dir : NULL)) return;
   Pane *p = focused_pane();
+  wchar_t wl[128];
+  if (p && label && *label && MultiByteToWideChar(CP_UTF8, 0, label, -1, wl, 128) > 0) app_rename_tab(p->id, wl); /* "#4 Fix login": the tab row says which task it is */
   char text[80];
   int n = agent ? snprintf(text, sizeof text, "lb run %lld --agent %s\r", (long long)id, agent) : snprintf(text, sizeof text, "lb run %lld\r", (long long)id);
   if (p && n > 0 && n < (int)sizeof text) pane_write(p, text, (size_t)n);

@@ -28,6 +28,8 @@ CardState board_state(const BoardTask *t, const char *my_session, bool pane_here
 void board_split(const BoardTask *t, const CardState *state, int n, const wchar_t *filter, Columns *out);
 /* The card's title line and its second line. */
 void board_title(const BoardTask *t, wchar_t *out, int cap);
+/* What a finished task said it did, on one line ("" if nothing). */
+void board_result(const BoardTask *t, wchar_t *out, int cap);
 void board_sub(const BoardTask *t, CardState s, int64_t now, wchar_t *out, int cap);
 
 /* ---- moving a card (by drop, or by R and P) */

@@ -37,11 +37,9 @@ static bool holds(const wchar_t *hay, const wchar_t *needle) {
   return false;
 }
 
-void board_title(const BoardTask *t, wchar_t *out, int cap) {
-  char name[260];
-  snprintf(name, sizeof name, "#%lld %s", (long long)t->id, t->title);
+static void widen(const char *s, wchar_t *out, int cap) {
   int n = 0;
-  for (const unsigned char *p = (const unsigned char *)name; *p && n < cap - 1;) { /* UTF-8 to UTF-16 */
+  for (const unsigned char *p = (const unsigned char *)s; *p && n < cap - 1;) { /* UTF-8 to UTF-16 */
     uint32_t cp = *p < 0x80 ? *p : (*p >> 5) == 6 ? *p & 31 : (*p >> 4) == 14 ? *p & 15 : *p & 7;
     int more = *p < 0x80 ? 0 : (*p >> 5) == 6 ? 1 : (*p >> 4) == 14 ? 2 : 3;
     p++;
@@ -57,6 +55,14 @@ void board_title(const BoardTask *t, wchar_t *out, int cap) {
   }
   out[n] = 0;
 }
+
+void board_title(const BoardTask *t, wchar_t *out, int cap) {
+  char name[260];
+  snprintf(name, sizeof name, "#%lld %s", (long long)t->id, t->title);
+  widen(name, out, cap);
+}
+
+void board_result(const BoardTask *t, wchar_t *out, int cap) { widen(t->result, out, cap); }
 
 void board_split(const BoardTask *t, const CardState *state, int n, const wchar_t *filter, Columns *out) {
   memset(out, 0, sizeof *out);
@@ -88,7 +94,13 @@ void board_sub(const BoardTask *t, CardState s, int64_t now, wchar_t *out, int c
     case CS_HERE: _snwprintf(out, (size_t)cap, L"pane %d", t->claim_pane); break;
     case CS_IDLE: _snwprintf(out, (size_t)cap, L"pane %d \x00B7 quiet for %ls", t->claim_pane, a); break;
     case CS_ELSEWHERE: _snwprintf(out, (size_t)cap, L"window %hs, pane %d", t->session[0] ? t->session : "?", t->claim_pane); break;
-    default: wcsncpy(out, L"finished", (size_t)cap); break;
+    default:
+      if (t->result[0]) { /* what it did, so a row of finished cards reads without opening each */
+        wchar_t r[160];
+        board_result(t, r, 160);
+        _snwprintf(out, (size_t)cap, L"%ls", r);
+      } else wcsncpy(out, L"finished", (size_t)cap);
+      break;
   }
   out[cap - 1] = 0;
   if (t->check && s != CS_DONE) { /* how its checks last went */

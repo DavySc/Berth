@@ -65,7 +65,7 @@ void app_change_setting(int i, int dir);
 bool app_has_pane(int pane);       /* is it one of this window's? */
 void app_focus_pane(int pane);    /* switch to its tab and focus it */
 void app_start_task(int64_t id, const char *agent);  /* a new tab, and `lb run N --agent X` typed into it */
-void app_start_task_dir(int64_t id, const char *agent, const char *dir, bool background); /* a new tab in dir ("" or NULL: the usual folder); background: it does not take the focus */
+void app_start_task_dir(int64_t id, const char *agent, const char *dir, const char *label, bool background); /* a new tab in dir ("" or NULL: the usual folder); label: the tab name ("" or NULL: the program's title); background: it does not take the focus */
 void app_start_task_in(int tab, int64_t id, const char *agent); /* the tab's focused pane, if it is idle; tab == ntabs: a new tab */
 Box app_pane_area(void);
 Box app_tabbar_box(void);         /* w == 0 when hidden */

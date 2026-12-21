@@ -408,7 +408,10 @@ static void start_task(int64_t id, bool background) {
   if (log_path(db, sizeof db)) board_launch_info(db, id, ag, sizeof ag, dir, sizeof dir);
   /* the task's own agent; else, started by hand, the one picked with A; else none is named and lb run takes the default */
   const char *name = ag[0] && agents_find(&agents, ag) ? ag : !background && agents.n ? agents.a[agent_i].name : NULL;
-  app_start_task_dir(id, name, dir, background);
+  char label[120] = "";
+  for (int i = 0; i < ntasks; i++)
+    if (tasks[i].id == id) snprintf(label, sizeof label, "#%lld %s", (long long)id, tasks[i].title);
+  app_start_task_dir(id, name, dir, label, background);
 }
 
 static void act_on(const BoardTask *t, CardState st) {

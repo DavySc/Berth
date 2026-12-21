@@ -912,6 +912,13 @@ static void drawer(Canvas *c, const BoardView *v, uint32_t surface) {
   y += row + scale(c, 8);
   fill(c, g->drawer.x + pad, y, w, 1, mix(bg, fg, 14));
   y += scale(c, 8);
+  if (t->result[0]) { /* what it said it did */
+    wchar_t r[160];
+    board_result(t, r, 160);
+    _snwprintf_s(line, 160, _TRUNCATE, L"Result: %ls", r);
+    label(c, (Box){ g->drawer.x + pad, y, w, row }, line, false, fg, ALIGN_LEFT);
+    y += row;
+  }
   _snwprintf_s(line, 160, _TRUNCATE, L"Pick it up again with:  lb show %lld", (long long)t->id);
   label(c, (Box){ g->drawer.x + pad, y, w, row }, line, false, muted, ALIGN_LEFT);
   y += row;
