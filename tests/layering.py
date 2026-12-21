@@ -17,6 +17,12 @@ OUTSIDE = {"assert.h", "intrin.h", "stdbool.h", "stddef.h", "stdint.h", "stdio.h
            "string.h", "wchar.h", "ghostty/vt.h",
            "ctype.h", "stdarg.h", "time.h", "../vendor/sqlite/sqlite3.h"} # SQLite is the one library the task log needs
 
+# The task log core is a library of its own (taskboard/): it may include only itself, libc and SQLite,
+# so another program can take it without taking the terminal.
+CORE = {"lb", "lb_live", "agents", "importer", "board"}
+CORE_OUTSIDE = {"ctype.h", "stdarg.h", "stdbool.h", "stddef.h", "stdint.h", "stdio.h", "stdlib.h", "string.h", "time.h",
+                "../vendor/sqlite/sqlite3.h"}
+
 INCLUDE = re.compile(r'^[ \t]*#[ \t]*include[ \t]+([<"])([^>"]+)[>"]', re.MULTILINE)
 
 
@@ -33,6 +39,10 @@ def problems():
                     yield f"{path.name}: its first comment does not say {word}"
         if name not in PURE:
             continue
+        if name in CORE:
+            for kind, what in INCLUDE.findall(text):
+                if what not in CORE_OUTSIDE and not (kind == '"' and what.removesuffix(".h") in CORE):
+                    yield f"{path.name} is task log core and includes {what}: the core takes only core files, libc and SQLite"
         for kind, what in INCLUDE.findall(text):
             if what in OUTSIDE:
                 continue
