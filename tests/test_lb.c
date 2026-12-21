@@ -862,7 +862,7 @@ static void test_polish(void) {
   /* follow-ups: named in the feed, grouped in triage, and they do not force a full re-read */
   CHECK(PERSON("changes") == LB_OK);
   char since[64]; snprintf(since, sizeof since, "%s", out);
-  long long now = 0; sscanf(since, "change %lld", &now);
+  long long now = 0; CHECK(sscanf(since, "change %lld", &now) == 1);
   char line[96];
   CHECK(PANE("1", HOST_A, 1, "add 'Look at the cache'") == LB_OK && PANE("1", HOST_A, 1, "add 'Rename the flag'") == LB_OK);
   snprintf(line, sizeof line, "changes --since %lld", now);
