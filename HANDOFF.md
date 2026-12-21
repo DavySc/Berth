@@ -35,6 +35,10 @@ Asked for: easy create/edit of a full task, ready tasks picked up automatically,
 4. DONE: `lb prune --older 90d [--yes]` (a person only, counts without --yes, at least 7 days, removes finished tasks with their findings, events and waits).
 Known gaps from the review: `--open` can overwrite a change made meanwhile (no check of `updated`); an agent with no claimed task has no follow-up limit.
 
+## Improvement proposals from Davy (2026-12-21), built
+- PR A (lb): `lb start N` prints the short read and marks it read (`lb run`/`lb do` keep the one-line answer); the follow-up event is named in the changes feed (`#1 follow-up #4 added`; it does not force a full re-read); `lb next` says why it is empty (waiting on which tasks, how many ideas); `lb triage` groups what agents proposed under their parent.
+- PR B (board): see below once merged.
+
 ## Open work
 - No open PRs from this thread. Windows thread: owns real-machine testing (`build.bat check`).
 
