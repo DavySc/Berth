@@ -28,10 +28,13 @@ static int collect(sqlite3_stmt *st, BoardTask *out, int at, int cap) {
     snprintf(t->result, sizeof t->result, "%s", (const char *)sqlite3_column_text(st, 11));
     for (char *c = t->result; *c; c++)
       if ((unsigned char)*c < 0x20) *c = ' '; /* one line */
-    size_t rn = strlen(t->result);
-    while (rn && ((unsigned char)t->result[rn - 1] & 0xC0) == 0x80) rn--; /* a cut character is dropped */
-    if (rn && (unsigned char)t->result[rn - 1] >= 0xC0) rn--;
-    if (strlen(t->result) >= 160) t->result[rn] = 0;
+    size_t rn = strlen(t->result), lead = rn; /* a cut character is dropped, a whole one stays */
+    while (lead && ((unsigned char)t->result[lead - 1] & 0xC0) == 0x80) lead--;
+    if (lead) {
+      unsigned char c0 = (unsigned char)t->result[lead - 1];
+      size_t need = c0 >= 0xF0 ? 4 : c0 >= 0xE0 ? 3 : c0 >= 0xC0 ? 2 : 1;
+      if (need > rn - (lead - 1)) t->result[lead - 1] = 0;
+    }
   }
   return at;
 }
