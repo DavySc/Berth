@@ -65,6 +65,10 @@ static int64_t pending_id;
 static int pending_pane; /* the claim the question was about */
 static wchar_t note[160];
 
+static HANDLE ed_proc, ed_out; /* `lb edit N --open` / `lb add --open`: an editor can stay open for hours, so it is not the lb above, which gives way after seconds */
+static ULONGLONG ed_started;
+static char ed_text[256];
+static DWORD ed_len;
 static HANDLE lb_proc, lb_out;
 static ULONGLONG lb_started, lb_limit = 10000; /* ms: a move is quick, an import waits for gh or az */
 static char lb_text[256]; /* what it has said so far */
@@ -145,6 +149,30 @@ static bool run_lb(const wchar_t *args, bool wait, ULONGLONG limit_ms) {
   } else {
     CloseHandle(pi.hProcess);
   }
+  return true;
+}
+
+/* The document in the person's editor (lb waits for it, then applies it); the board stays usable. Its first line comes back through tasks_tick. */
+static bool run_editor(const wchar_t *args) {
+  if (ed_proc) { app_toast(L"An editor is already open for a task"); return false; }
+  wchar_t exe[MAX_PATH + 16], cmd[MAX_PATH + 200];
+  if (!lb_path(exe, MAX_PATH + 16) || _snwprintf_s(cmd, _countof(cmd), _TRUNCATE, L"\"%ls\" %ls", exe, args) < 0) return false;
+  SECURITY_ATTRIBUTES sa = { sizeof sa, NULL, TRUE };
+  HANDLE rd = NULL, wr = NULL;
+  if (!CreatePipe(&rd, &wr, &sa, 0)) return false;
+  SetHandleInformation(rd, HANDLE_FLAG_INHERIT, 0);
+  STARTUPINFOW si = { .cb = sizeof si, .dwFlags = STARTF_USESTDHANDLES, .hStdOutput = wr, .hStdError = wr, .hStdInput = INVALID_HANDLE_VALUE };
+  wchar_t *env = person_env();
+  PROCESS_INFORMATION pi;
+  bool ok = CreateProcessW(NULL, cmd, NULL, NULL, TRUE, CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT, env, NULL, &si, &pi) != 0;
+  free(env);
+  CloseHandle(wr);
+  if (!ok) { CloseHandle(rd); return false; }
+  CloseHandle(pi.hThread);
+  ed_proc = pi.hProcess;
+  ed_out = rd;
+  ed_started = GetTickCount64();
+  ed_len = 0;
   return true;
 }
 
@@ -503,6 +531,14 @@ bool tasks_key(const KeyPress *k) {
       try_move(cols.col[sel_col].idx[sel_k], COL_CAN);
     } else if (t && (k->text[0] == L'p' || k->text[0] == L'P')) {
       try_move(cols.col[sel_col].idx[sel_k], COL_IDEAS);
+    } else if (t && (k->text[0] == L'e' || k->text[0] == L'E')) {
+      wchar_t args[64];
+      _snwprintf_s(args, _countof(args), _TRUNCATE, L"edit %lld --open", (long long)t->id);
+      if (run_editor(args)) app_toast(L"Edit #%lld in your editor; save and close it to apply", (long long)t->id);
+      else if (!ed_proc) app_toast(L"Could not start lb.exe. Is it next to berth.exe?");
+    } else if (shift && (k->text[0] == L'n' || k->text[0] == L'N')) {
+      if (run_editor(L"add --open")) app_toast(L"Write the new task in your editor; save and close it to add it");
+      else if (!ed_proc) app_toast(L"Could not start lb.exe. Is it next to berth.exe?");
     } else if (k->text[0] == L'n' || k->text[0] == L'N') {
       adding = true;
       ntitle = 0;
@@ -672,6 +708,34 @@ bool tasks_tick(void) {
     if (lb_len >= sizeof lb_text - 1 && lb_out) { /* the rest is of no use: stop reading, let it finish */
       CloseHandle(lb_out);
       lb_out = NULL;
+    }
+  }
+  if (ed_proc) {
+    DWORD avail = 0;
+    while (ed_out && ed_len < sizeof ed_text - 1 && PeekNamedPipe(ed_out, NULL, 0, NULL, &avail, NULL) && avail) {
+      DWORD got = 0;
+      if (!ReadFile(ed_out, ed_text + ed_len, (DWORD)(sizeof ed_text - 1 - ed_len), &got, NULL) || !got) break;
+      ed_len += got;
+    }
+    if (ed_len >= sizeof ed_text - 1 && ed_out) { CloseHandle(ed_out); ed_out = NULL; }
+    if (GetTickCount64() - ed_started > 5 * 60 * 60 * 1000ull) TerminateProcess(ed_proc, 1);
+    if (WaitForSingleObject(ed_proc, 0) == WAIT_OBJECT_0) {
+      DWORD code = 0;
+      GetExitCodeProcess(ed_proc, &code);
+      char out[256];
+      memcpy(out, ed_text, ed_len);
+      out[ed_len] = 0;
+      char *nl = strpbrk(out, "\r\n");
+      if (nl) *nl = 0;
+      CloseHandle(ed_proc);
+      if (ed_out) CloseHandle(ed_out);
+      ed_proc = ed_out = NULL;
+      wchar_t w[256];
+      MultiByteToWideChar(CP_UTF8, 0, out, -1, w, 256);
+      if (code) app_toast(L"%ls", w[0] ? w : L"The task was not saved (lb said nothing)");
+      else if (w[0]) app_toast(L"%ls", w);
+      if (open) reload();
+      redraw = true;
     }
   }
   if (lb_proc && GetTickCount64() - lb_started > lb_limit) TerminateProcess(lb_proc, 1); /* hung: the next tick reaps it */
