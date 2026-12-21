@@ -27,6 +27,14 @@ Steps in order (each is one PR; read design/tasks.md first). Items 6-9 are writt
 10. Host adapter: identity, liveness, status behind one interface in `lb.c`/`lb_main.c` (today `berthctl ls --json`, OSC 7501, BERTH_* env). Then standalone (design/standalone-proposal.md sections 11 and 19): web board on `lb`, generic host, packaging, cross-OS CI.
 NEXT STEPS: (a) the morning check below, fix what it finds; (b) the command menu: every board/lb action listed and runnable in one searchable list (`palette.c`, `boardwin.c`; reuse `board_op_args`, `run_args`); (c) item 10, the host adapter, which needs no window.
 
+## Refine, follow-ups, auto pickup (Davy, 2026-12-21)
+Asked for: easy create/edit of a full task, ready tasks picked up automatically, agents creating follow-up tasks, `lb prune`.
+1. DONE (this PR): task document (`lb add/edit --from FILE|- | --open`, fields title/status/prio/agent/dir/checks/after/brief/accept, log version 6 with agent, dir, parent, unvetted). Agent-made tasks are ideas linked to their parent (max 5 per task, same title refused); only a person readies or reopens; `lb do` tasks come back as ideas if released. `dir` is stored; the board's start (step 3) will open the tab there.
+2. TODO: board keys E (edit the card in the document) and Shift+N (new task in the document): run `lb edit N --open` / `lb add --open` with a long limit (the editor can stay open for hours).
+3. TODO: auto pickup: a setting (off by default), N agents at once, pure picker in boardcols.c (ready, unblocked, unclaimed, not tried this run), start in a new tab in the task's dir with the task's agent, each task tried once.
+4. TODO: `lb prune --older 90d` (manual, done tasks only, with a dry run); Davy said yes.
+Known gaps from the review: `--open` can overwrite a change made meanwhile (no check of `updated`); an agent with no claimed task has no follow-up limit.
+
 ## Open work
 - No open PRs from this thread. Windows thread: owns real-machine testing (`build.bat check`).
 

@@ -123,6 +123,18 @@ static void test_run(void) {
   CHECK(lbx("test-agents.txt", "run", true, launch) == LB_USAGE);
   CHECK(lbx("test-agents.txt", "run 2", false, launch) == LB_FAILED && nlaunched == -1); /* not in a pane */
   lbx("test-agents.txt", "release", true, NULL);
+  /* a task that names its agent starts that one; --agent still wins; a name that is not in the file says so */
+  lbx(NULL, "edit 2 --agent claude", false, NULL);
+  nlaunched = -1;
+  CHECK(lbx("test-agents.txt", "run 2", true, launch) == LB_OK && nlaunched > 0 && !strcmp(launched[0], "claude"));
+  lbx("test-agents.txt", "release", true, NULL);
+  lbx(NULL, "edit 2 --agent ghost", false, NULL);
+  nlaunched = -1;
+  CHECK(lbx("test-agents.txt", "run 2", true, launch) == LB_OK && nlaunched > 0); /* a name no longer in the file: the default */
+  lbx("test-agents.txt", "release", true, NULL);
+  CHECK(lbx("test-agents.txt", "run 2 --agent ghost", true, launch) == LB_USAGE && strstr(err, "ghost")); /* but asked for by name: an error */
+  lbx(NULL, "edit 2 --agent claude", false, NULL);
+  lbx("test-agents.txt", "release", true, NULL);
   CHECK(lbx("test-agents.txt", "run 2 --agent claude", true, NULL) == LB_FAILED && strstr(err, "cannot start")); /* no launcher */
   /* an agent that cannot be started (not on the PATH) claims nothing */
   LbEnv e2 = { .db = db, .agents = "test-agents.txt", .launch = launch, .prepare = refuse_prepare };

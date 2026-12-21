@@ -371,6 +371,54 @@ static int run_quiet_here(void *ctx, const char *const *argv, int argc, char *ou
   return code;
 }
 
+/* `lb add --open`, `lb edit N --open`: the document in the person's editor ($VISUAL, $EDITOR, else Notepad), waited for. The
+ * file is theirs for a moment in the temp folder and is deleted after. */
+static int edit_doc_here(void *ctx, const char *start, char *out, size_t cap) {
+  (void)ctx;
+  wchar_t dir[MAX_PATH], path[MAX_PATH + 40];
+  DWORD n = GetTempPathW(MAX_PATH, dir);
+  if (!n || n >= MAX_PATH) return -1;
+  _snwprintf_s(path, _countof(path), _TRUNCATE, L"%lsberth-task-%lu.md", dir, GetCurrentProcessId());
+  HANDLE f = CreateFileW(path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+  if (f == INVALID_HANDLE_VALUE) return -1;
+  DWORD wrote = 0;
+  BOOL ok = WriteFile(f, start, (DWORD)strlen(start), &wrote, NULL);
+  CloseHandle(f);
+  if (!ok) { DeleteFileW(path); return -1; }
+  wchar_t editor[512] = L"";
+  n = GetEnvironmentVariableW(L"VISUAL", editor, _countof(editor));
+  if (!n || n >= _countof(editor)) n = GetEnvironmentVariableW(L"EDITOR", editor, _countof(editor));
+  if (!n || n >= _countof(editor)) wcscpy_s(editor, _countof(editor), L"notepad.exe");
+  /* cmd.exe runs it, so `code --wait` (a .cmd) and `"C:\Program Files\...\editor.exe" -w` work as typed in the variable */
+  wchar_t sys[MAX_PATH], exe[MAX_PATH + 16], cmd[1500];
+  n = GetSystemDirectoryW(sys, MAX_PATH);
+  if (!n || n >= MAX_PATH) { DeleteFileW(path); return -1; }
+  _snwprintf_s(exe, _countof(exe), _TRUNCATE, L"%ls\\cmd.exe", sys);
+  _snwprintf_s(cmd, _countof(cmd), _TRUNCATE, L"cmd.exe /d /s /c \"%ls \"%ls\"\"", editor, path);
+  STARTUPINFOW si = { .cb = sizeof si };
+  PROCESS_INFORMATION pi;
+  int rc = -1;
+  if (CreateProcessW(exe, cmd, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi)) {
+    CloseHandle(pi.hThread);
+    if (WaitForSingleObject(pi.hProcess, 4 * 60 * 60 * 1000) == WAIT_OBJECT_0) rc = 0;
+    CloseHandle(pi.hProcess);
+  }
+  if (rc == 0) {
+    f = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    DWORD got = 0, more = 0;
+    char extra;
+    if (f == INVALID_HANDLE_VALUE || !ReadFile(f, out, (DWORD)(cap - 1), &got, NULL)) rc = -1;
+    else if (got == cap - 1 && ReadFile(f, &extra, 1, &more, NULL) && more) rc = -1; /* bigger than a task can be: not cut and then applied */
+    else {
+      out[got] = 0;
+      if (got >= 3 && !memcmp(out, "\xEF\xBB\xBF", 3)) memmove(out, out + 3, got - 2); /* a BOM: Notepad's old way */
+    }
+    if (f != INVALID_HANDLE_VALUE) CloseHandle(f);
+  }
+  DeleteFileW(path);
+  return rc;
+}
+
 /* A check runs where lb was run, in the pane's folder, with the pane's environment. */
 static int run_check_here(void *ctx, const char *const *argv, int argc, char *out, size_t cap, unsigned timeout_s) {
   (void)ctx;
@@ -390,6 +438,7 @@ int wmain(int argc, wchar_t **wargv) {
   }
   SetConsoleOutputCP(CP_UTF8);
   setlocale(LC_ALL, ".UTF8"); /* the narrow CRT (fopen of a profile path with an accent) reads UTF-8 */
+  (void)_setmode(_fileno(stdin), _O_BINARY); /* `lb add --from -`: a 0x1A byte is not the end of the text */
   (void)_setmode(_fileno(stdout), _O_BINARY); /* a line ends in \n, not \r\n: agents in WSL read it */
   (void)_setmode(_fileno(stderr), _O_BINARY);
   char db[1024];
@@ -426,7 +475,7 @@ int wmain(int argc, wchar_t **wargv) {
     if (cut && (size_t)(cut - hooks) + 12 < sizeof hooks) strcpy(cut + 1, "hooks.txt");
     else hooks[0] = 0;
   }
-  LbEnv env = { .db = db, .live = ask_berth, .emit = emit_to_pane, .agents = agents[0] ? agents : NULL, .launch = launch_agent, .prepare = prepare_agent, .fetch = fetch_remote, .run_check = run_check_here, .run_quiet = run_quiet_here, .checks = checks[0] ? checks : NULL, .hooks = hooks[0] ? hooks : NULL };
+  LbEnv env = { .db = db, .live = ask_berth, .emit = emit_to_pane, .agents = agents[0] ? agents : NULL, .launch = launch_agent, .prepare = prepare_agent, .fetch = fetch_remote, .run_check = run_check_here, .run_quiet = run_quiet_here, .edit_doc = edit_doc_here, .checks = checks[0] ? checks : NULL, .hooks = hooks[0] ? hooks : NULL };
   env_text(L"" ENV_HOST, env.who_host, sizeof env.who_host);
   env_text(L"" ENV_SESSION, env.who_session, sizeof env.who_session);
   char pane[16];

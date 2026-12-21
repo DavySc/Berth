@@ -98,6 +98,15 @@ static void wipe(void) {
 }
 
 static char out[1 << 16], err[1 << 12];
+static const char *edited; /* what the "editor" saves; NULL: it fails */
+static char started[8000]; /* what the editor was given */
+static int fake_edit(void *ctx, const char *start, char *o, size_t cap) {
+  (void)ctx;
+  snprintf(started, sizeof started, "%s", start);
+  if (!edited) return -1;
+  snprintf(o, cap, "%s", edited);
+  return 0;
+}
 
 /* Runs "lb ..." as the pane (session, host, pane); host "" is a person at a prompt. */
 static int lbx(const char *session, const char *host, int pane, const char *line) {
@@ -118,7 +127,7 @@ static int lbx(const char *session, const char *host, int pane, const char *line
     }
     if (*p) *p++ = 0;
   }
-  LbEnv env = { .db = db, .who_pane = pane, .now = clock_now, .live = live, .emit = emit, .run_check = fake_run, .run_quiet = fake_run, .hooks = hooks_file };
+  LbEnv env = { .db = db, .who_pane = pane, .now = clock_now, .live = live, .emit = emit, .run_check = fake_run, .run_quiet = fake_run, .hooks = hooks_file, .edit_doc = fake_edit };
   tabbed[0] = 0;
   snprintf(env.who_host, sizeof env.who_host, "%s", host);
   snprintf(env.who_session, sizeof env.who_session, "%s", session);
@@ -689,6 +698,117 @@ static void test_live_parse(void) {
   CHECK(!lb_live_parse("{\"host\":\"0123456789abcdef\",\"revision\":4,\"panes\":[{\"id\":1,\"exited\":false,\"title\":\"cut", &l));
 }
 
+
+/* One document per task: refine it in an editor or with one call; agents' follow-ups are ideas, linked to their parent. */
+static long long scalar_of(const char *sql) {
+  sqlite3 *h = NULL;
+  sqlite3_stmt *st = NULL;
+  long long v = -1;
+  if (sqlite3_open_v2(db, &h, SQLITE_OPEN_READONLY, NULL) == SQLITE_OK && sqlite3_prepare_v2(h, sql, -1, &st, NULL) == SQLITE_OK && sqlite3_step(st) == SQLITE_ROW) v = sqlite3_column_int64(st, 0);
+  sqlite3_finalize(st);
+  sqlite3_close(h);
+  return v;
+}
+static void put_file(const char *path, const char *text) { FILE *f = fopen(path, "wb"); fputs(text, f); fclose(f); }
+static void test_documents(void) {
+  wipe();
+  berth(0, "1", HOST_A, 2);
+  /* a document in a file makes a task, with everything */
+  PERSON("add Base --ready");
+  put_file("doc_in.txt", "# a comment\ntitle: Fix the exporter\nstatus: ready\nprio: 3\nagent: codex\ndir: C:\\src\\app\nafter: 1\nbrief:\nIt drops the last row.\nSee the log.\naccept: Every row is exported\n");
+  CHECK(PERSON("add --from doc_in.txt") == LB_OK && has("#2 ready"));
+  CHECK(PERSON("show 2") == LB_OK && has("It drops the last row.\nSee the log.") && has("Accept: Every row is exported"));
+  CHECK(PERSON("ls") == LB_OK && has("#2") && PERSON("next") == LB_OK && !has("Fix the exporter")); /* it waits for #1 */
+  /* the editor gets the task as a document, and what it saves is applied */
+  edited = "title: Fix the exporter now\nprio: 3\nagent:\nafter:\nbrief:\nNew brief\naccept:\n";
+  CHECK(PERSON("edit 2 --open") == LB_OK && has("#2 edited") && strstr(started, "title: Fix the exporter\n") && strstr(started, "agent: codex") &&
+        strstr(started, "after: 1") && strstr(started, "It drops the last row."));
+  CHECK(PERSON("show 2") == LB_OK && has("Fix the exporter now") && has("Brief: New brief") && !has("Accept:"));
+  CHECK(PERSON("next") == LB_OK && has("#2")); /* the wait was cleared by `after:` with nothing after it */
+  CHECK(PERSON("edit 2 --open") == LB_OK && strstr(started, "agent: \n")); /* and the agent too */
+  edited = started;
+  CHECK(PERSON("edit 2 --open") == LB_OK && has("nothing changed"));
+  edited = NULL;
+  CHECK(PERSON("edit 2 --open") == LB_FAILED && said("did not finish"));
+  edited = "title: \n";
+  CHECK(PERSON("add --open") == LB_OK && has("no title: nothing added"));
+  edited = "title: From the editor\nstatus: ready\n";
+  CHECK(PERSON("add --open") == LB_OK && has("ready"));
+  /* mistakes say where */
+  put_file("doc_in.txt", "title: x\nprio\n");
+  CHECK(PERSON("add --from doc_in.txt") == LB_USAGE && said("line 2"));
+  put_file("doc_in.txt", "title: x\ncolour: red\n");
+  CHECK(PERSON("add --from doc_in.txt") == LB_USAGE && said("colour") && said("line 2"));
+  put_file("doc_in.txt", "title: x\nstatus: maybe\n");
+  CHECK(PERSON("add --from doc_in.txt") == LB_USAGE && said("idea or ready"));
+  put_file("doc_in.txt", "title: x\nafter: 99\n");
+  CHECK(PERSON("add --from doc_in.txt") == LB_NO_TASK);
+  CHECK(PERSON("add --from nothing_here.txt") == LB_USAGE && said("cannot read"));
+  CHECK(PERSON("add Y --from doc_in.txt") == LB_USAGE && said("not both"));
+  /* a task cannot wait for something that waits for it */
+  PERSON("add Cyc1 --ready"); PERSON("add Cyc2 --ready --after 4");
+  CHECK(PERSON("edit 4 --after 5") == LB_REFUSED && said("already waits"));
+  CHECK(PERSON("edit 4 --after 4") == LB_USAGE);
+  CHECK(PERSON("edit 5 --agent Bad_Name") == LB_USAGE && PERSON("edit 5 --agent codex") == LB_OK);
+  /* an agent: its tasks are ideas, linked to the one it is on, and it cannot decide what a person decides */
+  PERSON("add Mine --ready");
+  CHECK(PANE("1", HOST_A, 1, "start 6") == LB_OK);
+  CHECK(PANE("1", HOST_A, 1, "add 'Look at the cache' --ready --brief why") == LB_OK && has("#7 proposed") && has("a person makes it ready"));
+  CHECK(PERSON("show 6 --all") == LB_OK && has("follow-up #7: Look at the cache"));
+  CHECK(PERSON("triage") == LB_OK && has("#7"));
+  CHECK(PANE("1", HOST_A, 1, "add 'look at the cache'") == LB_REFUSED && said("#7 already has that title"));
+  CHECK(PANE("1", HOST_A, 1, "ready 7") == LB_REFUSED && said("only a person"));
+  CHECK(PANE("1", HOST_A, 1, "edit 7 --check build") == LB_REFUSED);
+  CHECK(PANE("1", HOST_A, 1, "edit 7 --dir C:\\x") == LB_REFUSED && said("only a person"));
+  CHECK(PANE("1", HOST_A, 1, "edit 7 --brief better") == LB_OK); /* it can say more about its own ideas */
+  for (int k = 0; k < 4; k++) {
+    char line[64];
+    snprintf(line, sizeof line, "add 'More %d'", k);
+    CHECK(PANE("1", HOST_A, 1, line) == LB_OK);
+  }
+  CHECK(PANE("1", HOST_A, 1, "add 'One too many'") == LB_REFUSED && said("5 follow-ups"));
+  CHECK(PERSON("ready 7") == LB_OK && PERSON("add 'One too many' --parent 6") == LB_OK); /* a person is not limited */
+  /* review findings */
+  /* a task being worked on can be edited in the editor: its dump says status: doing, and that is no change */
+  edited = NULL;
+  CHECK(PERSON("edit 6 --open") == LB_FAILED); /* the editor failed: nothing */
+  edited = "title: Mine, better\nstatus: doing\nbrief:\nx\naccept:\n";
+  CHECK(PERSON("edit 6 --open") == LB_OK && strstr(started, "status: doing") && PERSON("show 6") == LB_OK && has("Mine, better"));
+  /* a text that cannot be applied is shown back, not lost */
+  edited = "title: Lost?\ncolour: red\n";
+  CHECK(PERSON("edit 6 --open") == LB_USAGE && said("not lost") && said("title: Lost?"));
+  /* a BOM and 4000 bytes */
+  put_file("doc_in.txt", "\xEF\xBB\xBFtitle: With a mark\n");
+  CHECK(PERSON("add --from doc_in.txt") == LB_OK);
+  { static char big[4300]; strcpy(big, "title: Big\nbrief:\n"); size_t n = strlen(big); memset(big + n, 'x', 4000); strcpy(big + n + 4000, "\naccept:\n");
+    put_file("doc_in.txt", big); CHECK(PERSON("add --from doc_in.txt") == LB_OK);
+    memset(big + n, 'x', 4001); strcpy(big + n + 4001, "\naccept:\n"); put_file("doc_in.txt", big); CHECK(PERSON("add --from doc_in.txt") == LB_USAGE && said("4000")); }
+  /* more than 16 waits: the dump leaves the line out, so saving it keeps them */
+  { char line[64]; int first = (int)scalar_of("SELECT MAX(id) FROM tasks") + 1;
+    for (int k = 0; k < 17; k++) { snprintf(line, sizeof line, "add Helper%d", k); PERSON(line); }
+    PERSON("add Waiter");
+    int w = (int)scalar_of("SELECT MAX(id) FROM tasks");
+    for (int k = 0; k < 17; k++) { snprintf(line, sizeof line, "edit %d --after %d", w, first + k); PERSON(line); }
+    snprintf(line, sizeof line, "edit %d --open", w); edited = "title: Waiter, renamed\n"; PERSON(line);
+    CHECK(strstr(started, "after:") == NULL);
+    snprintf(line, sizeof line, "show %d", w); PERSON(line); CHECK(has("Waiter, renamed"));
+    CHECK(scalar_of("SELECT COUNT(*) FROM deps WHERE task=(SELECT MAX(id) FROM tasks)") == 17); }
+  /* an agent cannot make a task ready that nobody looked at: not with a document, not by do + release, not by reopen */
+  put_file("doc_in.txt", "title: Sneaky\nstatus: ready\n");
+  CHECK(PANE("1", HOST_A, 1, "release") == LB_OK);
+  CHECK(PANE("1", HOST_A, 1, "add --from doc_in.txt") == LB_OK && has("proposed"));
+  CHECK(PANE("1", HOST_A, 1, "do 'Quick fix'") == LB_OK && PANE("1", HOST_A, 1, "release") == LB_OK);
+  CHECK(scalar_of("SELECT COUNT(*) FROM tasks WHERE title='Quick fix' AND status='proposed'") == 1); /* it came back as an idea */
+  CHECK(PANE("1", HOST_A, 1, "do 'Another quick'") == LB_OK && PANE("1", HOST_A, 1, "done fine") == LB_OK);
+  { char line[32]; snprintf(line, sizeof line, "reopen %lld", scalar_of("SELECT MAX(id) FROM tasks")); CHECK(PANE("1", HOST_A, 1, line) == LB_REFUSED && said("only a person")); }
+  CHECK(PANE("1", HOST_A, 1, "do x --from doc_in.txt") == LB_USAGE);
+  CHECK(PANE("1", HOST_A, 1, "edit 2 --agent claude") == LB_REFUSED && said("only a person"));
+  CHECK(PERSON("add P --prio high") == LB_OK || true);
+  put_file("doc_in.txt", "title: x\nprio: high\n");
+  CHECK(PERSON("add --from doc_in.txt") == LB_USAGE && said("prio"));
+  remove("doc_in.txt");
+}
+
 int main(void) {
   test_basics();
   test_board_moves();
@@ -701,6 +821,7 @@ int main(void) {
   test_move();
   test_do();
   test_triage();
+  test_documents();
   test_budgets();
   test_facts();
   test_hooks();

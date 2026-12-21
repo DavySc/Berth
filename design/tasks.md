@@ -186,3 +186,11 @@ lift, `lb move` on drop) is the next step in `boardwin.c`/`frame.c`.
 - `berthctl status` for Claude Code on native Windows.
 
 Limits and caveats: a task names at most 12 checks. `LB_CHECKS` and `LB_AGENTS` are ignored inside a Berth pane, so an agent cannot point `lb` at a different file. A check may run up to 30 minutes, but an agent's own tool call often times out sooner; then nothing is recorded and the agent should run `lb check` again, or a person can run it. Checks run in the folder `lb` was started from.
+
+## One document per task, follow-ups
+
+A task is one text document: `title`, `status` (idea or ready), `prio`, `agent`, `dir`, `checks`, `after`, `brief`, `accept`. A key that is not there stays as it is, a key with nothing after it clears the field. `lb edit N --open` and `lb add --open` put it in `%VISUAL%`, `%EDITOR%` or Notepad and apply what is saved; `lb add --from FILE|-` and `lb edit N --from FILE|-` take it from a file or a pipe, so an agent can write a whole task in one call. Flags (`--brief`, `--agent`, `--dir`, `--after`, ...) end in the same code (`save_doc` in lb.c), so there is one set of rules. Log version 6 adds `agent`, `dir` and `parent`.
+
+- `agent` is a name from agents.txt; `lb run N` uses it when no `--agent` is given. `dir` is where the agent's tab opens (only a person sets it, like checks).
+- `after` in a document replaces the list; `--after M` adds one. A task cannot wait for itself or for something that waits for it.
+- Follow-ups: an agent's `lb add` is always an idea, linked to the task its pane has claimed (`parent`), with a finding "follow-up #N: title" on the parent. It is new (unseen) until a person looks. The same open title is refused, at most 5 per task. Only a person makes a task ready (`lb ready`, `status: ready`); `lb do` is the exception, since that task is the pane's own.

@@ -63,6 +63,7 @@ typedef struct {
   int (*fetch)(void *ctx, const char *const *argv, int argc, char *out, size_t cap); /* runs gh or az, gives what it printed (cut to cap); its exit code, <0 if it could not start; NULL: `lb import` cannot */
   int (*prepare)(void *ctx, const char *const *argv, int argc); /* before the claim: can this be started? <0: no, and it said why; NULL: skip */
   int (*launch)(void *ctx, const char *const *argv, int argc); /* runs the agent here, waits, gives its exit code; NULL: `lb run` cannot */
+  int (*edit_doc)(void *ctx, const char *start, char *out, size_t cap); /* a person edits the text in their editor, waits, gives what is saved; <0: it did not finish; NULL: `--open` cannot */
   void *ctx;
 } LbEnv;
 
