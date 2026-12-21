@@ -32,7 +32,7 @@ Asked for: easy create/edit of a full task, ready tasks picked up automatically,
 1. DONE (this PR): task document (`lb add/edit --from FILE|- | --open`, fields title/status/prio/agent/dir/checks/after/brief/accept, log version 6 with agent, dir, parent, unvetted). Agent-made tasks are ideas linked to their parent (max 5 per task, same title refused); only a person readies or reopens; `lb do` tasks come back as ideas if released. `dir` is stored; the board's start (step 3) will open the tab there.
 2. TODO: board keys E (edit the card in the document) and Shift+N (new task in the document): run `lb edit N --open` / `lb add --open` with a long limit (the editor can stay open for hours).
 3. TODO: auto pickup: a setting (off by default), N agents at once, pure picker in boardcols.c (ready, unblocked, unclaimed, not tried this run), start in a new tab in the task's dir with the task's agent, each task tried once.
-4. TODO: `lb prune --older 90d` (manual, done tasks only, with a dry run); Davy said yes.
+4. DONE: `lb prune --older 90d [--yes]` (a person only, counts without --yes, at least 7 days, removes finished tasks with their findings, events and waits).
 Known gaps from the review: `--open` can overwrite a change made meanwhile (no check of `updated`); an agent with no claimed task has no follow-up limit.
 
 ## Open work
