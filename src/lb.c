@@ -1162,6 +1162,55 @@ static int cmd_move(Run *r, int argc, const char *const *argv) {
 
 /* Triage: what was imported and nobody has looked at. `lb triage` lists, `lb triage N` or `--all` says it was looked at (making it
  * ready, proposing it or editing it does too). Nothing here changes a task's place. */
+/* lb prune --older 90d [--yes]: the log only grows, so a person can cut the finished tasks that are older than that, with their
+ * findings, waits and events. Without --yes it only says what it would remove. Open tasks are never touched. */
+static int cmd_prune(Run *r, int argc, const char *const *argv) {
+  const char *usage = "usage: lb prune --older 90d [--yes]   (d days, w weeks; a person runs it, and without --yes it only counts)";
+  int64_t days = 0;
+  bool yes = false;
+  for (int i = 0; i < argc; i++) {
+    if (!strcmp(argv[i], "--yes")) yes = true;
+    else if (!strcmp(argv[i], "--older") && i + 1 < argc && !days) {
+      char *end;
+      long v = strtol(argv[++i], &end, 10);
+      if (v <= 0 || v > 36500 || (*end && strcmp(end, "d") && strcmp(end, "w")) ) return fail(r, LB_USAGE, "%s", usage);
+      days = *end == 'w' ? v * 7 : v;
+    } else return fail(r, LB_USAGE, "%s", usage);
+  }
+  if (!days) return fail(r, LB_USAGE, "%s", usage);
+  if (days < 7) return fail(r, LB_USAGE, "prune: at least 7 days (a task finished this week is still news)");
+  if (!person_here(r)) return fail(r, LB_REFUSED, "only a person prunes the log");
+  if (!begin(r)) return busy(r);
+  int64_t cutoff = now_s(r) - days * 86400;
+  /* The set is fixed once, first: deleting the events would otherwise change when a task counts as finished. The newest task
+   * stays, so that a number is never given out twice (a follow-up's parent, a note, a commit message may still say it). */
+  bool ok = exec(r, "CREATE TEMP TABLE IF NOT EXISTS prune_ids(id INTEGER PRIMARY KEY)", "") && exec(r, "DELETE FROM temp.prune_ids", "") &&
+            exec(r, "INSERT INTO temp.prune_ids SELECT t.id FROM tasks t WHERE t.status='done' AND t.id < (SELECT MAX(id) FROM tasks)"
+                    " AND COALESCE((SELECT MAX(e.at) FROM events e WHERE e.task=t.id AND e.kind='done'), t.updated) < ?", "i", cutoff);
+  int64_t n = ok ? scalar(r, "SELECT COUNT(*) FROM temp.prune_ids", "") : -1;
+  int64_t findings = ok ? scalar(r, "SELECT COUNT(*) FROM findings WHERE task IN (SELECT id FROM temp.prune_ids)", "") : -1;
+  if (n < 0 || findings < 0) ok = false;
+  if (ok && yes && n > 0) {
+    static const char *const sql[] = {
+      "DELETE FROM findings WHERE task IN (SELECT id FROM temp.prune_ids)", "DELETE FROM events WHERE task IN (SELECT id FROM temp.prune_ids)",
+      "DELETE FROM deps WHERE task IN (SELECT id FROM temp.prune_ids) OR blocker IN (SELECT id FROM temp.prune_ids)",
+      "DELETE FROM reads WHERE task IN (SELECT id FROM temp.prune_ids)", "UPDATE tasks SET parent=0 WHERE parent IN (SELECT id FROM temp.prune_ids)",
+      "DELETE FROM tasks WHERE id IN (SELECT id FROM temp.prune_ids)" };
+    for (size_t k = 0; ok && k < sizeof sql / sizeof sql[0]; k++) ok = exec(r, sql[k], "");
+  }
+  if (ok) exec(r, "DROP TABLE IF EXISTS temp.prune_ids", "");
+  if (!ok) {
+    int rc = fail(r, LB_FAILED, "the task log is busy or cannot be written: %s", sqlite3_errmsg(r->db)); /* said before the rollback wipes the message */
+    end_txn(r, false);
+    return rc;
+  }
+  end_txn(r, true);
+  if (!n) put(&r->out, "nothing finished more than %lld days ago\n", (long long)days);
+  else if (yes) put(&r->out, "removed %lld finished tasks and %lld findings older than %lld days\n", (long long)n, (long long)findings, (long long)days);
+  else put(&r->out, "would remove %lld finished tasks and %lld findings older than %lld days; add --yes to do it\n", (long long)n, (long long)findings, (long long)days);
+  return LB_OK;
+}
+
 static int cmd_triage(Run *r, int argc, const char *const *argv) {
   if (argc == 0) {
     sqlite3_stmt *st = prep(r, "SELECT id, title, COALESCE(source, '') FROM tasks WHERE seen=0 AND status<>'done' ORDER BY id LIMIT 30", "");
@@ -1727,6 +1776,7 @@ static const char help_text[] =
     "  lb run N [--agent NAME]        claim it and start the agent here (lb agents lists them)\n"
     "  lb ready N | lb propose N      move a task that nobody has claimed\n"
     "  lb reopen N                    a finished task comes back as ready\n"
+    "  lb prune --older 90d [--yes]   cut finished tasks older than that from the log (a person; without --yes it only counts)\n"
     "  lb triage [N | --all]          imported tasks nobody has looked at; N or --all marks them looked at\n"
     "  lb do TITLE                    a short task in one go: make it ready, claim it, start; end it with lb done\n"
     "  (hooks.txt beside the log runs your command at start, done and release: `done = notify.cmd {task}`)\n"
@@ -1773,6 +1823,7 @@ int lb_run(int argc, const char *const *argv, const LbEnv *env, FILE *out, FILE 
   else if (!strcmp(cmd, "move")) rc = cmd_move(&r, ac, av);
   else if (!strcmp(cmd, "do")) rc = cmd_do(&r, ac, av);
   else if (!strcmp(cmd, "triage")) rc = cmd_triage(&r, ac, av);
+  else if (!strcmp(cmd, "prune")) rc = cmd_prune(&r, ac, av);
   else if (!strcmp(cmd, "start")) rc = cmd_start(&r, ac, av);
   else if (!strcmp(cmd, "check")) rc = cmd_check(&r, ac, av);
   else if (!strcmp(cmd, "import")) rc = cmd_import(&r, ac, av);
