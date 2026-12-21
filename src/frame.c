@@ -975,6 +975,7 @@ static void board(Canvas *c, const BoardView *v) {
   }
 
   static const wchar_t *const names[COL_N] = { L"Ideas", L"Can start", L"Doing", L"Recently done" };
+  Box drop_line = { 0, 0, 0, 0 }; /* drawn last: the floating card would hide it */
   for (int col = 0; col < COL_N; col++) {
     const ColList *cl = &v->cols->col[col];
     bool target = v->dragging && v->drag_col == col;
@@ -1001,7 +1002,7 @@ static void board(Canvas *c, const BoardView *v) {
         Box last = board_card_box(g, col, at - 1, v->first[col]);
         y = last.y + last.h + g->gap / 2;
       }
-      if (y >= 0) fill(c, g->col[col].x + g->gap, y - scale(c, 1), g->col[col].w - 2 * g->gap, scale(c, 3), accent);
+      if (y >= 0) drop_line = (Box){ g->col[col].x + g->gap, y - scale(c, 1), g->col[col].w - 2 * g->gap, scale(c, 3) };
     }
     if (v->first[col] > 0) label(c, (Box){ g->col[col].x, g->col[col].y, g->col[col].w - scale(c, 12), g->head_h }, L"\x25B2", false, muted, ALIGN_RIGHT);
     if (v->first[col] + g->visible < cl->n)
@@ -1023,6 +1024,7 @@ static void board(Canvas *c, const BoardView *v) {
     }
     Box ghost = { v->drag_x - g->col[0].w / 2 + g->gap, v->drag_y - g->card_h / 2, g->col[0].w - 2 * g->gap, g->card_h };
     card(c, v, v->drag_task, ghost, true, true, surface);
+    if (drop_line.w) fill(c, drop_line.x, drop_line.y, drop_line.w, drop_line.h, accent);
   }
   const wchar_t *foot = v->note ? v->note
       : v->dragging ? (v->drag_why ? v->drag_why : v->drag_ok ? (v->drag_insert >= 0 ? L"Drop to put it here    Esc keeps it where it was" : L"Drop to move it    Esc keeps it where it was") : L"Esc keeps it where it was")
