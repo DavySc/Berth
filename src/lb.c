@@ -51,6 +51,7 @@ typedef struct {
   FILE *err;
   bool tokens; /* --tokens: say what the answer costs */
   int64_t added; /* the task cmd_add made last */
+  bool terse;  /* `lb run` and `lb do`: start says one line, the agent reads the task its own way */
   bool self;   /* `lb do`: the task is the pane's own, claimed at once, so it is not a follow-up */
   bool force;  /* --force: a person, not a pane, gives a claim back (the board's release) */
   bool no_check; /* --no-check: a person finishes a task without its checks */
@@ -810,7 +811,9 @@ static int save_doc_in(Run *r, TaskDoc *d, int64_t id) {
     char note[TITLE_MAX + 40];
     snprintf(note, sizeof note, "follow-up #%lld: %s", (long long)id, d->title);
     ok = exec(r, "INSERT INTO findings(task, at, text) VALUES(?,?,?)", "iis", parent, t, note);
-    if (ok) event(r, parent, "note", "");
+    char said[24];
+    snprintf(said, sizeof said, "#%lld added", (long long)id);
+    if (ok) event(r, parent, "follow-up", said); /* named in the feed: a surface polling `changes` needs no look-up */
   }
   if (ok) event(r, id, adding ? "added" : "edited", adding ? d->title : "");
   if (!ok) return busy(r);
@@ -960,7 +963,21 @@ static int cmd_ls(Run *r, int argc, const char *const *argv, bool only_next) {
   }
   sqlite3_finalize(st);
   if (more) put(&r->out, "... and %lld more (lb ls --limit 0 lists every open task, --all the finished ones too)\n", (long long)more);
-  if (!n) put(&r->out, only_next ? "nothing is ready to start\n" : "no tasks\n");
+  if (!n && only_next) { /* why: what waits, and for what; ideas wait for a person */
+    char why[200] = "";
+    size_t w = 0;
+    int64_t waiting = scalar(r, "SELECT COUNT(*) FROM tasks t WHERE t.status='ready' AND t.claim_host IS NULL AND " OPEN_BLOCKERS " > 0", "");
+    int64_t ideas = scalar(r, "SELECT COUNT(*) FROM tasks WHERE status='proposed'", "");
+    if (waiting > 0) {
+      w += (size_t)snprintf(why + w, sizeof why - w, "; %lld waiting on", (long long)waiting);
+      sqlite3_stmt *bs = prep(r, "SELECT DISTINCT b.id FROM deps d JOIN tasks t ON t.id=d.task JOIN tasks b ON b.id=d.blocker"
+                                 " WHERE t.status='ready' AND b.status<>'done' ORDER BY b.id LIMIT 3", "");
+      for (int k = 0; bs && sqlite3_step(bs) == SQLITE_ROW; k++) w += (size_t)snprintf(why + w, sizeof why - w, "%s #%lld", k ? "," : "", (long long)sqlite3_column_int64(bs, 0));
+      sqlite3_finalize(bs);
+    }
+    if (ideas > 0 && w + 40 < sizeof why) snprintf(why + w, sizeof why - w, "; %lld ideas for a person to decide", (long long)ideas);
+    put(&r->out, "nothing is ready to start%s\n", why);
+  } else if (!n) put(&r->out, "no tasks\n");
   return LB_OK;
 }
 
@@ -1001,7 +1018,7 @@ static int cmd_show(Run *r, int argc, const char *const *argv) {
       cur_sumfid = sqlite3_column_int64(cs, 1);
       /* Only findings and checkpoints are "just news". Anything else done to the task since (edited, taken over, finished,
        * reopened, released, ...) could change what the agent must do, so it gets the short read again. */
-      if (scalar(r, "SELECT COUNT(*) FROM events WHERE task=? AND id>? AND kind NOT IN('note','checkpoint','moved')", "ii", id, sqlite3_column_int64(cs, 2)) != 0) delta = false;
+      if (scalar(r, "SELECT COUNT(*) FROM events WHERE task=? AND id>? AND kind NOT IN('note','checkpoint','moved','follow-up')", "ii", id, sqlite3_column_int64(cs, 2)) != 0) delta = false;
     }
     sqlite3_finalize(cs);
   }
@@ -1223,12 +1240,17 @@ static int cmd_prune(Run *r, int argc, const char *const *argv) {
 
 static int cmd_triage(Run *r, int argc, const char *const *argv) {
   if (argc == 0) {
-    sqlite3_stmt *st = prep(r, "SELECT id, title, COALESCE(source, '') FROM tasks WHERE seen=0 AND status<>'done' ORDER BY id LIMIT 30", "");
+    /* what an agent proposed comes grouped under the task it came from, so it reads as one thread */
+    sqlite3_stmt *st = prep(r, "SELECT id, title, parent FROM tasks WHERE seen=0 AND status<>'done' ORDER BY parent, id LIMIT 30", "");
     int n = 0;
+    int64_t group = 0;
     while (st && sqlite3_step(st) == SQLITE_ROW) {
       char tmp[TITLE_MAX + 8];
+      int64_t parent = sqlite3_column_int64(st, 2);
       n++;
-      put(&r->out, "#%lld %s\n", (long long)sqlite3_column_int64(st, 0), clip((const char *)sqlite3_column_text(st, 1), TITLE_MAX, tmp, sizeof tmp));
+      if (parent && parent != group) put(&r->out, "follow-ups under #%lld:\n", (long long)parent);
+      group = parent;
+      put(&r->out, "%s#%lld %s\n", parent ? "  " : "", (long long)sqlite3_column_int64(st, 0), clip((const char *)sqlite3_column_text(st, 1), TITLE_MAX, tmp, sizeof tmp));
     }
     sqlite3_finalize(st);
     if (!n) put(&r->out, "nothing new to look at\n");
@@ -1261,6 +1283,7 @@ static int cmd_do(Run *r, int argc, const char *const *argv) {
     return fail(r, LB_REFUSED, "this pane is still on #%lld: `lb done` or `lb release` it first", (long long)busy_on);
   r->added = 0;
   r->self = true;
+  r->terse = true;
   int rc = cmd_add(r, n, args);
   r->self = false;
   if (rc != LB_OK || !r->added) return rc ? rc : LB_FAILED;
@@ -1377,7 +1400,13 @@ static int cmd_start(Run *r, int argc, const char *const *argv) {
     end_txn(r, true);
   }
   tell_tab(r, "working", "", id);
-  put(&r->out, "#%lld is yours. Brief and findings: lb show\n", (long long)id);
+  put(&r->out, "#%lld is yours.%s\n", (long long)id, r->terse ? " Brief and findings: lb show" : "");
+  if (!r->terse) { /* the short read comes with the claim: no second call, and it counts as read, so `lb show --new` has only news */
+    char num[24];
+    snprintf(num, sizeof num, "%lld", (long long)id);
+    const char *sa[2] = { num, "--new" }; /* the first --new read is the whole short read, and marks it read */
+    cmd_show(r, 2, sa);
+  }
   fire_hook(r, "start", id);
   return LB_OK;
 }
@@ -1651,6 +1680,7 @@ static int cmd_run(Run *r, int argc, const char *const *argv) {
   if (nw < 0) return fail(r, LB_FAILED, "agent %s: an argument is too long once {prompt} is in it", a->name);
   if (r->env->prepare && r->env->prepare(r->env->ctx, words, nw) < 0) return LB_FAILED; /* nothing is claimed */
   const char *sv[2] = { idarg, "--takeover" };
+  r->terse = true;
   rc = cmd_start(r, takeover ? 2 : 1, sv);
   if (rc) return rc;
   put(&r->out, "starting %s on #%lld\n", a->name, (long long)id);
@@ -1880,7 +1910,7 @@ const char *lb_skill_text(void) {
     "## Tasks (lb)\n"
     "Work comes from the shared task log. Run `lb.exe` (in WSL too; never open the database file yourself).\n"
     "- `lb next` shows what you may start. `lb start N` claims it for this pane; if it refuses, pick another.\n"
-    "- `lb show` reads your task: brief, criteria, summary, last findings. Read nothing else about it.\n"
+    "- `lb start N` already prints your task (brief, criteria, summary, last findings): no `lb show` needed. After /clear, `lb show` reads it again. Read nothing else about it.\n"
     "- Looking again in the same session: `lb show --new` prints only what you have not read. After /clear use plain `lb show`.\n"
     "- Learned something the next session needs? `lb note \"...\"`. Short, dated, one fact each.\n"
     "- Context getting long? `lb checkpoint \"what is done, what is next\"`, then /clear. `lb show` brings you back.\n"

@@ -523,8 +523,9 @@ static void test_new_and_changes(void) {
   PERSON("add Two --ready");
   PANE("1", HOST_A, 1, "start 1");
   PANE("1", HOST_A, 1, "note 'first'");
-  /* the first --new is the whole short read; it also marks what was read */
-  CHECK(PANE("1", HOST_A, 1, "show --new") == LB_OK && has("Brief: Do it") && has("first"));
+  /* start already gave the whole short read and marked it read: --new has the finding written since, and no brief */
+  CHECK(PANE("1", HOST_A, 1, "show --new") == LB_OK && has("first") && !has("Brief"));
+  CHECK(PANE("1", HOST_A, 1, "show") == LB_OK && has("Brief: Do it") && has("first")); /* plain show is still everything */
   CHECK(PANE("1", HOST_A, 1, "show --new") == LB_OK && has("Nothing new") && !has("Brief") && strlen(out) / 4 < 30);
   PANE("1", HOST_A, 1, "note 'second'");
   CHECK(PANE("1", HOST_A, 1, "show --new") == LB_OK && has("New findings (1)") && has("second") && !has("first") && !has("Brief"));
@@ -545,8 +546,7 @@ static void test_new_and_changes(void) {
   }
   CHECK(PANE("1", HOST_A, 1, "show --new") == LB_OK && has("last 5 of 30") && strlen(out) / 4 < 150);
   PANE("1", HOST_A, 1, "release");
-  PANE("1", HOST_A, 1, "start 1");
-  CHECK(PANE("1", HOST_A, 1, "show --new") == LB_OK && has("Brief: Do it"));
+  CHECK(PANE("1", HOST_A, 1, "start 1") == LB_OK && has("Brief: Do it")); /* a new claim reads everything again */
   PANE("1", HOST_A, 1, "done 'all fine'");
   CHECK(PANE("1", HOST_A, 2, "show 1 --new") == LB_OK && has("Result: all fine"));
 
@@ -847,6 +847,34 @@ static void test_prune(void) {
   CHECK(PERSON("add D") == LB_OK && has("#4 "));
 }
 
+/* Token polish: start brings the short read, the feed names follow-ups, `next` says why it is empty, triage groups by parent. */
+static void test_polish(void) {
+  wipe();
+  berth(0, "1", HOST_A, 2);
+  PERSON("add Base --ready --brief 'Do the base' --accept 'It is based'");
+  PERSON("add Later --after 1 --ready");
+  PERSON("add Idea");
+  CHECK(PANE("1", HOST_A, 1, "start 1") == LB_OK && has("#1 is yours.") && has("Brief: Do the base") && has("Accept: It is based") && !has("Brief and findings: lb show"));
+  CHECK(PANE("1", HOST_A, 1, "show --new") == LB_OK && !has("Brief:")); /* start counted as the read: only news follows */
+  PERSON("note 1 'first finding'");
+  CHECK(PANE("1", HOST_A, 1, "show --new") == LB_OK && has("first finding") && !has("Do the base"));
+  CHECK(PERSON("next") == LB_OK && has("nothing is ready to start; 1 waiting on #1; 1 ideas for a person to decide"));
+  /* follow-ups: named in the feed, grouped in triage, and they do not force a full re-read */
+  CHECK(PERSON("changes") == LB_OK);
+  char since[64]; snprintf(since, sizeof since, "%s", out);
+  long long now = 0; sscanf(since, "change %lld", &now);
+  char line[96];
+  CHECK(PANE("1", HOST_A, 1, "add 'Look at the cache'") == LB_OK && PANE("1", HOST_A, 1, "add 'Rename the flag'") == LB_OK);
+  snprintf(line, sizeof line, "changes --since %lld", now);
+  CHECK(PERSON(line) == LB_OK && has("#1 follow-up #4 added") && has("#1 follow-up #5 added"));
+  CHECK(PERSON("triage") == LB_OK && has("follow-ups under #1:\n  #4 Look at the cache\n  #5 Rename the flag"));
+  CHECK(PANE("1", HOST_A, 1, "show --new") == LB_OK && has("follow-up #4") && !has("Do the base"));
+  CHECK(PERSON("triage --all") == LB_OK && PERSON("triage") == LB_OK && has("nothing new"));
+  /* an empty log and a log without ready tasks still say their own thing */
+  wipe();
+  CHECK(PERSON("next") == LB_OK && has("nothing is ready to start") && !has("waiting"));
+}
+
 int main(void) {
   test_basics();
   test_board_moves();
@@ -861,6 +889,7 @@ int main(void) {
   test_triage();
   test_documents();
   test_prune();
+  test_polish();
   test_budgets();
   test_facts();
   test_hooks();
