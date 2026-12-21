@@ -51,6 +51,7 @@ typedef struct {
   FILE *err;
   bool tokens; /* --tokens: say what the answer costs */
   int64_t added; /* the task cmd_add made last */
+  bool swept;  /* the live panes were just asked about: a read right after does not ask again */
   bool terse;  /* `lb run` and `lb do`: start says one line, the agent reads the task its own way */
   bool self;   /* `lb do`: the task is the pane's own, claimed at once, so it is not a follow-up */
   bool force;  /* --force: a person, not a pane, gives a claim back (the board's release) */
@@ -975,7 +976,7 @@ static int cmd_ls(Run *r, int argc, const char *const *argv, bool only_next) {
       for (int k = 0; bs && sqlite3_step(bs) == SQLITE_ROW; k++) w += (size_t)snprintf(why + w, sizeof why - w, "%s #%lld", k ? "," : "", (long long)sqlite3_column_int64(bs, 0));
       sqlite3_finalize(bs);
     }
-    if (ideas > 0 && w + 40 < sizeof why) snprintf(why + w, sizeof why - w, "; %lld ideas for a person to decide", (long long)ideas);
+    if (ideas > 0 && w + 40 < sizeof why) snprintf(why + w, sizeof why - w, "; %lld %s for a person to decide", (long long)ideas, ideas == 1 ? "idea" : "ideas");
     put(&r->out, "nothing is ready to start%s\n", why);
   } else if (!n) put(&r->out, "no tasks\n");
   return LB_OK;
@@ -991,7 +992,7 @@ static int cmd_show(Run *r, int argc, const char *const *argv) {
     else if (!id && parse_id(argv[i], &id)) continue;
     else return fail(r, LB_USAGE, "usage: lb show N [--all | --new]");
   }
-  sweep(r);
+  if (!r->swept) sweep(r);
   if (!id) {
     int k = argc;
     id = task_arg(r, &k, argc, argv);
@@ -1399,6 +1400,9 @@ static int cmd_start(Run *r, int argc, const char *const *argv) {
     reconcile(r, &set);
     end_txn(r, true);
   }
+  if (scalar(r, "SELECT COUNT(*) FROM tasks WHERE id=? AND claim_host IS NOT NULL", "i", id) != 1) /* the pane died while we wrote: not ours any more */
+    return fail(r, LB_FAILED, "#%lld was let go: its pane is gone", (long long)id);
+  r->swept = true;
   tell_tab(r, "working", "", id);
   put(&r->out, "#%lld is yours.%s\n", (long long)id, r->terse ? " Brief and findings: lb show" : "");
   if (!r->terse) { /* the short read comes with the claim: no second call, and it counts as read, so `lb show --new` has only news */

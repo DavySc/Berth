@@ -264,7 +264,7 @@ static void test_died_during_claim(void) {
   /* asks so far: none. start asks before it writes (1 + the session of the claimant), then again after. */
   world.die_after_asks = 1;
   int rc = PANE("1", HOST_A, 2, "start 1");
-  CHECK(rc == LB_OK);
+  CHECK(rc == LB_FAILED && said("let go")); /* it is not ours, and start says so */
   CHECK(PERSON("ls") == LB_OK && has("#1 ready") && !has("p2")); /* nothing is left on a dead pane */
   world.die_after_asks = 0;
   CHECK(PANE("1", HOST_A, 1, "start 1") == LB_OK);
@@ -396,7 +396,7 @@ static void test_budgets(void) {
   CHECK(PERSON("ls --all") == LB_OK && strlen(out) / 4 > 1500); /* the whole list is the costly, explicit one */
   CHECK(PERSON("changes") == LB_OK && strlen(out) / 4 < 10);
   CHECK(PERSON("changes --since 0") == LB_OK && strlen(out) / 4 < 450);
-  PANE("1", HOST_A, 1, "start 1");
+  CHECK(PANE("1", HOST_A, 1, "start 1") == LB_OK && strlen(out) / 4 < 150); /* the claim brings the short read: that is the budget */
   CHECK(PANE("1", HOST_A, 1, "status working") == LB_OK && strlen(out) / 4 < 20);
   CHECK(PANE("1", HOST_A, 1, "note 'x'") == LB_OK && strlen(out) / 4 < 10);
   CHECK(PANE("1", HOST_A, 1, "show --new") == LB_OK && strlen(out) / 4 < 150);
@@ -858,7 +858,7 @@ static void test_polish(void) {
   CHECK(PANE("1", HOST_A, 1, "show --new") == LB_OK && !has("Brief:")); /* start counted as the read: only news follows */
   PERSON("note 1 'first finding'");
   CHECK(PANE("1", HOST_A, 1, "show --new") == LB_OK && has("first finding") && !has("Do the base"));
-  CHECK(PERSON("next") == LB_OK && has("nothing is ready to start; 1 waiting on #1; 1 ideas for a person to decide"));
+  CHECK(PERSON("next") == LB_OK && has("nothing is ready to start; 1 waiting on #1; 1 idea for a person to decide"));
   /* follow-ups: named in the feed, grouped in triage, and they do not force a full re-read */
   CHECK(PERSON("changes") == LB_OK);
   char since[64]; snprintf(since, sizeof since, "%s", out);
