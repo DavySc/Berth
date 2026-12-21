@@ -840,6 +840,14 @@ static bool read_doc(Run *r, const char *path, char *buf, size_t cap) {
   return true;
 }
 
+/* The text a person wrote and lb refused: in a file when it can, and in the output either way (the first line says where). */
+static void rescue_note(Run *r, const char *text) {
+  char path[600] = "";
+  if (r->env->rescue && r->env->rescue(r->env->ctx, text, path, sizeof path) == 0)
+    fprintf(r->err, "Nothing was saved. Your text is in %s, so it is not lost.\n%s\n", path, text);
+  else fprintf(r->err, "Nothing was saved. Your text, so it is not lost:\n%s\n", text);
+}
+
 /* lb add TITLE [flags] | lb add --from FILE|- | lb add --open;  lb edit N [flags] | --from FILE|- | --open. */
 static int cmd_task(Run *r, int argc, const char *const *argv, bool adding) {
   static TaskDoc d;
@@ -885,11 +893,13 @@ static int cmd_task(Run *r, int argc, const char *const *argv, bool adding) {
       if (!r->env->edit_doc) return fail(r, LB_FAILED, "this lb cannot open an editor");
       char start[DOC_MAX / 2];
       if (!dump_doc(r, id, start, sizeof start)) return fail(r, LB_NO_TASK, "no task #%lld", (long long)id);
-      if (r->env->edit_doc(r->env->ctx, start, text, sizeof text) < 0) return fail(r, LB_FAILED, "the editor did not finish");
+      int er = r->env->edit_doc(r->env->ctx, start, text, sizeof text);
+      if (er == -2) return fail(r, LB_FAILED, "your editor returned at once, so nothing was read: set VISUAL to one that waits (code --wait)");
+      if (er < 0) return fail(r, LB_FAILED, "the editor did not finish");
       if (!strcmp(text, start)) { put(&r->out, "%s\n", adding ? "nothing was written, nothing added" : "nothing changed"); return LB_OK; }
     } else if (!read_doc(r, from, text, sizeof text)) return LB_USAGE;
     if (!parse_doc(r, text, &d)) {
-      if (open_it) fprintf(r->err, "Nothing was saved. Your text, so it is not lost:\n%s\n", text);
+      if (open_it) rescue_note(r, text);
       return LB_USAGE;
     }
     if (adding && !d.title[0]) { put(&r->out, "no title: nothing added\n"); return LB_OK; }
@@ -898,7 +908,7 @@ static int cmd_task(Run *r, int argc, const char *const *argv, bool adding) {
   if (!adding && !(d.has_title || d.has_brief || d.has_accept || d.has_checks || d.has_agent || d.has_dir || d.has_prio || d.has_after || d.has_status))
     return fail(r, LB_USAGE, "edit: nothing to change");
   int rc = save_doc(r, &d, id);
-  if (rc != LB_OK && open_it) fprintf(r->err, "Nothing was saved. Your text, so it is not lost:\n%s\n", text);
+  if (rc != LB_OK && open_it) rescue_note(r, text);
   return rc;
 }
 

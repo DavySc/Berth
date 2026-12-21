@@ -1030,7 +1030,7 @@ static void board(Canvas *c, const BoardView *v) {
       : v->dragging ? (v->drag_why ? v->drag_why : v->drag_ok ? (v->drag_insert >= 0 ? L"Drop to put it here    Esc keeps it where it was" : L"Drop to move it    Esc keeps it where it was") : L"Esc keeps it where it was")
       : v->adding ? L"Enter adds it (a GitHub or Azure DevOps link is imported)    Ctrl+V pastes    Esc cancel"
       : v->filtering ? L"Type to filter    Enter keep    Esc clear"
-      : L"\x2190\x2192\x2191\x2193 pick    Enter jump or start    Space details    R ready    P idea    N new    A agent    / filter    Esc close";
+      : L"\x2190\x2192\x2191\x2193 pick    Enter jump or start    Space details    R ready    P idea    N new    E edit    A agent    / filter    Esc close";
   label(c, g->footer, foot, false, v->dragging && v->drag_why ? warn : muted, ALIGN_LEFT);
 }
 

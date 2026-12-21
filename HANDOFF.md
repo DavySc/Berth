@@ -30,7 +30,7 @@ NEXT STEPS: (a) the morning check below, fix what it finds; (b) the command menu
 ## Refine, follow-ups, auto pickup (Davy, 2026-12-21)
 Asked for: easy create/edit of a full task, ready tasks picked up automatically, agents creating follow-up tasks, `lb prune`.
 1. DONE (this PR): task document (`lb add/edit --from FILE|- | --open`, fields title/status/prio/agent/dir/checks/after/brief/accept, log version 6 with agent, dir, parent, unvetted). Agent-made tasks are ideas linked to their parent (max 5 per task, same title refused); only a person readies or reopens; `lb do` tasks come back as ideas if released. `dir` is stored; the board's start (step 3) will open the tab there.
-2. TODO: board keys E (edit the card in the document) and Shift+N (new task in the document): run `lb edit N --open` / `lb add --open` with a long limit (the editor can stay open for hours).
+2. DONE blind (this PR): board keys E (edit the selected card) and Shift+N (new task) run `lb edit N --open` / `lb add --open` as a separate process (`run_editor` in boardwin.c, up to 5 h, its first line comes back as a toast). Needs the Windows check: Notepad opens, save+close applies, the card changes.
 3. TODO: auto pickup: a setting (off by default), N agents at once, pure picker in boardcols.c (ready, unblocked, unclaimed, not tried this run), start in a new tab in the task's dir with the task's agent, each task tried once.
 4. DONE: `lb prune --older 90d [--yes]` (a person only, counts without --yes, at least 7 days, removes finished tasks with their findings, events and waits).
 Known gaps from the review: `--open` can overwrite a change made meanwhile (no check of `updated`); an agent with no claimed task has no follow-up limit.
@@ -62,7 +62,8 @@ Run `build.bat check` first (MSVC `/W4 /WX`, links, all tests). Then by hand:
 8. Board (Ctrl+Shift+K): drag a card within Ideas / Can start / Doing: an accent line shows the gap, the footer says "Drop to put it here", on release the card lands there and `lb ls` agrees. Dragging a waiting (dimmed) card among the others should toast a refusal. Done column cards do not reorder.
 9. Instant feel: with the board open, run `lb note` or `lb start` from another pane: the card/count changes within a fraction of a second (no 1.5 s wait). Press R on an idea: it jumps to Can start at once; do a move lb refuses (a waiting card among others): it snaps back with the toast. Check the board does not flicker or reload in a loop while idle.
 10. `lb import <issue link>` in a pane, open the board: header says `1 new`, the idea's second line starts `new`; press R on it: the mark goes. Import from a link pasted into the board's N box too.
-11. (Add here for each new step: what to click, what to expect.)
+11. Select a card, press E: Notepad (or %VISUAL%/%EDITOR%) opens with the task as a document; change the title, save, close: the card shows the new title within a second and a toast says "#N edited". Shift+N: an empty document; fill in a title, save, close: a new idea appears. Close without a title: "nothing added".
+12. (Add here for each new step: what to click, what to expect.)
 
 ## Not verified anywhere yet
 Board look and drag on screen; MSVC strict build of lb files and the board; `build.bat` link of board.c + sqlite3.obj; CONOUT$/WSL tty bytes reaching Berth; real Android keyboard on the web prototype.
