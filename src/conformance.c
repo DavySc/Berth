@@ -654,7 +654,9 @@ bool conformance_parse(const char *text, size_t len, Conformance *out, char *err
     const char *line_end = memchr(p, '\n', (size_t)(end - p));
     line_end = line_end ? line_end + 1 : end;
     const char *ce = line_end - (line_end[-1] == '\n' ? 1 : 0); /* the line without its \n */
-    if (ce > p && ce[-1] == '\r') ce--;                          /* and without a Windows \r */
+    /* without trailing blanks and a Windows \r, in any order: a \r before a tab would otherwise end up last
+     * once the tab is trimmed, and formatted text would not parse back the same */
+    while (ce > p && (ce[-1] == '\r' || ce[-1] == ' ' || ce[-1] == '\t')) ce--;
     lineno++;
     const char *ls = p;
     p = line_end;
