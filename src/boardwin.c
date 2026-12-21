@@ -816,7 +816,7 @@ bool tasks_tick(void) {
       if (ed_out) CloseHandle(ed_out);
       ed_proc = ed_out = NULL;
       wchar_t w[256];
-      MultiByteToWideChar(CP_UTF8, 0, out, -1, w, 256);
+      if (MultiByteToWideChar(CP_UTF8, 0, out, -1, w, 256) <= 0) w[0] = 0; /* lb said nothing readable (C28199) */
       if (code) app_toast(L"%ls", w[0] ? w : L"The task was not saved (lb said nothing)");
       else if (w[0]) app_toast(L"%ls", w);
       if (open && !guessed) reload(); /* a move waiting for lb is not undone on the screen; the next tick reads it */
