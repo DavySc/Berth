@@ -26,7 +26,9 @@ layering stages should run on Linux once libghostty-vt is built for it (vendor i
    `tests/sessions.py`. This is where "sessions survive window close" is proven on Linux.
 Later: `gfx_*` + `font_*` + `window_*` interfaces, then the window.
 
-## Android
+## Android (deferred by Davy, 2026-12-21)
+No Android work until Davy says otherwise; the notes below are kept for when it resumes.
+
 A background host does not survive Android's process killing. Realistic options: (a) local shell in
 the app, sessions only while a foreground service lives; (b) remote client to a Berth host on
 another machine. (b) is closest to Rex on iOS but needs a network transport and auth, which
